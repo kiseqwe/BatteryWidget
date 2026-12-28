@@ -203,11 +203,15 @@ std::optional<DeviceReading> CompxHidProvider::pollDeviceLocked(const QString &s
             profile.pollSettingsSec;
 
     std::optional<DeviceReading> best;
+    bool sawWiredPermissionDenied = false;
 
     for (const MatchedNode &mn : matched) {
         int err = 0;
         auto handle = m_transport->openNode(mn.node.devPath, &err);
         if (!handle) {
+            if (mn.rule.wired && (err == EACCES || err == EPERM)) {
+                sawWiredPermissionDenied = true;
+            }
             continue; // Silently skip EACCES/ENOENT on secondary node
         }
 
@@ -239,7 +243,9 @@ std::optional<DeviceReading> CompxHidProvider::pollDeviceLocked(const QString &s
         // Awake -> query 0x04 battery
         if (xferCompx(*handle, compx::kCmdBattery, 0, 0, resp, fatalIo)) {
             if (auto batt = compx::parseBatteryResponse(resp)) {
-                candidate.state = batt->charging ? DeviceState::Charging : DeviceState::Active;
+                candidate.state = (batt->charging || mn.rule.wired)
+                                      ? DeviceState::Charging
+                                      : DeviceState::Active;
                 candidate.batteryPercent = batt->percent;
                 candidate.voltageMv = batt->voltageMv;
             } else {
@@ -272,6 +278,18 @@ std::optional<DeviceReading> CompxHidProvider::pollDeviceLocked(const QString &s
         if (!best.has_value() || stateRank(candidate.state) > stateRank(best->state)) {
             best = candidate;
         }
+    }
+
+    // If the wired USB node is physically connected in sysfs (VID:PID + report descriptor matched)
+    // but hidraw permissions (udev) aren't granted yet, reflect Charging while preserving cached %
+    // whenever no readable node is actively reporting Active/Charging.
+    if (sawWiredPermissionDenied &&
+        (!best.has_value() ||
+         best->state == DeviceState::Sleeping ||
+         best->state == DeviceState::Disconnected)) {
+        DeviceReading wiredFallback;
+        wiredFallback.state = DeviceState::Charging;
+        best = wiredFallback;
     }
 
     if (!best.has_value()) {

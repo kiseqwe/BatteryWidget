@@ -310,6 +310,60 @@ private slots:
         QVERIFY(discovered[0].permissionHint.contains(QStringLiteral("3554")));
     }
 
+    void testCompxWiredChargingFallbackAndWiredFlagOverride() {
+        bw::ProfileRegistry reg;
+        QVERIFY(reg.loadFromDirectories({QStringLiteral(BW_SOURCE_DIR "/profiles")}));
+
+        // Case A: only wired node (3554:f506) plugged in with EACCES -> Charging without clearing cached %
+        auto transport = std::make_shared<FakeHidTransport>();
+        transport->nodes.append({QStringLiteral("/dev/hidraw4"), 0x3554, 0xf506,
+                                 QStringLiteral("compx VGN F1 MOBA"), makeDescWithReportId(8), false});
+        transport->openers[QStringLiteral("/dev/hidraw4")] = [](int *err) {
+            if (err) *err = EACCES;
+            return nullptr;
+        };
+
+        bw::CompxHidProvider provider(reg, transport);
+        auto rA = provider.pollDevice(QStringLiteral("vgn-dragonfly"));
+        QVERIFY(rA.has_value());
+        QCOMPARE(rA->state, bw::DeviceState::Charging);
+        QVERIFY(!rA->batteryPercent.has_value());
+
+        // Case B: dongle present & Sleeping + wired node EACCES -> Charging wins over Sleeping
+        transport->nodes.prepend({QStringLiteral("/dev/hidraw7"), 0x3554, 0xf505,
+                                  QStringLiteral("VGN 4K"), makeDescWithReportId(8), true});
+        transport->openers[QStringLiteral("/dev/hidraw7")] = [](int *) {
+            auto h = std::make_unique<FakeHidHandle>();
+            h->onWrite = [](std::span<const uint8_t> tx, std::deque<QByteArray> &rx) {
+                if (tx[1] == bw::compx::kCmdOnline) {
+                    rx.push_back(QByteArray::fromHex("080300000001009528bb000000000000d1"));
+                }
+            };
+            return h;
+        };
+        auto rB = provider.pollDevice(QStringLiteral("vgn-dragonfly"));
+        QVERIFY(rB.has_value());
+        QCOMPARE(rB->state, bw::DeviceState::Charging);
+
+        // Case C: wired node readable with firmware charging byte == 0 (e.g. 100% on cable) -> still Charging
+        transport->nodes[1].readableWritable = true;
+        transport->openers[QStringLiteral("/dev/hidraw4")] = [](int *) {
+            auto h = std::make_unique<FakeHidHandle>();
+            h->onWrite = [](std::span<const uint8_t> tx, std::deque<QByteArray> &rx) {
+                if (tx[1] == bw::compx::kCmdBattery) {
+                    std::array<uint8_t, 17> resp = {0x08,0x04,0,0,0,0x02,100,0x00,0x10,0x68,0,0,0,0,0,0,0};
+                    resp[16] = bw::compx::calcCrc(std::span<const uint8_t>(resp).first(16));
+                    rx.push_back(QByteArray(reinterpret_cast<const char *>(resp.data()), 17));
+                }
+            };
+            return h;
+        };
+        auto rC = provider.pollDevice(QStringLiteral("vgn-dragonfly"));
+        QVERIFY(rC.has_value());
+        QCOMPARE(rC->state, bw::DeviceState::Charging);
+        QCOMPARE(rC->batteryPercent, std::optional<int>{100});
+    }
+
     void testHidTemplateOutputAndFeatureAndTimeoutSleep() {
         QTemporaryDir dir;
         auto writeProf = [&](const QString &name, const QByteArray &json) {

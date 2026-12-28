@@ -56,8 +56,13 @@ bool matchesResponseBytes(const DeviceProfile &profile, std::span<const uint8_t>
     return true;
 }
 
-QList<HidNodeInfo> findMatchingNodes(const DeviceProfile &profile, const QList<HidNodeInfo> &nodes) {
-    QList<HidNodeInfo> out;
+struct MatchedTemplateNode {
+    HidNodeInfo node;
+    HidMatchRule rule;
+};
+
+QList<MatchedTemplateNode> findMatchingNodes(const DeviceProfile &profile, const QList<HidNodeInfo> &nodes) {
+    QList<MatchedTemplateNode> out;
     for (const HidMatchRule &rule : profile.match) {
         for (const HidNodeInfo &node : nodes) {
             if (node.vendorId != rule.vendorId || !rule.productIds.contains(node.productId)) {
@@ -66,7 +71,7 @@ QList<HidNodeInfo> findMatchingNodes(const DeviceProfile &profile, const QList<H
             if (!IHidTransport::descriptorHasReportId(node.reportDescriptor, rule.reportId)) {
                 continue;
             }
-            out.append(node);
+            out.append({node, rule});
         }
     }
     return out;
@@ -98,7 +103,7 @@ QList<DiscoveredDevice> HidTemplateProvider::discover() {
     const QList<DeviceProfile> profiles = m_registry.profilesByProtocol(providerType());
 
     for (const DeviceProfile &profile : profiles) {
-        const QList<HidNodeInfo> matched = findMatchingNodes(profile, allNodes);
+        const QList<MatchedTemplateNode> matched = findMatchingNodes(profile, allNodes);
         if (matched.isEmpty()) {
             continue;
         }
@@ -110,8 +115,8 @@ QList<DiscoveredDevice> HidTemplateProvider::discover() {
         dev.sourceId = profile.id;
 
         bool anyReadable = false;
-        for (const HidNodeInfo &n : matched) {
-            if (n.readableWritable) {
+        for (const MatchedTemplateNode &mn : matched) {
+            if (mn.node.readableWritable) {
                 anyReadable = true;
                 break;
             }
@@ -119,7 +124,7 @@ QList<DiscoveredDevice> HidTemplateProvider::discover() {
         if (!anyReadable) {
             dev.connected = false;
             dev.permissionDenied = true;
-            dev.permissionHint = formatUdevHint(matched.first().vendorId, matched.first().productId);
+            dev.permissionHint = formatUdevHint(matched.first().node.vendorId, matched.first().node.productId);
         } else {
             dev.connected = true;
             if (auto r = pollDeviceLocked(profile.id)) {
@@ -146,7 +151,7 @@ std::optional<DeviceReading> HidTemplateProvider::pollDeviceLocked(const QString
     }
     const DeviceProfile &profile = *profileOpt;
 
-    const QList<HidNodeInfo> matched = findMatchingNodes(profile, m_transport->enumerateNodes());
+    const QList<MatchedTemplateNode> matched = findMatchingNodes(profile, m_transport->enumerateNodes());
     if (matched.isEmpty()) {
         DeviceReading disc;
         disc.state = DeviceState::Disconnected;
@@ -155,16 +160,21 @@ std::optional<DeviceReading> HidTemplateProvider::pollDeviceLocked(const QString
 
     const std::vector<uint8_t> req = buildTemplateRequest(profile);
     std::optional<DeviceReading> best;
+    bool sawWiredPermissionDenied = false;
     auto consider = [&](const DeviceReading &candidate) {
         if (!best.has_value() || stateRank(candidate.state) > stateRank(best->state)) {
             best = candidate;
         }
     };
 
-    for (const HidNodeInfo &node : matched) {
+    for (const MatchedTemplateNode &mn : matched) {
+        const HidNodeInfo &node = mn.node;
         int err = 0;
         auto handle = m_transport->openNode(node.devPath, &err);
         if (!handle) {
+            if (mn.rule.wired && (err == EACCES || err == EPERM)) {
+                sawWiredPermissionDenied = true;
+            }
             continue;
         }
 
@@ -295,10 +305,19 @@ std::optional<DeviceReading> HidTemplateProvider::pollDeviceLocked(const QString
         }
 
         DeviceReading reading;
-        reading.state = charging ? DeviceState::Charging : DeviceState::Active;
+        reading.state = (charging || mn.rule.wired) ? DeviceState::Charging : DeviceState::Active;
         reading.batteryPercent = pct;
         reading.voltageMv = mv;
         consider(reading);
+    }
+
+    if (sawWiredPermissionDenied &&
+        (!best.has_value() ||
+         best->state == DeviceState::Sleeping ||
+         best->state == DeviceState::Disconnected)) {
+        DeviceReading wiredFallback;
+        wiredFallback.state = DeviceState::Charging;
+        best = wiredFallback;
     }
 
     if (!best.has_value()) {

@@ -126,6 +126,14 @@ void DischargeCycleTracker::updateReading(const QString &deviceId,
         snap.lastSeenAt = nowUtc;
     }
 
+    // Record pre-charge baseline even if a wired charging reading has no live % (e.g. udev EACCES fallback)
+    if (reading.state == DeviceState::Charging && !reading.batteryPercent.has_value()) {
+        if (!entry.preChargeLevel.has_value() && snap.lastKnownLevel.has_value()) {
+            entry.preChargeLevel = *snap.lastKnownLevel;
+        }
+        entry.highJumpStreak = 0;
+    }
+
     if (reading.batteryPercent.has_value()) {
         const int level = std::clamp(*reading.batteryPercent, 0, 100);
 

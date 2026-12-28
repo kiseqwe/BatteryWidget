@@ -150,6 +150,11 @@ Item {
             NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
         }
 
+        property real chargingLevel: deviceManager.anyCharging ? 1.0 : 0.0
+        Behavior on chargingLevel {
+            NumberAnimation { duration: 420; easing.type: Easing.OutCubic }
+        }
+
         HoverHandler {
             id: cardHover
         }
@@ -167,6 +172,7 @@ Item {
             }
         }
         onHoverLevelChanged: glassCanvas.requestPaint()
+        onChargingLevelChanged: glassCanvas.requestPaint()
 
         // Understated KDE Breeze Dark smoked glass: pulls base color from SystemPalette,
         // lets KWin backdrop blur shine softly through without flashy specular glare.
@@ -200,6 +206,7 @@ Item {
                 if (w <= 2 || h <= 2) return
                 var r = root.cardRadius
                 var hl = card.hoverLevel
+                var cl = card.chargingLevel
 
                 var br = Math.round(baseColor.r * 255)
                 var bg = Math.round(baseColor.g * 255)
@@ -222,12 +229,27 @@ Item {
                 ctx.fillStyle = depthGrad
                 ctx.fillRect(0, 0, w, h)
 
+                // Restrained ambient sage tint behind the ring while charging
+                if (cl > 0.005) {
+                    var glowX = root.isMinimal ? (w * 0.5) : Math.min(42, w * 0.5)
+                    var glowR = Math.max(w * 0.55, 86)
+                    var chargeWash = ctx.createRadialGradient(glowX, h * 0.48, 4, glowX, h * 0.48, glowR)
+                    chargeWash.addColorStop(0.00, "rgba(98, 184, 126, " + (0.095 * cl).toFixed(3) + ")")
+                    chargeWash.addColorStop(0.60, "rgba(98, 184, 126, " + (0.030 * cl).toFixed(3) + ")")
+                    chargeWash.addColorStop(1.00, "rgba(98, 184, 126, 0.00)")
+                    ctx.fillStyle = chargeWash
+                    ctx.fillRect(0, 0, w, h)
+                }
+
                 ctx.restore()
 
-                // 2. Quiet Breeze-style hairline border (gently brightens on hover)
+                // 2. Quiet Breeze-style hairline border (gently brightens on hover / warms slightly on charge)
                 roundedRectPath(ctx, 0.5, 0.5, w - 1.0, h - 1.0, r)
                 var rimGrad = ctx.createLinearGradient(0, 0, 0, h)
-                rimGrad.addColorStop(0.00, "rgba(255, 255, 255, " + (0.14 + 0.08 * hl).toFixed(3) + ")")
+                var rTop = Math.round(255 - 125 * cl)
+                var gTop = Math.round(255 - 41 * cl)
+                var bTop = Math.round(255 - 97 * cl)
+                rimGrad.addColorStop(0.00, "rgba(" + rTop + "," + gTop + "," + bTop + "," + (0.14 + 0.08 * hl + 0.08 * cl).toFixed(3) + ")")
                 rimGrad.addColorStop(0.35, "rgba(255, 255, 255, " + (0.08 + 0.05 * hl).toFixed(3) + ")")
                 rimGrad.addColorStop(1.00, "rgba(255, 255, 255, " + (0.05 + 0.04 * hl).toFixed(3) + ")")
                 ctx.lineWidth = 1.0
@@ -352,9 +374,15 @@ Item {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: model.hasBattery ? (model.batteryPercent + "%") : "—"
-                            color: (model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary
+                            color: model.isCharging
+                                ? "#D8F2E0"
+                                : ((model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary)
                             font.pixelSize: root.isMinimal ? 13 : 12
                             font.weight: Font.Medium
+
+                            Behavior on color {
+                                ColorAnimation { duration: 300; easing.type: Easing.OutCubic }
+                            }
                         }
                     }
 
@@ -430,16 +458,50 @@ Item {
                             }
                         }
 
-                        Text {
+                        Row {
                             width: parent.width
-                            elide: Text.ElideRight
-                            color: root.fgSecondary
-                            font.pixelSize: 11
-                            text: {
-                                if (model.isCharging) return "Заряджається…"
-                                if (model.isDisconnected) return "Відключено · " + model.activeTimeCompact
-                                if (model.isSleeping) return "Спить · " + model.activeTimeCompact
-                                return "Активно: " + model.activeTimeCompact
+                            spacing: 6
+
+                            Rectangle {
+                                id: chargeDot
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: model.isCharging ? 6 : 0
+                                height: 6
+                                radius: 3
+                                color: "#74CE93"
+                                visible: width > 0
+
+                                Behavior on width {
+                                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                                }
+
+                                SequentialAnimation on opacity {
+                                    loops: Animation.Infinite
+                                    running: model.isCharging
+                                    NumberAnimation { from: 0.42; to: 1.0; duration: 1100; easing.type: Easing.InOutSine }
+                                    NumberAnimation { from: 1.0; to: 0.42; duration: 1100; easing.type: Easing.InOutSine }
+                                }
+                            }
+
+                            Text {
+                                width: parent.width - (chargeDot.visible ? (chargeDot.width + parent.spacing) : 0)
+                                elide: Text.ElideRight
+                                color: model.isCharging ? "#8AD3A2" : root.fgSecondary
+                                font.pixelSize: 11
+                                text: {
+                                    if (model.isCharging) {
+                                        return (model.hasBattery && model.batteryPercent >= 100)
+                                            ? "Заряджено"
+                                            : "Заряджається"
+                                    }
+                                    if (model.isDisconnected) return "Відключено · " + model.activeTimeCompact
+                                    if (model.isSleeping) return "Спить · " + model.activeTimeCompact
+                                    return "Активно: " + model.activeTimeCompact
+                                }
+
+                                Behavior on color {
+                                    ColorAnimation { duration: 280; easing.type: Easing.OutCubic }
+                                }
                             }
                         }
                     }
@@ -545,9 +607,15 @@ Item {
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
                                 text: model.hasBattery ? (model.batteryPercent + "%") : "—"
-                                color: (model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary
+                                color: model.isCharging
+                                    ? "#D8F2E0"
+                                    : ((model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary)
                                 font.pixelSize: root.isMinimal ? 13 : 12
                                 font.weight: Font.Medium
+
+                                Behavior on color {
+                                    ColorAnimation { duration: 300; easing.type: Easing.OutCubic }
+                                }
                             }
 
                             Item {
@@ -569,7 +637,7 @@ Item {
                                     width: parent.width
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
-                                    color: root.fgSecondary
+                                    color: model.isCharging ? "#8AD3A2" : root.fgSecondary
                                     font.pixelSize: 10
                                     text: {
                                         if (model.isCharging) return "Заряд"
@@ -580,6 +648,10 @@ Item {
                                             return shortHz + " · " + model.activeTimeCompact
                                         }
                                         return model.activeTimeCompact
+                                    }
+
+                                    Behavior on color {
+                                        ColorAnimation { duration: 280; easing.type: Easing.OutCubic }
                                     }
                                 }
                             }

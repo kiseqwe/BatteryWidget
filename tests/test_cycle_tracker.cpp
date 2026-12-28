@@ -281,6 +281,34 @@ private slots:
         tracker.updateReading(QStringLiteral("vgn"), r, t0.addSecs(100));
         QCOMPARE(tracker.snapshot(QStringLiteral("vgn"))->cycleStartLevel, 80);
     }
+
+    void testChargingWithoutPercentStillRecordsPreChargeBaseline() {
+        QTemporaryDir dir;
+        bw::DischargeCycleTracker tracker(dir.filePath(QStringLiteral("state.json")));
+        const QDateTime t0(QDate(2026, 12, 28), QTime(10, 0, 0), QTimeZone::utc());
+
+        bw::DeviceReading active;
+        active.state = bw::DeviceState::Active;
+        active.batteryPercent = 30;
+        tracker.updateReading(QStringLiteral("vgn"), active, t0);
+        tracker.updateReading(QStringLiteral("vgn"), active, t0.addSecs(20));
+        QCOMPARE(tracker.snapshot(QStringLiteral("vgn"))->activeSeconds, uint64_t{20});
+
+        // Wired charging detected via sysfs without readable battery %
+        bw::DeviceReading wiredNoPct;
+        wiredNoPct.state = bw::DeviceState::Charging;
+        tracker.updateReading(QStringLiteral("vgn"), wiredNoPct, t0.addSecs(30));
+        QCOMPARE(tracker.snapshot(QStringLiteral("vgn"))->lastKnownLevel, std::optional<int>{30});
+        QCOMPARE(tracker.snapshot(QStringLiteral("vgn"))->activeSeconds, uint64_t{20});
+
+        // Unplug back to wireless Active at 45% (+15% >= 5%) -> resets cycle immediately
+        active.batteryPercent = 45;
+        tracker.updateReading(QStringLiteral("vgn"), active, t0.addSecs(40));
+        auto snap = tracker.snapshot(QStringLiteral("vgn"));
+        QVERIFY(snap.has_value());
+        QCOMPARE(snap->activeSeconds, uint64_t{0});
+        QCOMPARE(snap->cycleStartLevel, 45);
+    }
 };
 
 QTEST_MAIN(TestCycleTracker)

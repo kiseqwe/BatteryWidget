@@ -286,6 +286,10 @@ void DeviceManager::initialize() {
     emit countChanged();
     emit traySummaryChanged();
     emit minimalModeChanged();
+    if (m_anyCharging) {
+        m_anyCharging = false;
+        emit anyChargingChanged();
+    }
 
     // Wire event-driven UPower signals if present and do one-shot initial read for tracked UPower devices
     for (const auto &prov : m_providers) {
@@ -401,6 +405,11 @@ bool DeviceManager::removeDevice(const QString &deviceId) {
     syncWorkerTargets();
     emit countChanged();
     emit traySummaryChanged();
+    const bool nowCharging = anyCharging();
+    if (nowCharging != m_anyCharging) {
+        m_anyCharging = nowCharging;
+        emit anyChargingChanged();
+    }
     return true;
 }
 
@@ -445,6 +454,15 @@ AppConfig DeviceManager::currentConfig() const {
 
 bool DeviceManager::minimalMode() const {
     return m_config.minimalMode;
+}
+
+bool DeviceManager::anyCharging() const {
+    for (const TrackedItem &item : m_items) {
+        if (item.state == DeviceState::Charging) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void DeviceManager::setMinimalMode(bool minimal) {
@@ -524,6 +542,11 @@ void DeviceManager::onReadingArrived(const QString &deviceId, const DeviceReadin
     }
     emitRowChanged(row);
     emit traySummaryChanged();
+    const bool nowCharging = anyCharging();
+    if (nowCharging != m_anyCharging) {
+        m_anyCharging = nowCharging;
+        emit anyChargingChanged();
+    }
 }
 
 void DeviceManager::onUPowerDeviceUpdated(const QString &sourceId, const DeviceReading &reading) {

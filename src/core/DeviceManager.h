@@ -20,6 +20,7 @@ class DeviceManager : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(QString traySummary READ traySummary NOTIFY traySummaryChanged)
     Q_PROPERTY(bool minimalMode READ minimalMode WRITE setMinimalMode NOTIFY minimalModeChanged)
+    Q_PROPERTY(bool anyCharging READ anyCharging NOTIFY anyChargingChanged)
 
 public:
     enum Roles {
@@ -69,6 +70,7 @@ public:
     AppConfig currentConfig() const;
     bool minimalMode() const;
     Q_INVOKABLE void setMinimalMode(bool minimal);
+    bool anyCharging() const;
     void saveWindowGeometry(int x, int y, const QString &screenName);
     QString traySummary() const;
 
@@ -79,6 +81,7 @@ signals:
     void countChanged();
     void traySummaryChanged();
     void minimalModeChanged();
+    void anyChargingChanged();
     void discoveryReady(const QList<bw::DiscoveredDevice> &devices);
 
 private slots:
@@ -110,6 +113,7 @@ private:
     QTimer m_saveTimer;
     bool m_initialized = false;
     bool m_shutDown = false;
+    bool m_anyCharging = false;
 };
 
 } // namespace bw

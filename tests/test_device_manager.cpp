@@ -203,6 +203,19 @@ private slots:
         QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::PollingTextRole).toString(), QStringLiteral("1K Hz"));
         QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::DpiTextRole).toString(), QStringLiteral("1600 DPI"));
         QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::StateLabelRole).toString(), QStringLiteral("Спить"));
+        QCOMPARE(mgr.anyCharging(), false);
+
+        QSignalSpy chargingSpy(&mgr, &bw::DeviceManager::anyChargingChanged);
+        bw::DeviceReading charging;
+        charging.state = bw::DeviceState::Charging;
+        compx->setReading(QStringLiteral("vgn-dragonfly"), charging);
+        mgr.triggerPollNow(false);
+
+        QTRY_COMPARE_WITH_TIMEOUT(mgr.anyCharging(), true, 2000);
+        QCOMPARE(chargingSpy.count(), 1);
+        QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::IsChargingRole).toBool(), true);
+        QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::BatteryPercentRole).toInt(), 30);
+        QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::StateLabelRole).toString(), QStringLiteral("Заряджається"));
         mgr.shutdown();
     }
 
