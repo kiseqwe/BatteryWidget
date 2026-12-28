@@ -41,6 +41,11 @@ TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
     m_tray->setContextMenu(m_menu.get());
     connect(m_deviceManager, &DeviceManager::traySummaryChanged, this, &TrayController::updateTooltip);
     connect(m_deviceManager, &DeviceManager::minimalModeChanged, this, &TrayController::syncModeActions);
+    connect(m_deviceManager, &DeviceManager::hubLaunchFailed, this, [this](const QString &message) {
+        if (m_tray) {
+            m_tray->showMessage(QStringLiteral("BatteryWidget"), message, QSystemTrayIcon::Warning, 5000);
+        }
+    });
     syncModeActions();
     updateTooltip();
 }

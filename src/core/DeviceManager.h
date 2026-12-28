@@ -42,6 +42,11 @@ public:
         IsChargingRole,
         IsSleepingRole,
         IsDisconnectedRole,
+        HubUrlRole,
+        HasHubUrlRole,
+        HubHostRole,
+        IsWiredOnlyRole,
+        ProviderRole,
     };
     Q_ENUM(Roles)
 
@@ -62,11 +67,17 @@ public:
     Q_INVOKABLE void requestDiscovery();
     bool addDevice(const DeviceConfig &cfg);
     bool removeDevice(const QString &deviceId);
-    bool updateDeviceMeta(const QString &deviceId, const QString &displayName, IconType icon);
+    bool updateDeviceMeta(const QString &deviceId,
+                          const QString &displayName,
+                          IconType icon,
+                          const QString &hubUrl = QString(),
+                          bool updateHubUrl = false);
     Q_INVOKABLE void resetDeviceCycle(const QString &deviceId);
     Q_INVOKABLE void triggerPollNow(bool forceSettings = false);
+    Q_INVOKABLE bool openDeviceHub(const QString &deviceId);
 
     QList<DeviceConfig> trackedDevices() const;
+    std::optional<DeviceConfig> findTrackedDevice(const QString &deviceId) const;
     AppConfig currentConfig() const;
     bool minimalMode() const;
     Q_INVOKABLE void setMinimalMode(bool minimal);
@@ -83,6 +94,7 @@ signals:
     void minimalModeChanged();
     void anyChargingChanged();
     void discoveryReady(const QList<bw::DiscoveredDevice> &devices);
+    void hubLaunchFailed(const QString &message);
 
 private slots:
     void onReadingArrived(const QString &deviceId, const bw::DeviceReading &reading);

@@ -1,5 +1,7 @@
 #include "core/ConfigStore.h"
 
+#include "core/WebHubLauncher.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -57,6 +59,7 @@ AppConfig ConfigStore::load() const {
         dc.sourceId = o.value(QStringLiteral("source_id")).toString().trimmed();
         dc.displayName = o.value(QStringLiteral("display_name")).toString().trimmed();
         dc.icon = iconTypeFromString(o.value(QStringLiteral("icon")).toString());
+        dc.hubUrl = WebHubLauncher::normalizeHubUrl(o.value(QStringLiteral("hub_url")).toString());
         if (!dc.id.isEmpty() && !dc.provider.isEmpty() && !dc.sourceId.isEmpty()) {
             if (dc.displayName.isEmpty()) {
                 dc.displayName = dc.id;
@@ -87,6 +90,10 @@ bool ConfigStore::saveAtomic(const AppConfig &config) const {
         o.insert(QStringLiteral("source_id"), dc.sourceId);
         o.insert(QStringLiteral("display_name"), dc.displayName);
         o.insert(QStringLiteral("icon"), iconTypeToString(dc.icon));
+        const QString normalizedHub = WebHubLauncher::normalizeHubUrl(dc.hubUrl);
+        if (!normalizedHub.isEmpty()) {
+            o.insert(QStringLiteral("hub_url"), normalizedHub);
+        }
         devArr.append(o);
     }
 

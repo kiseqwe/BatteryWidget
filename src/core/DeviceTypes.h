@@ -61,7 +61,16 @@ inline IconType iconTypeFromString(const QString &str) {
     return IconType::Generic;
 }
 
-inline QString deviceStateToLabel(DeviceState state) {
+inline bool isWiredOnlyProvider(const QString &provider) {
+    return provider == QLatin1String("usb_wired");
+}
+
+inline QString deviceStateToLabel(DeviceState state, bool wiredOnly = false) {
+    if (wiredOnly) {
+        return (state == DeviceState::Disconnected)
+                   ? QStringLiteral("Відключено")
+                   : QStringLiteral("Підключено");
+    }
     switch (state) {
     case DeviceState::Active:       return QStringLiteral("Активна");
     case DeviceState::Sleeping:     return QStringLiteral("Спить");
@@ -97,6 +106,7 @@ struct DeviceProfile {
     QString protocol; // "compx_17b" or "hid_template"
     QList<HidMatchRule> match;
     QStringList capabilities;
+    QString hubUrl;
     int pollBatterySec = 5;
     int pollSettingsSec = 15;
 
@@ -121,6 +131,7 @@ struct DeviceConfig {
     QString sourceId;
     QString displayName;
     IconType icon = IconType::Generic;
+    QString hubUrl;
 };
 
 struct DiscoveredDevice {
@@ -133,6 +144,8 @@ struct DiscoveredDevice {
     bool connected = false;
     bool permissionDenied = false;
     QString permissionHint;
+    QString defaultHubUrl;
+    bool isWiredOnly = false;
 };
 
 struct CycleSnapshot {

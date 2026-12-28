@@ -1,5 +1,6 @@
 #include "core/DeviceManager.h"
 
+#include "core/WebHubLauncher.h"
 #include "providers/UPowerProvider.h"
 
 #include <QLocale>
@@ -173,6 +174,11 @@ QHash<int, QByteArray> DeviceManager::roleNames() const {
         {IsChargingRole, "isCharging"},
         {IsSleepingRole, "isSleeping"},
         {IsDisconnectedRole, "isDisconnected"},
+        {HubUrlRole, "hubUrl"},
+        {HasHubUrlRole, "hasHubUrl"},
+        {HubHostRole, "hubHost"},
+        {IsWiredOnlyRole, "isWiredOnly"},
+        {ProviderRole, "provider"},
     };
 }
 
@@ -181,7 +187,10 @@ QVariant DeviceManager::data(const QModelIndex &index, int role) const {
         return {};
     }
     const TrackedItem &item = m_items[index.row()];
-    const auto snap = m_cycleTracker ? m_cycleTracker->snapshot(item.config.id) : std::nullopt;
+    const bool wiredOnly = isWiredOnlyProvider(item.config.provider);
+    const auto snap = (!wiredOnly && m_cycleTracker)
+                          ? m_cycleTracker->snapshot(item.config.id)
+                          : std::nullopt;
     const QDateTime nowUtc = QDateTime::currentDateTimeUtc();
 
     switch (role) {
@@ -194,11 +203,11 @@ QVariant DeviceManager::data(const QModelIndex &index, int role) const {
     case StateRole:
         return static_cast<int>(item.state);
     case StateLabelRole:
-        return deviceStateToLabel(item.state);
+        return deviceStateToLabel(item.state, wiredOnly);
     case BatteryPercentRole:
         return (snap && snap->lastKnownLevel.has_value()) ? *snap->lastKnownLevel : 0;
     case HasBatteryRole:
-        return snap.has_value() && snap->lastKnownLevel.has_value();
+        return !wiredOnly && snap.has_value() && snap->lastKnownLevel.has_value();
     case VoltageTextRole:
         return (snap && snap->lastKnownVoltageMv.has_value() && *snap->lastKnownVoltageMv > 0)
                    ? formatVoltage(*snap->lastKnownVoltageMv)
@@ -239,11 +248,21 @@ QVariant DeviceManager::data(const QModelIndex &index, int role) const {
         }
         return QString();
     case IsChargingRole:
-        return item.state == DeviceState::Charging;
+        return !wiredOnly && item.state == DeviceState::Charging;
     case IsSleepingRole:
-        return item.state == DeviceState::Sleeping;
+        return !wiredOnly && item.state == DeviceState::Sleeping;
     case IsDisconnectedRole:
         return item.state == DeviceState::Disconnected;
+    case HubUrlRole:
+        return item.config.hubUrl;
+    case HasHubUrlRole:
+        return !item.config.hubUrl.isEmpty();
+    case HubHostRole:
+        return WebHubLauncher::shortHostLabel(item.config.hubUrl);
+    case IsWiredOnlyRole:
+        return wiredOnly;
+    case ProviderRole:
+        return item.config.provider;
     default:
         return {};
     }
@@ -268,7 +287,14 @@ void DeviceManager::initialize() {
         for (const auto &prov : m_providers) {
             if (prov->providerType() == QLatin1String("compx_17b")) {
                 for (const DiscoveredDevice &d : prov->discover()) {
-                    m_config.devices.append({d.id, d.provider, d.sourceId, d.defaultName, d.icon});
+                    m_config.devices.append({
+                        d.id,
+                        d.provider,
+                        d.sourceId,
+                        d.defaultName,
+                        d.icon,
+                        WebHubLauncher::normalizeHubUrl(d.defaultHubUrl),
+                    });
                 }
             }
         }
@@ -369,10 +395,19 @@ bool DeviceManager::addDevice(const DeviceConfig &cfg) {
     if (indexOfDeviceId(cfg.id) >= 0) {
         return false;
     }
+    DeviceConfig cleanCfg = cfg;
+    cleanCfg.displayName = cleanCfg.displayName.trimmed().isEmpty() ? cleanCfg.id : cleanCfg.displayName.trimmed();
+    cleanCfg.hubUrl = WebHubLauncher::normalizeHubUrl(cleanCfg.hubUrl);
+
     const int row = static_cast<int>(m_items.size());
     beginInsertRows(QModelIndex(), row, row);
-    m_items.append({cfg, DeviceState::Disconnected});
-    m_config.devices.append(cfg);
+    const DeviceState initialState =
+        (isWiredOnlyProvider(cleanCfg.provider) &&
+         cleanCfg.sourceId.compare(QLatin1String("manual"), Qt::CaseInsensitive) == 0)
+            ? DeviceState::Active
+            : DeviceState::Disconnected;
+    m_items.append({cleanCfg, initialState});
+    m_config.devices.append(cleanCfg);
     endInsertRows();
 
     persistConfig();
@@ -413,13 +448,20 @@ bool DeviceManager::removeDevice(const QString &deviceId) {
     return true;
 }
 
-bool DeviceManager::updateDeviceMeta(const QString &deviceId, const QString &displayName, IconType icon) {
+bool DeviceManager::updateDeviceMeta(const QString &deviceId,
+                                     const QString &displayName,
+                                     IconType icon,
+                                     const QString &hubUrl,
+                                     bool updateHubUrl) {
     const int row = indexOfDeviceId(deviceId);
     if (row < 0 || displayName.trimmed().isEmpty()) {
         return false;
     }
     m_items[row].config.displayName = displayName.trimmed();
     m_items[row].config.icon = icon;
+    if (updateHubUrl) {
+        m_items[row].config.hubUrl = WebHubLauncher::normalizeHubUrl(hubUrl);
+    }
     m_config.devices[row] = m_items[row].config;
     persistConfig();
     emitRowChanged(row);
@@ -429,7 +471,7 @@ bool DeviceManager::updateDeviceMeta(const QString &deviceId, const QString &dis
 
 void DeviceManager::resetDeviceCycle(const QString &deviceId) {
     const int row = indexOfDeviceId(deviceId);
-    if (row < 0 || !m_cycleTracker) {
+    if (row < 0 || !m_cycleTracker || isWiredOnlyProvider(m_items[row].config.provider)) {
         return;
     }
     m_cycleTracker->resetCycle(deviceId, QDateTime::currentDateTimeUtc());
@@ -444,8 +486,35 @@ void DeviceManager::triggerPollNow(bool forceSettings) {
     }
 }
 
+bool DeviceManager::openDeviceHub(const QString &deviceId) {
+    const int row = indexOfDeviceId(deviceId);
+    if (row < 0) {
+        return false;
+    }
+    const QString url = m_items[row].config.hubUrl;
+    if (url.isEmpty()) {
+        return false;
+    }
+    const HubLaunchResult res = WebHubLauncher::openInChromium(url);
+    if (!res.ok) {
+        qWarning("DeviceManager: failed to open hub for %s: %s",
+                 qPrintable(deviceId), qPrintable(res.errorMessage));
+        emit hubLaunchFailed(res.errorMessage);
+        return false;
+    }
+    return true;
+}
+
 QList<DeviceConfig> DeviceManager::trackedDevices() const {
     return m_config.devices;
+}
+
+std::optional<DeviceConfig> DeviceManager::findTrackedDevice(const QString &deviceId) const {
+    const int row = indexOfDeviceId(deviceId);
+    if (row < 0) {
+        return std::nullopt;
+    }
+    return m_items[row].config;
 }
 
 AppConfig DeviceManager::currentConfig() const {
@@ -458,7 +527,7 @@ bool DeviceManager::minimalMode() const {
 
 bool DeviceManager::anyCharging() const {
     for (const TrackedItem &item : m_items) {
-        if (item.state == DeviceState::Charging) {
+        if (!isWiredOnlyProvider(item.config.provider) && item.state == DeviceState::Charging) {
             return true;
         }
     }
@@ -488,6 +557,12 @@ QString DeviceManager::traySummary() const {
     QStringList parts;
     for (int i = 0; i < m_items.size(); ++i) {
         const auto &item = m_items[i];
+        const bool wiredOnly = isWiredOnlyProvider(item.config.provider);
+        if (wiredOnly) {
+            parts.append(QStringLiteral("%1: %2 (USB)")
+                             .arg(item.config.displayName, deviceStateToLabel(item.state, true)));
+            continue;
+        }
         const auto snap = m_cycleTracker ? m_cycleTracker->snapshot(item.config.id) : std::nullopt;
         if (snap && snap->lastKnownLevel.has_value()) {
             parts.append(QStringLiteral("%1: %2% (%3)")
@@ -520,6 +595,9 @@ QVariantMap DeviceManager::deviceTooltipData(int row) const {
     m.insert(QStringLiteral("calendarTimeDetailed"), data(idx, CalendarTimeDetailedRole));
     m.insert(QStringLiteral("cycleStartDate"), data(idx, CycleStartDateRole));
     m.insert(QStringLiteral("cycleDeltaText"), data(idx, CycleDeltaTextRole));
+    m.insert(QStringLiteral("isWiredOnly"), data(idx, IsWiredOnlyRole));
+    m.insert(QStringLiteral("hubUrl"), data(idx, HubUrlRole));
+    m.insert(QStringLiteral("hubHost"), data(idx, HubHostRole));
     return m;
 }
 
@@ -528,11 +606,11 @@ void DeviceManager::onReadingArrived(const QString &deviceId, const DeviceReadin
     if (row < 0) {
         return;
     }
-    const auto prevSnap = m_cycleTracker ? m_cycleTracker->snapshot(deviceId) : std::nullopt;
-    const std::optional<int> prevLevel = prevSnap ? prevSnap->lastKnownLevel : std::nullopt;
-
+    const bool wiredOnly = isWiredOnlyProvider(m_items[row].config.provider);
     m_items[row].state = reading.state;
-    if (m_cycleTracker) {
+    if (!wiredOnly && m_cycleTracker) {
+        const auto prevSnap = m_cycleTracker->snapshot(deviceId);
+        const std::optional<int> prevLevel = prevSnap ? prevSnap->lastKnownLevel : std::nullopt;
         m_cycleTracker->updateReading(deviceId, reading, QDateTime::currentDateTimeUtc());
         const auto newSnap = m_cycleTracker->snapshot(deviceId);
         const std::optional<int> newLevel = newSnap ? newSnap->lastKnownLevel : std::nullopt;

@@ -179,7 +179,7 @@ private slots:
         cfg.minimalMode = true;
         cfg.devices.append({QStringLiteral("vgn-dragonfly"), QStringLiteral("compx_17b"),
                             QStringLiteral("vgn-dragonfly"), QStringLiteral("VGN Dragonfly"),
-                            bw::IconType::Mouse});
+                            bw::IconType::Mouse, QStringLiteral("https://hub.atk.pro/")});
         QVERIFY(store.saveAtomic(cfg));
         QVERIFY(store.exists());
         bw::AppConfig loadedCfg = store.load();
@@ -188,6 +188,7 @@ private slots:
         QCOMPARE(loadedCfg.screenName, QStringLiteral("DP-1"));
         QCOMPARE(loadedCfg.minimalMode, true);
         QCOMPARE(loadedCfg.devices.size(), 1);
+        QCOMPARE(loadedCfg.devices[0].hubUrl, QStringLiteral("https://hub.atk.pro/"));
         QCOMPARE(loadedCfg.devices[0].icon, bw::IconType::Mouse);
 
         // Corrupt both JSON files -> must fall back cleanly without crashing

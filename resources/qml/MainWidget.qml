@@ -21,9 +21,9 @@ Item {
     readonly property int targetWidth: {
         if (isEmpty) return 224
         if (isMinimal) {
-            return isSingle ? 86 : Math.max(164, deviceManager.count * 72 + 20)
+            return isSingle ? 86 : Math.max(164, deviceManager.count * 74 + 18)
         }
-        return isSingle ? 246 : Math.max(168, deviceManager.count * 74 + 20)
+        return isSingle ? 246 : Math.max(170, deviceManager.count * 76 + 18)
     }
 
     readonly property int targetHeight: {
@@ -38,7 +38,7 @@ Item {
     readonly property int surfaceWidth: {
         if (isEmpty) return 224
         if (isSingle) return 246
-        return Math.max(168, deviceManager.count * 74 + 20)
+        return Math.max(170, deviceManager.count * 76 + 18)
     }
     readonly property int surfaceHeight: {
         if (isEmpty) return 78
@@ -345,11 +345,19 @@ Item {
                             isCharging: model.isCharging
                             isSleeping: model.isSleeping
                             isDisconnected: model.isDisconnected
+                            isWiredOnly: model.isWiredOnly
+                            hovered: singleSlotArea.containsMouse
+                            clickable: model.hasHubUrl
                         }
 
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            text: model.hasBattery ? (model.batteryPercent + "%") : "—"
+                            text: {
+                                if (model.isWiredOnly) {
+                                    return model.isDisconnected ? "—" : "USB"
+                                }
+                                return model.hasBattery ? (model.batteryPercent + "%") : "—"
+                            }
                             color: model.isCharging
                                 ? "#D8F2E0"
                                 : ((model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary)
@@ -393,10 +401,12 @@ Item {
 
                         Row {
                             spacing: 5
-                            visible: model.pollingText.length > 0 || model.dpiText.length > 0
+                            visible: model.isWiredOnly
+                                ? true
+                                : (model.pollingText.length > 0 || model.dpiText.length > 0)
 
                             Rectangle {
-                                visible: model.pollingText.length > 0
+                                visible: model.isWiredOnly || model.pollingText.length > 0
                                 radius: 5
                                 color: Qt.rgba(1, 1, 1, 0.06)
                                 border.width: 1
@@ -407,7 +417,7 @@ Item {
                                 Text {
                                     id: pollingLbl
                                     anchors.centerIn: parent
-                                    text: model.pollingText
+                                    text: model.isWiredOnly ? "USB" : model.pollingText
                                     color: root.fgMuted
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
@@ -415,18 +425,20 @@ Item {
                             }
 
                             Rectangle {
-                                visible: model.dpiText.length > 0
+                                visible: model.isWiredOnly ? (model.hubHost.length > 0) : (model.dpiText.length > 0)
                                 radius: 5
                                 color: Qt.rgba(1, 1, 1, 0.06)
                                 border.width: 1
                                 border.color: Qt.rgba(1, 1, 1, 0.09)
-                                width: dpiLbl.implicitWidth + 11
+                                width: Math.min(104, dpiLbl.implicitWidth + 11)
                                 height: 19
 
                                 Text {
                                     id: dpiLbl
                                     anchors.centerIn: parent
-                                    text: model.dpiText
+                                    width: Math.min(implicitWidth, 94)
+                                    elide: Text.ElideRight
+                                    text: model.isWiredOnly ? model.hubHost : model.dpiText
                                     color: root.fgMuted
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
@@ -465,6 +477,10 @@ Item {
                                 color: model.isCharging ? "#8AD3A2" : root.fgSecondary
                                 font.pixelSize: 11
                                 text: {
+                                    if (model.isWiredOnly) {
+                                        if (model.isDisconnected) return "Відключено"
+                                        return model.hasHubUrl ? "Підключено · Клік — хаб" : "Підключено"
+                                    }
                                     if (model.isCharging) {
                                         return (model.hasBattery && model.batteryPercent >= 100)
                                             ? "Заряджено"
@@ -486,8 +502,10 @@ Item {
                         id: singleSlotArea
                         anchors.fill: parent
                         hoverEnabled: true
+                        cursorShape: model.hasHubUrl ? Qt.PointingHandCursor : Qt.ArrowCursor
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         property point pressPos: Qt.point(0, 0)
+                        property bool pointerDown: false
                         property bool dragging: false
 
                         Timer {
@@ -513,26 +531,44 @@ Item {
                                 return
                             }
                             pressPos = Qt.point(mouse.x, mouse.y)
-                            dragging = true
+                            pointerDown = true
+                            dragging = false
                             root.isPressed = true
-                            if (windowController) windowController.beginDrag(mouse.x, mouse.y)
                         }
                         onPositionChanged: function(mouse) {
-                            if (dragging && windowController) {
-                                windowController.dragBy(mouse.x - pressPos.x, mouse.y - pressPos.y)
+                            if (!pointerDown || !windowController) {
+                                return
+                            }
+                            const dx = mouse.x - pressPos.x
+                            const dy = mouse.y - pressPos.y
+                            if (!dragging) {
+                                if ((dx * dx + dy * dy) >= 25) {
+                                    dragging = true
+                                    windowController.beginDrag(pressPos.x, pressPos.y)
+                                    windowController.dragBy(dx, dy)
+                                }
+                            } else {
+                                windowController.dragBy(dx, dy)
                             }
                         }
                         onReleased: {
-                            if (dragging && windowController) {
-                                dragging = false
-                                root.isPressed = false
+                            const wasDragging = dragging
+                            const wasDown = pointerDown
+                            dragging = false
+                            pointerDown = false
+                            root.isPressed = false
+                            if (wasDragging && windowController) {
                                 windowController.endDrag()
+                            } else if (wasDown && model.hasHubUrl && windowController) {
+                                windowController.openDeviceHub(model.deviceId)
                             }
                         }
                         onCanceled: {
-                            if (dragging && windowController) {
-                                dragging = false
-                                root.isPressed = false
+                            const wasDragging = dragging
+                            dragging = false
+                            pointerDown = false
+                            root.isPressed = false
+                            if (wasDragging && windowController) {
                                 windowController.endDrag()
                             }
                         }
@@ -554,11 +590,20 @@ Item {
                     model: (!root.isEmpty && !root.isSingle) ? deviceManager : null
 
                     Item {
-                        width: 66
+                        width: 68
                         height: root.isMinimal ? 78 : 88
 
                         Behavior on height {
                             NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                        }
+
+                        Rectangle {
+                            anchors.fill: parent
+                            radius: 10
+                            color: Qt.rgba(1, 1, 1, (stripSlotArea.containsMouse && model.hasHubUrl) ? 0.055 : 0.0)
+                            Behavior on color {
+                                ColorAnimation { duration: 160; easing.type: Easing.OutCubic }
+                            }
                         }
 
                         Column {
@@ -578,11 +623,19 @@ Item {
                                 isCharging: model.isCharging
                                 isSleeping: model.isSleeping
                                 isDisconnected: model.isDisconnected
+                                isWiredOnly: model.isWiredOnly
+                                hovered: stripSlotArea.containsMouse
+                                clickable: model.hasHubUrl
                             }
 
                             Text {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                text: model.hasBattery ? (model.batteryPercent + "%") : "—"
+                                text: {
+                                    if (model.isWiredOnly) {
+                                        return model.isDisconnected ? "—" : "USB"
+                                    }
+                                    return model.hasBattery ? (model.batteryPercent + "%") : "—"
+                                }
                                 color: model.isCharging
                                     ? "#D8F2E0"
                                     : ((model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary)
@@ -596,7 +649,7 @@ Item {
 
                             Item {
                                 anchors.horizontalCenter: parent.horizontalCenter
-                                width: 64
+                                width: 66
                                 height: root.isMinimal ? 0 : captionLbl.implicitHeight
                                 opacity: root.isMinimal ? 0.0 : 1.0
                                 clip: true
@@ -616,6 +669,9 @@ Item {
                                     color: model.isCharging ? "#8AD3A2" : root.fgSecondary
                                     font.pixelSize: 10
                                     text: {
+                                        if (model.isWiredOnly) {
+                                            return model.isDisconnected ? "Офлайн" : model.name
+                                        }
                                         if (model.isCharging) return "Заряд"
                                         if (model.isDisconnected) return "Офлайн"
                                         if (model.isSleeping) return "Спить"
@@ -637,8 +693,10 @@ Item {
                             id: stripSlotArea
                             anchors.fill: parent
                             hoverEnabled: true
+                            cursorShape: model.hasHubUrl ? Qt.PointingHandCursor : Qt.ArrowCursor
                             acceptedButtons: Qt.LeftButton | Qt.RightButton
                             property point pressPos: Qt.point(0, 0)
+                            property bool pointerDown: false
                             property bool dragging: false
 
                             Timer {
@@ -666,26 +724,44 @@ Item {
                                     return
                                 }
                                 pressPos = Qt.point(mouse.x, mouse.y)
-                                dragging = true
+                                pointerDown = true
+                                dragging = false
                                 root.isPressed = true
-                                if (windowController) windowController.beginDrag(mouse.x, mouse.y)
                             }
                             onPositionChanged: function(mouse) {
-                                if (dragging && windowController) {
-                                    windowController.dragBy(mouse.x - pressPos.x, mouse.y - pressPos.y)
+                                if (!pointerDown || !windowController) {
+                                    return
+                                }
+                                const dx = mouse.x - pressPos.x
+                                const dy = mouse.y - pressPos.y
+                                if (!dragging) {
+                                    if ((dx * dx + dy * dy) >= 25) {
+                                        dragging = true
+                                        windowController.beginDrag(pressPos.x, pressPos.y)
+                                        windowController.dragBy(dx, dy)
+                                    }
+                                } else {
+                                    windowController.dragBy(dx, dy)
                                 }
                             }
                             onReleased: {
-                                if (dragging && windowController) {
-                                    dragging = false
-                                    root.isPressed = false
+                                const wasDragging = dragging
+                                const wasDown = pointerDown
+                                dragging = false
+                                pointerDown = false
+                                root.isPressed = false
+                                if (wasDragging && windowController) {
                                     windowController.endDrag()
+                                } else if (wasDown && model.hasHubUrl && windowController) {
+                                    windowController.openDeviceHub(model.deviceId)
                                 }
                             }
                             onCanceled: {
-                                if (dragging && windowController) {
-                                    dragging = false
-                                    root.isPressed = false
+                                const wasDragging = dragging
+                                dragging = false
+                                pointerDown = false
+                                root.isPressed = false
+                                if (wasDragging && windowController) {
                                     windowController.endDrag()
                                 }
                             }

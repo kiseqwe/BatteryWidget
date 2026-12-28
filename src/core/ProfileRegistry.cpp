@@ -132,6 +132,7 @@ std::optional<DeviceProfile> ProfileRegistry::parseProfileJson(const QByteArray 
         }
     }
 
+    p.hubUrl = obj.value(QStringLiteral("hub_url")).toString().trimmed();
     p.pollBatterySec = std::max(1, obj.value(QStringLiteral("poll_battery_sec")).toInt(5));
     p.pollSettingsSec = std::max(1, obj.value(QStringLiteral("poll_settings_sec")).toInt(15));
 

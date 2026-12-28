@@ -10,6 +10,17 @@ Item {
     property bool isCharging: false
     property bool isSleeping: false
     property bool isDisconnected: false
+    property bool isWiredOnly: false
+    property bool hovered: false
+    property bool clickable: false
+
+    property real hoverLevel: (hovered && clickable) ? 1.0 : 0.0
+    Behavior on hoverLevel {
+        NumberAnimation {
+            duration: 180
+            easing.type: Easing.OutCubic
+        }
+    }
 
     property real animatedSize: ringSize
     Behavior on animatedSize {
@@ -96,6 +107,9 @@ Item {
     onAnimatedPercentChanged: canvas.requestPaint()
     onAnimatedRingColorChanged: canvas.requestPaint()
     onAnimatedSizeChanged: canvas.requestPaint()
+    onIsWiredOnlyChanged: canvas.requestPaint()
+    onIsDisconnectedChanged: canvas.requestPaint()
+    onHoverLevelChanged: canvas.requestPaint()
     onChargeGlowChanged: canvas.requestPaint()
     onChargePhaseChanged: if (chargeGlow > 0.01) canvas.requestPaint()
     onChargeBreathChanged: if (chargeGlow > 0.01) canvas.requestPaint()
@@ -114,6 +128,36 @@ Item {
             var strokeW = Math.max(3.5, width * 0.074)
             var r = (Math.min(width, height) - strokeW) / 2 - 1.5
             var cg = root.chargeGlow
+            var hl = root.hoverLevel
+
+            // Wired-only peripheral (no battery): calm monochrome full ring with subtle hover highlight
+            if (root.isWiredOnly) {
+                var fillAlpha = root.isDisconnected ? 0.02 : (0.04 + 0.055 * hl)
+                ctx.beginPath()
+                ctx.arc(cx, cy, r - strokeW * 0.35, 0, Math.PI * 2, false)
+                ctx.fillStyle = "rgba(255, 255, 255, " + fillAlpha.toFixed(3) + ")"
+                ctx.fill()
+
+                ctx.beginPath()
+                ctx.arc(cx, cy, r, 0, Math.PI * 2, false)
+                ctx.lineWidth = strokeW * 0.88
+                if (root.isDisconnected) {
+                    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)"
+                } else {
+                    var ringAlpha = 0.36 + 0.28 * hl
+                    ctx.strokeStyle = "rgba(217, 221, 227, " + ringAlpha.toFixed(3) + ")"
+                }
+                ctx.stroke()
+                return
+            }
+
+            // Subtle interactive inner tint when hovering a clickable battery device
+            if (hl > 0.01) {
+                ctx.beginPath()
+                ctx.arc(cx, cy, r - strokeW * 0.4, 0, Math.PI * 2, false)
+                ctx.fillStyle = "rgba(255, 255, 255, " + (0.045 * hl).toFixed(3) + ")"
+                ctx.fill()
+            }
 
             // 1. Subtle breathing inner aura while charging
             if (cg > 0.01) {

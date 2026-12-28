@@ -37,6 +37,7 @@ public:
     Q_INVOKABLE void showContextMenu(const QString &deviceId, double localX, double localY);
     Q_INVOKABLE void showHoverTooltip(int index, double localX, double localY);
     Q_INVOKABLE void hideHoverTooltip();
+    Q_INVOKABLE void openDeviceHub(const QString &deviceId);
 
 signals:
     void addDeviceRequested();

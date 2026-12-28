@@ -6,6 +6,7 @@
 #include "providers/HidTemplateProvider.h"
 #include "providers/LinuxHidTransport.h"
 #include "providers/UPowerProvider.h"
+#include "providers/UsbWiredProvider.h"
 #include "ui/AddDeviceDialog.h"
 #include "ui/DesktopWidgetWindow.h"
 #include "ui/TrayController.h"
@@ -101,9 +102,10 @@ int main(int argc, char *argv[]) {
     auto compxProvider = std::make_shared<bw::CompxHidProvider>(profiles, hidTransport);
     auto templateProvider = std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport);
     auto upowerProvider = std::make_shared<bw::UPowerProvider>();
+    auto usbWiredProvider = std::make_shared<bw::UsbWiredProvider>(profiles);
 
     bw::DeviceManager deviceManager(configStore, cycleTracker,
-                                    {compxProvider, templateProvider, upowerProvider});
+                                    {compxProvider, templateProvider, upowerProvider, usbWiredProvider});
     deviceManager.initialize();
 
     bw::DesktopWidgetWindow desktopWindow(&deviceManager);

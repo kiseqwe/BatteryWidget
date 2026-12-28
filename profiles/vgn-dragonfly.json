@@ -19,6 +19,7 @@
     }
   ],
   "capabilities": ["battery", "voltage", "polling_rate", "dpi"],
+  "hub_url": "https://hub.atk.pro/",
   "poll_battery_sec": 5,
   "poll_settings_sec": 15
 }

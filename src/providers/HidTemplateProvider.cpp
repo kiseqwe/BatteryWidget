@@ -113,6 +113,7 @@ QList<DiscoveredDevice> HidTemplateProvider::discover() {
         dev.icon = profile.icon;
         dev.provider = providerType();
         dev.sourceId = profile.id;
+        dev.defaultHubUrl = profile.hubUrl;
 
         bool anyReadable = false;
         for (const MatchedTemplateNode &mn : matched) {

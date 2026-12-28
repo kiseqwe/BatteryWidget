@@ -117,7 +117,7 @@ private slots:
         bw::AppConfig initial;
         initial.devices.append({QStringLiteral("vgn-dragonfly"), QStringLiteral("compx_17b"),
                                 QStringLiteral("vgn-dragonfly"), QStringLiteral("VGN Dragonfly"),
-                                bw::IconType::Mouse});
+                                bw::IconType::Mouse, QStringLiteral("https://hub.atk.pro/")});
         QVERIFY(cfgStore->saveAtomic(initial));
 
         bw::DeviceManager mgr(cfgStore, tracker, {compx, upower});
@@ -127,7 +127,7 @@ private slots:
         QCOMPARE(mgr.rowCount(), 1);
         QVERIFY(mgr.addDevice({QStringLiteral("headset-1"), QStringLiteral("upower"),
                                QStringLiteral("/org/freedesktop/UPower/devices/headset_1"),
-                               QStringLiteral("Sony XM5"), bw::IconType::Headphones}));
+                               QStringLiteral("Sony XM5"), bw::IconType::Headphones, QString()}));
         QCOMPARE(mgr.rowCount(), 2);
         QVERIFY(countSpy.count() >= 1);
 
@@ -175,7 +175,7 @@ private slots:
         bw::AppConfig initial;
         initial.devices.append({QStringLiteral("vgn-dragonfly"), QStringLiteral("compx_17b"),
                                 QStringLiteral("vgn-dragonfly"), QStringLiteral("VGN Dragonfly"),
-                                bw::IconType::Mouse});
+                                bw::IconType::Mouse, QStringLiteral("https://hub.atk.pro/")});
         QVERIFY(cfgStore->saveAtomic(initial));
 
         bw::DeviceReading active;
@@ -240,7 +240,7 @@ private slots:
         upower->setReading(hs.sourceId, r);
 
         bw::AppConfig initial;
-        initial.devices.append({hs.id, hs.provider, hs.sourceId, hs.defaultName, hs.icon});
+        initial.devices.append({hs.id, hs.provider, hs.sourceId, hs.defaultName, hs.icon, QString()});
         QVERIFY(cfgStore->saveAtomic(initial));
 
         bw::DeviceManager mgr(cfgStore, tracker, {upower});

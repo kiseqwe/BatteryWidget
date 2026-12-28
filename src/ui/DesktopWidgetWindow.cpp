@@ -1,5 +1,7 @@
 #include "ui/DesktopWidgetWindow.h"
 
+#include "core/WebHubLauncher.h"
+
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
 
@@ -356,11 +358,29 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
     menu->addSeparator();
 
     if (!deviceId.isEmpty()) {
-        QAction *resetAct = menu->addAction(QStringLiteral("Скинути цикл"));
-        connect(resetAct, &QAction::triggered, this, [this, deviceId]() {
-            m_deviceManager->resetDeviceCycle(deviceId);
-        });
-        menu->addSeparator();
+        const auto devOpt = m_deviceManager->findTrackedDevice(deviceId);
+        bool addedDeviceAction = false;
+        if (devOpt.has_value() && !devOpt->hubUrl.isEmpty()) {
+            const QString host = WebHubLauncher::shortHostLabel(devOpt->hubUrl);
+            const QString label = host.isEmpty()
+                                      ? QStringLiteral("Відкрити веб-хаб у Chrome")
+                                      : QStringLiteral("Відкрити %1 у Chrome").arg(host);
+            QAction *hubAct = menu->addAction(label);
+            connect(hubAct, &QAction::triggered, this, [this, deviceId]() {
+                openDeviceHub(deviceId);
+            });
+            addedDeviceAction = true;
+        }
+        if (!devOpt.has_value() || !isWiredOnlyProvider(devOpt->provider)) {
+            QAction *resetAct = menu->addAction(QStringLiteral("Скинути цикл"));
+            connect(resetAct, &QAction::triggered, this, [this, deviceId]() {
+                m_deviceManager->resetDeviceCycle(deviceId);
+            });
+            addedDeviceAction = true;
+        }
+        if (addedDeviceAction) {
+            menu->addSeparator();
+        }
     }
 
     QAction *addAct = menu->addAction(QStringLiteral("Додати девайс…"));
@@ -383,6 +403,8 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
 
     const QString name = d.value(QStringLiteral("name")).toString().toHtmlEscaped();
     const QString stateLabel = d.value(QStringLiteral("stateLabel")).toString().toHtmlEscaped();
+    const bool isWiredOnly = d.value(QStringLiteral("isWiredOnly")).toBool();
+    const QString hubHost = d.value(QStringLiteral("hubHost")).toString().toHtmlEscaped();
     const bool hasBattery = d.value(QStringLiteral("hasBattery")).toBool();
     const int pct = d.value(QStringLiteral("batteryPercent")).toInt();
     const QString voltage = d.value(QStringLiteral("voltageText")).toString().toHtmlEscaped();
@@ -393,28 +415,40 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
     const QString startDate = d.value(QStringLiteral("cycleStartDate")).toString().toHtmlEscaped();
     const QString delta = d.value(QStringLiteral("cycleDeltaText")).toString().toHtmlEscaped();
 
-    QStringList line2;
-    if (hasBattery) {
-        QString battPart = QStringLiteral("Заряд: <b>%1%</b>").arg(pct);
-        if (!voltage.isEmpty()) {
-            battPart += QStringLiteral(" (%1)").arg(voltage);
-        }
-        line2.append(battPart);
-    }
-    if (!polling.isEmpty()) line2.append(polling);
-    if (!dpi.isEmpty())     line2.append(dpi);
-
     QString html = QStringLiteral("<b>%1</b> · %2").arg(name, stateLabel);
-    if (!line2.isEmpty()) {
-        html += QStringLiteral("<br>") + line2.join(QStringLiteral(" · "));
-    }
-    html += QStringLiteral("<br>Активно за цикл: <b>%1</b>").arg(activeDetailed);
-    if (!delta.isEmpty()) {
-        html += QStringLiteral(" (%1)").arg(delta);
-    }
-    html += QStringLiteral("<br>Календарно: <b>%1</b>").arg(calendarDetailed);
-    if (!startDate.isEmpty()) {
-        html += QStringLiteral(" (з %1)").arg(startDate);
+    if (isWiredOnly) {
+        html += QStringLiteral("<br>Провідний USB-пристрій");
+        if (!hubHost.isEmpty()) {
+            html += QStringLiteral("<br><span style=\"color:#a8b3bd;\">Клік — відкрити %1 у Chrome</span>")
+                        .arg(hubHost);
+        }
+    } else {
+        QStringList line2;
+        if (hasBattery) {
+            QString battPart = QStringLiteral("Заряд: <b>%1%</b>").arg(pct);
+            if (!voltage.isEmpty()) {
+                battPart += QStringLiteral(" (%1)").arg(voltage);
+            }
+            line2.append(battPart);
+        }
+        if (!polling.isEmpty()) line2.append(polling);
+        if (!dpi.isEmpty())     line2.append(dpi);
+
+        if (!line2.isEmpty()) {
+            html += QStringLiteral("<br>") + line2.join(QStringLiteral(" · "));
+        }
+        html += QStringLiteral("<br>Активно за цикл: <b>%1</b>").arg(activeDetailed);
+        if (!delta.isEmpty()) {
+            html += QStringLiteral(" (%1)").arg(delta);
+        }
+        html += QStringLiteral("<br>Календарно: <b>%1</b>").arg(calendarDetailed);
+        if (!startDate.isEmpty()) {
+            html += QStringLiteral(" (з %1)").arg(startDate);
+        }
+        if (!hubHost.isEmpty()) {
+            html += QStringLiteral("<br><span style=\"color:#a8b3bd;\">Клік — відкрити %1 у Chrome</span>")
+                        .arg(hubHost);
+        }
     }
 
     m_tooltipLabel->setText(html);
@@ -478,6 +512,13 @@ void DesktopWidgetWindow::hideHoverTooltip() {
     m_tooltipFadeAnim->setStartValue(m_tooltipOpacity->opacity());
     m_tooltipFadeAnim->setEndValue(0.0);
     m_tooltipFadeAnim->start();
+}
+
+void DesktopWidgetWindow::openDeviceHub(const QString &deviceId) {
+    hideHoverTooltip();
+    if (m_deviceManager) {
+        m_deviceManager->openDeviceHub(deviceId);
+    }
 }
 
 } // namespace bw
