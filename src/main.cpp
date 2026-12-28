@@ -1,0 +1,135 @@
+#include "core/ConfigStore.h"
+#include "core/DeviceManager.h"
+#include "core/DischargeCycleTracker.h"
+#include "core/ProfileRegistry.h"
+#include "providers/CompxHidProvider.h"
+#include "providers/HidTemplateProvider.h"
+#include "providers/LinuxHidTransport.h"
+#include "providers/UPowerProvider.h"
+#include "ui/AddDeviceDialog.h"
+#include "ui/DesktopWidgetWindow.h"
+#include "ui/TrayController.h"
+
+#include <QApplication>
+#include <QCoreApplication>
+#include <QDir>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QSocketNotifier>
+
+#include <csignal>
+#include <memory>
+#include <sys/socket.h>
+#include <unistd.h>
+
+namespace {
+
+int g_sigPipe[2] = {-1, -1};
+
+void posixSignalHandler(int) {
+    const char byte = 1;
+    if (g_sigPipe[0] >= 0) {
+        [[maybe_unused]] ssize_t ignored = ::write(g_sigPipe[0], &byte, sizeof(byte));
+    }
+}
+
+void installSignalHandlers(QCoreApplication &app) {
+    if (::socketpair(AF_UNIX, SOCK_STREAM, 0, g_sigPipe) != 0) {
+        return;
+    }
+    auto *notifier = new QSocketNotifier(g_sigPipe[1], QSocketNotifier::Read, &app);
+    QObject::connect(notifier, &QSocketNotifier::activated, &app, [notifier, &app]() {
+        notifier->setEnabled(false);
+        char tmp = 0;
+        [[maybe_unused]] ssize_t ignored = ::read(g_sigPipe[1], &tmp, sizeof(tmp));
+        app.quit();
+    });
+
+    struct sigaction sa{};
+    sa.sa_handler = posixSignalHandler;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = SA_RESTART;
+    ::sigaction(SIGINT, &sa, nullptr);
+    ::sigaction(SIGTERM, &sa, nullptr);
+}
+
+bool acquireSingleInstance(QLocalServer &server) {
+    const QString user = qEnvironmentVariable("USER", QStringLiteral("default"));
+    const QString serverName = QStringLiteral("battery-widget-") + user;
+
+    QLocalSocket probe;
+    probe.connectToServer(serverName);
+    if (probe.waitForConnected(200)) {
+        probe.disconnectFromServer();
+        return false; // Already running
+    }
+
+    QLocalServer::removeServer(serverName);
+    return server.listen(serverName);
+}
+
+} // namespace
+
+int main(int argc, char *argv[]) {
+    QApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("BatteryWidget"));
+    app.setOrganizationName(QStringLiteral("BatteryWidget"));
+    app.setQuitOnLastWindowClosed(false);
+
+    QLocalServer instanceServer;
+    if (!acquireSingleInstance(instanceServer)) {
+        qInfo("BatteryWidget is already running.");
+        return 0;
+    }
+
+    installSignalHandlers(app);
+
+    // Load device profiles: embedded built-in -> installed share -> local exe dir -> user overrides
+    bw::ProfileRegistry profiles;
+    const QString exeDir = QCoreApplication::applicationDirPath();
+    profiles.loadFromDirectories({
+        QStringLiteral(":/profiles"),
+        exeDir + QStringLiteral("/../share/battery-widget/profiles"),
+        exeDir + QStringLiteral("/profiles"),
+        bw::ProfileRegistry::userProfilesDir(),
+    });
+
+    auto configStore = std::make_shared<bw::ConfigStore>(bw::ConfigStore::defaultConfigPath());
+    auto cycleTracker = std::make_shared<bw::DischargeCycleTracker>(bw::ConfigStore::defaultStatePath());
+    auto hidTransport = std::make_shared<bw::LinuxHidTransport>();
+
+    auto compxProvider = std::make_shared<bw::CompxHidProvider>(profiles, hidTransport);
+    auto templateProvider = std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport);
+    auto upowerProvider = std::make_shared<bw::UPowerProvider>();
+
+    bw::DeviceManager deviceManager(configStore, cycleTracker,
+                                    {compxProvider, templateProvider, upowerProvider});
+    deviceManager.initialize();
+
+    bw::DesktopWidgetWindow desktopWindow(&deviceManager);
+    bw::TrayController tray(&deviceManager);
+
+    std::unique_ptr<bw::AddDeviceDialog> dialog;
+    auto openAddDialog = [&]() {
+        if (!dialog) {
+            dialog = std::make_unique<bw::AddDeviceDialog>(&deviceManager);
+        }
+        dialog->refreshLists();
+        dialog->show();
+        dialog->raise();
+        dialog->activateWindow();
+    };
+
+    QObject::connect(&tray, &bw::TrayController::addDeviceRequested, openAddDialog);
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::addDeviceRequested, openAddDialog);
+    QObject::connect(&tray, &bw::TrayController::quitRequested, &app, &QCoreApplication::quit);
+    QObject::connect(&app, &QCoreApplication::aboutToQuit, [&]() {
+        desktopWindow.close();
+        deviceManager.shutdown();
+    });
+
+    desktopWindow.show();
+    tray.show();
+
+    return app.exec();
+}

@@ -7,7 +7,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core DBus Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Quick Qml DBus Network Svg Test)
+find_package(LayerShellQt REQUIRED)
+find_package(KF6WindowSystem REQUIRED)
 
 add_library(battery_core STATIC
     src/core/DeviceTypes.h
@@ -52,3 +54,25 @@ bw_add_test(test_profile_registry tests/test_profile_registry.cpp)
 bw_add_test(test_cycle_tracker tests/test_cycle_tracker.cpp)
 bw_add_test(test_hid_providers tests/test_hid_providers.cpp)
 bw_add_test(test_device_manager tests/test_device_manager.cpp)
+
+add_executable(battery-widget
+    src/main.cpp
+    src/ui/DesktopWidgetWindow.h
+    src/ui/DesktopWidgetWindow.cpp
+    src/ui/TrayController.h
+    src/ui/TrayController.cpp
+    src/ui/AddDeviceDialog.h
+    src/ui/AddDeviceDialog.cpp
+)
+target_link_libraries(battery-widget PRIVATE
+    battery_core
+    Qt6::Gui
+    Qt6::Widgets
+    Qt6::Quick
+    Qt6::Qml
+    Qt6::Network
+    Qt6::Svg
+    LayerShellQt::Interface
+    KF6::WindowSystem
+)
+target_compile_options(battery-widget PRIVATE -Wall -Wextra -Wpedantic)
