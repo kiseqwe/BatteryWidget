@@ -7,9 +7,11 @@
 #include "providers/CompxHidProvider.h"
 #include "providers/HidTemplateProvider.h"
 #include "providers/HyperXHidProvider.h"
+#include "providers/KeychronHidProvider.h"
 #include "providers/LinuxHidTransport.h"
 #include "providers/LogitechHidppProvider.h"
 #include "providers/RazerHidProvider.h"
+#include "providers/RongyuanHidProvider.h"
 #include "providers/UPowerProvider.h"
 #include "providers/UsbWiredProvider.h"
 #include "ui/AddDeviceDialog.h"
@@ -169,6 +171,8 @@ int runCliProbe(int argc, char *argv[], bool debug) {
         std::make_shared<bw::RazerHidProvider>(hidTransport),
         std::make_shared<bw::HyperXHidProvider>(hidTransport),
         std::make_shared<bw::AuroraHidProvider>(hidTransport),
+        std::make_shared<bw::KeychronHidProvider>(hidTransport),
+        std::make_shared<bw::RongyuanHidProvider>(hidTransport),
         std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport),
         std::make_shared<bw::UPowerProvider>(),
     };
@@ -311,13 +315,16 @@ int main(int argc, char *argv[]) {
     auto razerProvider = std::make_shared<bw::RazerHidProvider>(hidTransport);
     auto hyperxProvider = std::make_shared<bw::HyperXHidProvider>(hidTransport);
     auto auroraProvider = std::make_shared<bw::AuroraHidProvider>(hidTransport);
+    auto keychronProvider = std::make_shared<bw::KeychronHidProvider>(hidTransport);
+    auto rongyuanProvider = std::make_shared<bw::RongyuanHidProvider>(hidTransport);
     auto templateProvider = std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport);
     auto upowerProvider = std::make_shared<bw::UPowerProvider>();
     auto usbWiredProvider = std::make_shared<bw::UsbWiredProvider>(profiles);
 
     bw::DeviceManager deviceManager(configStore, cycleTracker,
                                     {compxProvider, logitechProvider, razerProvider, hyperxProvider,
-                                     auroraProvider, templateProvider, upowerProvider, usbWiredProvider});
+                                     auroraProvider, keychronProvider, rongyuanProvider,
+                                     templateProvider, upowerProvider, usbWiredProvider});
     deviceManager.initialize();
 
     bw::ThemeEngine themeEngine;

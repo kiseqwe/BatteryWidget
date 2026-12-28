@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(BatteryWidget VERSION 1.2.1 LANGUAGES CXX)
+project(BatteryWidget VERSION 1.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -47,6 +47,10 @@ add_library(battery_core STATIC
     src/providers/HyperXHidProvider.cpp
     src/providers/AuroraHidProvider.h
     src/providers/AuroraHidProvider.cpp
+    src/providers/KeychronHidProvider.h
+    src/providers/KeychronHidProvider.cpp
+    src/providers/RongyuanHidProvider.h
+    src/providers/RongyuanHidProvider.cpp
     src/providers/HidTemplateProvider.h
     src/providers/HidTemplateProvider.cpp
     src/providers/UPowerProvider.h

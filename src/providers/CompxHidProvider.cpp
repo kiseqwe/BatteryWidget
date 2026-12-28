@@ -115,23 +115,48 @@ QString formatUdevHint(uint16_t vid, uint16_t pid) {
     return IHidTransport::formatUdevHint(vid, pid);
 }
 
+bool isSharedKeyboardMouseVendor(uint16_t vid) {
+    return vid == 0x0C45 || vid == 0x258A || vid == 0x320F || vid == 0x248A;
+}
+
 bool isKnownCompxAutoVendor(uint16_t vid) {
     switch (vid) {
-    case 0x3554: // CompX OEM (VGN, VXE, ATK, Lamzu, Scyrox, MCHOSE, Zaopin, Incott, Darmoshark)
+    case 0x3554: // CompX OEM (VGN, VXE, ATK, Lamzu, Scyrox, MCHOSE, Zaopin, Incott, Darmoshark, Ajazz, Delux, Kysona, Phylina, Inphic, RAWM, Waizowl)
     case 0x373B: // ATK / VXE 8K (Nordic 52840 / 54L15)
     case 0x373E: // Lamzu
     case 0x37B0: // Lamzu
-    case 0x25A7: // Areson / Pulsar X2 / Xlite
-    case 0x3710: // Pulsar 8K Gen.2 / OEM
-    case 0x1D57: // Attack Shark (X3, X6, X11, R1)
+    case 0x25A7: // Areson / Pulsar / Darmoshark / Delux / Kysona
+    case 0x3710: // Pulsar 8K Gen.2 / MCHOSE / OEM
+    case 0x1D57: // Attack Shark (X3, X6, X11, R1) / Kysona
     case 0x093A: // PixArt / Incott G24 Pro
     case 0x3770: // Hitscan Hyperlight
-    case 0x320F: // VXE R1 alt
+    case 0x320F: // Sonix / VXE R1 alt
     case 0x3537: // VXE R1 alt
+    case 0x248A: // Telink / Maxxter OEM (Ajazz, Delux, Kysona, Phylina, Inphic, Darmoshark)
+    case 0x258A: // SinoWealth OEM (Ajazz, Phylina, Inphic, Delux)
+    case 0x0C45: // Microdia / Sonix OEM (Ajazz, Delux, Inphic)
+    case 0x0300: // Ajazz
+    case 0x260D: // Darmoshark / Motospeed
+    case 0x352D: // RAWM / Waizowl OEM
+    case 0x1EA7: // OEM 2.4G gaming mouse
         return true;
     default:
         return false;
     }
+}
+
+bool looksLikeKeyboardName(const QString &hidName) {
+    const QString lower = hidName.toLower();
+    return lower.contains(QLatin1String("keyboard")) ||
+           lower.contains(QLatin1String("keyb")) ||
+           lower.contains(QLatin1String("aula")) ||
+           lower.contains(QLatin1String("royal kludge")) ||
+           lower.contains(QLatin1String("epomaker")) ||
+           lower.contains(QLatin1String("cidoo")) ||
+           lower.contains(QLatin1String("leobog")) ||
+           lower.contains(QLatin1String("xinmeng")) ||
+           lower.contains(QLatin1String("akko")) ||
+           lower.contains(QLatin1String("monsgeek"));
 }
 
 QString knownAutoCompxModelName(uint16_t vid, uint16_t pid) {
@@ -192,6 +217,37 @@ QString guessAutoCompxHubUrl(uint16_t vid, const QString &name) {
     }
     if (lower.contains(QLatin1String("pulsar"))) {
         return QStringLiteral("https://bbb.pulsar.gg/");
+    }
+    if (lower.contains(QLatin1String("attack shark")) || lower.contains(QLatin1String("attackshark"))) {
+        return QStringLiteral("https://attackshark.com/");
+    }
+    if (vid == 0x0300 || lower.contains(QLatin1String("ajazz")) || lower.contains(QLatin1String("aj199")) ||
+        lower.contains(QLatin1String("aj139")) || lower.contains(QLatin1String("aj159")) ||
+        lower.contains(QLatin1String("aj179"))) {
+        return QStringLiteral("https://ajazz.gearfusion.com/");
+    }
+    if (lower.contains(QLatin1String("delux")) || lower.contains(QLatin1String("m800")) ||
+        lower.contains(QLatin1String("m900"))) {
+        return QStringLiteral("https://www.deluxworld.com/");
+    }
+    if (lower.contains(QLatin1String("kysona"))) {
+        return QStringLiteral("https://shop.kysona.com/");
+    }
+    if (vid == 0x260D || lower.contains(QLatin1String("darmoshark"))) {
+        return QStringLiteral("https://darmoshark.com/");
+    }
+    if (lower.contains(QLatin1String("incott")) || lower.contains(QLatin1String("ghero")) ||
+        lower.contains(QLatin1String("g24")) || lower.contains(QLatin1String("g23"))) {
+        return QStringLiteral("https://incottwebdriver.netlify.app/");
+    }
+    if (lower.contains(QLatin1String("rawm"))) {
+        return QStringLiteral("https://www.rawmshop.com/");
+    }
+    if (lower.contains(QLatin1String("waizowl"))) {
+        return QStringLiteral("https://waizowl.com/");
+    }
+    if (lower.contains(QLatin1String("zaopin"))) {
+        return QStringLiteral("https://www.controlhub.top/zaopin/");
     }
     return {};
 }
@@ -329,6 +385,15 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
         }
         if (!IHidTransport::descriptorHasReportId(node.reportDescriptor, compx::kReportId)) {
             continue;
+        }
+        if (isSharedKeyboardMouseVendor(node.vendorId)) {
+            const bool hasVendorPage =
+                IHidTransport::descriptorHasUsagePage(node.reportDescriptor, 0xFF02) ||
+                IHidTransport::descriptorHasUsagePage(node.reportDescriptor, 0xFF00) ||
+                IHidTransport::descriptorHasUsagePage(node.reportDescriptor, 0xFFFF);
+            if (!hasVendorPage || looksLikeKeyboardName(node.hidName)) {
+                continue;
+            }
         }
         autoByVidPid[key].append(node);
     }

@@ -10,13 +10,15 @@
     - **Logitech G435 LIGHTSPEED** (`046d:0acb` і `046d:0adf`) — напруга в `mV` → `%`, із безпечною перевіркою тиші в `/proc/asound` для `0acb`, щоб не переривати звук під час ігор чи дзвінків.
   - **Razer (`razer_hid`):** бездротові миші та донгли (`1532:*` — Viper Ultimate / V2 Pro / V3 Pro / Mini SE, DeathAdder V2/V3/V4 Pro, Basilisk Ultimate / V3 Pro / X HyperSpeed, Orochi V2, Naga Pro, Cobra Pro, HyperPolling 8K тощо) — заряд (`%`) і статус зарядки.
   - **HyperX (`hyperx_hid`):** бездротові гарнітури Cloud II Wireless (HP & Kingston), Cloud III S Wireless, Cloud Alpha Wireless, Cloud Alpha 2 Wireless, Cloud Flight Wireless — заряд (`%`), напруга та статус зарядки.
-  - **Китайські та boutique-бренди:**
-    - **CompX (`compx_17b` + автопошук):** VGN Dragonfly 4K/F1, VXE R1 / MAD R, ATK F1 / A9 / Zero (включно з Nordic 54L15 Protocol 2), Lamzu (CompX), Pulsar X2 / Xlite / 8K, Attack Shark (X3/X6/X11/R1), Scyrox, MCHOSE, Incott, Hitscan, Zaopin — заряд (`%`), напруга, `Hz`, `DPI` та анімація зарядки.
+  - **Китайські та boutique-бренди (миші та клавіатури):**
+    - **CompX (`compx_17b` + автопошук):** VGN Dragonfly 4K/F1, VXE R1 / MAD R, ATK F1 / A9 / Zero (включно з Nordic 54L15 Protocol 2), Lamzu (CompX), Pulsar X2 / Xlite / 8K, Attack Shark, Ajazz, Delux, Kysona, Phylina, Inphic, MCHOSE, Darmoshark, Incott, RAWM, Waizowl, Zaopin, Scyrox, Hitscan — заряд (`%`), напруга, `Hz`, `DPI` та анімація зарядки.
     - **WLmouse та Lamzu Aurora (`aurora_hid`):** Beast X / Beast X Mini Pro (`36a7:*`) та Lamzu Aurora (`373e:*`, `37b0:*`) — заряд (`%`) і статус зарядки + швидкий перехід у веб-хаб.
-  - Стандартні **Bluetooth / UPower** пристрої (миші, клавіатури, навушники, геймпади, ноутбуки) — автоматично через D-Bus `UPower`.
+    - **Keychron та Lemokey (`keychron_hid`):** 2.4GHz Link-приймачі (`3434:d030`, `362d:d030`) та бездротові клавіатури/миші (Feature Reports `0x51`/`0x52`/`0x54`) — заряд (`%`), статус зарядки, визначення сну + хаби `launcher.keychron.com` / `launcher.lemokey.com`.
+    - **Akko та MonsGeek (`rongyuan_hid`):** 2.4GHz RongYuan-приймачі та клавіатури (`3151:*`, протокол `0xF7` → `0x05`) — заряд (`%`), статус зарядки + хаби `app.monsgeek.com` / `en.akkogear.com`.
+  - Стандартні **Bluetooth / UPower** пристрої (миші, клавіатури Keychron/Akko/Aula/Royal Kludge/Epomaker/Cidoo/Leobog/MelGeek/Lofree/Angry Miao/Qwertykeys/Wuque, TWS/BT-ЦАП Moondrop/FiiO/KZ/CCA, геймпади, ноутбуки) — автоматично через D-Bus `UPower`.
   - Довільні HID-девайси через JSON-профілі у `~/.config/battery-widget/profiles/` без перекомпіляції.
-- **Провідні USB / HID девайси та веб-хаби:**
-  - Автоматичний список усіх підключених USB та HID пристроїв у системі (із назвами з `usb.ids`, автовизначенням іконок миші, клавіатури, навушників, мікрофону, вебкамери, геймпада).
+- **Провідні USB / HID / Audio девайси та веб-хаби:**
+  - Автоматичний список усіх підключених USB, HID та аудіо-пристроїв (клавіатури Keychron, Lemokey, Akko, MonsGeek, Aula, Royal Kludge, Epomaker, Cidoo, Xinmeng, Leobog, KBDFans, Qwertykeys, Wuque Studio, Meletrix, Owlab, Graystudio, Angry Miao, MelGeek, Lofree, DrunkDeer, Everglide, Irok, Madlions; USB-мікрофони Fifine, Maono, Boya, Comica; USB-ЦАП та DSP-навушники FiiO, Moondrop, Truthear, 7Hz, Simgot, Kiwi Ears, Dunu, Aful) із автовизначенням іконок та офіційних WebHID/VIA/PEQ-хабів.
   - Живе відстеження статусу підключення (`Підключено` / `Відключено`).
   - Клік по девайсу на віджеті відкриває його веб-хаб (наприклад `https://hub.atk.pro/`, `https://luminkey.club/`) **виключно у Chromium-браузері** (Chrome / Chromium / Brave / Vivaldi / Edge) для коректної роботи WebHID.
 - **Трекер циклу розряду:**

@@ -289,6 +289,12 @@ QString providerShortTag(const DeviceConfig &dc) {
     if (dc.provider == QLatin1String("aurora_hid")) {
         return QStringLiteral("Aurora / WLmouse");
     }
+    if (dc.provider == QLatin1String("keychron_hid")) {
+        return QStringLiteral("Keychron / Lemokey");
+    }
+    if (dc.provider == QLatin1String("rongyuan_hid")) {
+        return QStringLiteral("Akko / MonsGeek");
+    }
     return QStringLiteral("Бездротовий HID");
 }
 
@@ -1632,6 +1638,10 @@ void AddDeviceDialog::populateAvailable() {
             item.badgeText = QStringLiteral("HyperX HID");
         } else if (dev.provider == QLatin1String("aurora_hid")) {
             item.badgeText = QStringLiteral("Aurora / WLmouse");
+        } else if (dev.provider == QLatin1String("keychron_hid")) {
+            item.badgeText = QStringLiteral("Keychron / Lemokey");
+        } else if (dev.provider == QLatin1String("rongyuan_hid")) {
+            item.badgeText = QStringLiteral("Akko / MonsGeek");
         } else {
             item.badgeText = QStringLiteral("Бездротовий HID");
         }
