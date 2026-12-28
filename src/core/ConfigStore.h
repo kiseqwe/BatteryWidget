@@ -2,6 +2,8 @@
 
 #include "core/DeviceTypes.h"
 
+#include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
 #include <QString>
 
@@ -23,6 +25,11 @@ public:
     bool exists() const;
     AppConfig load() const;
     bool saveAtomic(const AppConfig &config) const;
+
+    static AppearanceConfig parseAppearance(const QJsonObject &ap);
+    static QJsonObject serializeAppearance(const AppearanceConfig &appearance);
+    static QList<DeviceConfig> parseDevices(const QJsonArray &devArr);
+    static QJsonArray serializeDevices(const QList<DeviceConfig> &devices);
 
     static QString defaultConfigPath();
     static QString defaultStatePath();

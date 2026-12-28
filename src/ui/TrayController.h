@@ -20,16 +20,19 @@ public:
 signals:
     void addDeviceRequested();
     void appearanceRequested();
+    void profilesRequested();
     void quitRequested();
 
 private slots:
     void updateTooltip();
     void syncModeActions();
+    void rebuildProfilesMenu();
 
 private:
     DeviceManager *m_deviceManager = nullptr;
     std::unique_ptr<QSystemTrayIcon> m_tray;
     std::unique_ptr<QMenu> m_menu;
+    QMenu *m_profilesMenu = nullptr;
     QAction *m_detailedAction = nullptr;
     QAction *m_minimalAction = nullptr;
 };

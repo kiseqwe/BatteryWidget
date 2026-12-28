@@ -3,6 +3,7 @@
 #include "core/AppUpdater.h"
 #include "core/DeviceManager.h"
 #include "core/ThemeEngine.h"
+#include "core/UserProfileStore.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
@@ -41,6 +42,10 @@ private:
     void populateTracked();
     void populateAvailable();
     void buildAppearancePage(QWidget *parent);
+    void buildProfilesPage(QWidget *parent);
+    void populateProfiles();
+    void updateProfileSnapshotSummary();
+    void showProfileStatus(const QString &text, bool isError = false);
     void syncAppearanceControls();
     void syncAutostartButton();
     void updateAppearance(const AppearanceConfig &cfg);
@@ -55,6 +60,7 @@ private:
     QPushButton *m_myDevicesTabBtn = nullptr;
     QPushButton *m_addDeviceTabBtn = nullptr;
     QPushButton *m_appearanceTabBtn = nullptr;
+    QPushButton *m_profilesTabBtn = nullptr;
     QStackedWidget *m_stack = nullptr;
 
     // Tab 0: My Devices
@@ -101,6 +107,14 @@ private:
     QLabel *m_wallpaperMetaLabel = nullptr;
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityValueLabel = nullptr;
+
+    // Tab 3: User Profiles
+    UserProfileStore m_profileStore;
+    QLineEdit *m_profileNameEdit = nullptr;
+    QLabel *m_profileSnapshotSummary = nullptr;
+    QLabel *m_profileStatusLabel = nullptr;
+    QScrollArea *m_profilesScroll = nullptr;
+    QVBoxLayout *m_profilesLayout = nullptr;
 
     // Footer controls
     QPushButton *m_autostartBtn = nullptr;

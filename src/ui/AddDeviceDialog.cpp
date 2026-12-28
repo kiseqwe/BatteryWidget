@@ -6,6 +6,7 @@
 #include "providers/UsbWiredProvider.h"
 
 #include <QColorDialog>
+#include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
@@ -15,6 +16,7 @@
 #include <QIcon>
 #include <QLabel>
 #include <QLinearGradient>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -372,15 +374,22 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
     m_appearanceTabBtn->setCheckable(true);
     m_appearanceTabBtn->setCursor(Qt::PointingHandCursor);
 
+    m_profilesTabBtn = new QPushButton(QStringLiteral("Профілі"), tabPill);
+    m_profilesTabBtn->setObjectName(QStringLiteral("segTabBtn"));
+    m_profilesTabBtn->setCheckable(true);
+    m_profilesTabBtn->setCursor(Qt::PointingHandCursor);
+
     auto *tabGroup = new QButtonGroup(this);
     tabGroup->setExclusive(true);
     tabGroup->addButton(m_myDevicesTabBtn, 0);
     tabGroup->addButton(m_addDeviceTabBtn, 1);
     tabGroup->addButton(m_appearanceTabBtn, 2);
+    tabGroup->addButton(m_profilesTabBtn, 3);
 
     tabRow->addWidget(m_myDevicesTabBtn);
     tabRow->addWidget(m_addDeviceTabBtn);
     tabRow->addWidget(m_appearanceTabBtn);
+    tabRow->addWidget(m_profilesTabBtn);
     headerLayout->addWidget(tabPill, 0, Qt::AlignVCenter);
 
     outer->addWidget(headerBar);
@@ -541,6 +550,11 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
     buildAppearancePage(appearPage);
     m_stack->addWidget(appearPage);
 
+    // === PAGE 3: USER PROFILES ===
+    auto *profilesPage = new QWidget(m_stack);
+    buildProfilesPage(profilesPage);
+    m_stack->addWidget(profilesPage);
+
     outer->addWidget(m_stack, 1);
 
     // ── Footer Bar ──────────────────────────────────────────────────────────
@@ -550,15 +564,6 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
     auto *footerLayout = new QHBoxLayout(footerBar);
     footerLayout->setContentsMargins(20, 12, 20, 14);
     footerLayout->setSpacing(10);
-
-    auto *profilesBtn = new QPushButton(QStringLiteral("Папка профілів…"), footerBar);
-    profilesBtn->setObjectName(QStringLiteral("ghostBtn"));
-    profilesBtn->setCursor(Qt::PointingHandCursor);
-    connect(profilesBtn, &QPushButton::clicked, this, []() {
-        const QString dir = ProfileRegistry::userProfilesDir();
-        QDir().mkpath(dir);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
-    });
 
     m_autostartBtn = new QPushButton(footerBar);
     m_autostartBtn->setObjectName(QStringLiteral("filterChip"));
@@ -617,7 +622,6 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
     closeBtn->setCursor(Qt::PointingHandCursor);
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
 
-    footerLayout->addWidget(profilesBtn);
     footerLayout->addWidget(m_autostartBtn);
     footerLayout->addWidget(m_updateBtn);
     footerLayout->addWidget(m_updateStatusLabel);
@@ -725,8 +729,10 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
                 applyThemeStyle();
                 populateTracked();
                 populateAvailable();
+                populateProfiles();
             }
             syncAppearanceControls();
+            updateProfileSnapshotSummary();
             if (m_previewWidget) {
                 m_previewWidget->update();
             }
@@ -1276,25 +1282,33 @@ void AddDeviceDialog::switchTab(int index) {
     if (!m_stack) {
         return;
     }
-    const int clamped = std::clamp(index, 0, 2);
+    const int clamped = std::clamp(index, 0, 3);
     m_stack->setCurrentIndex(clamped);
     if (m_myDevicesTabBtn) m_myDevicesTabBtn->setChecked(clamped == 0);
     if (m_addDeviceTabBtn) m_addDeviceTabBtn->setChecked(clamped == 1);
     if (m_appearanceTabBtn) m_appearanceTabBtn->setChecked(clamped == 2);
+    if (m_profilesTabBtn) m_profilesTabBtn->setChecked(clamped == 3);
     if (clamped == 2) {
         if (m_themeEngine) {
             m_themeEngine->ensureWallpaperLoaded();
         }
         syncAppearanceControls();
+    } else if (clamped == 3) {
+        updateProfileSnapshotSummary();
+        populateProfiles();
     }
 }
 
 void AddDeviceDialog::updateTabCounters() {
-    if (!m_myDevicesTabBtn || !m_deviceManager) {
-        return;
+    if (m_myDevicesTabBtn && m_deviceManager) {
+        const int count = static_cast<int>(m_deviceManager->trackedDevices().size());
+        m_myDevicesTabBtn->setText(QStringLiteral("Мої девайси (%1)").arg(count));
     }
-    const int count = static_cast<int>(m_deviceManager->trackedDevices().size());
-    m_myDevicesTabBtn->setText(QStringLiteral("Мої девайси (%1)").arg(count));
+    if (m_profilesTabBtn) {
+        const int pCount = static_cast<int>(m_profileStore.listProfiles().size());
+        m_profilesTabBtn->setText(pCount > 0 ? QStringLiteral("Профілі (%1)").arg(pCount)
+                                             : QStringLiteral("Профілі"));
+    }
 }
 
 void AddDeviceDialog::clearLayout(QLayout *layout) {
@@ -1324,6 +1338,8 @@ void AddDeviceDialog::refreshLists() {
     updateTabCounters();
     populateTracked();
     populateAvailable();
+    updateProfileSnapshotSummary();
+    populateProfiles();
     if (m_deviceManager) {
         m_deviceManager->requestDiscovery();
     }
@@ -2251,6 +2267,364 @@ void AddDeviceDialog::syncAppearanceControls() {
     }
 
     m_syncingAppearance = false;
+}
+
+namespace {
+
+QString themeModeLabel(const QString &mode) {
+    if (mode == QLatin1String("wallpaper")) return QStringLiteral("Під шпалери");
+    if (mode == QLatin1String("dark"))      return QStringLiteral("Темна");
+    if (mode == QLatin1String("light"))     return QStringLiteral("Світла");
+    return QStringLiteral("Система");
+}
+
+QString borderSummaryLabel(const AppearanceConfig &ap) {
+    if (ap.borderStyle == QLatin1String("off")) {
+        return QStringLiteral("Обводка: Вимк");
+    }
+    if (ap.gradientSource == QLatin1String("wallpaper")) {
+        return QStringLiteral("Обводка: Шпалери");
+    }
+    if (ap.gradientSource == QLatin1String("system")) {
+        return QStringLiteral("Обводка: Система");
+    }
+    if (ap.gradientSource == QLatin1String("custom")) {
+        return QStringLiteral("Обводка: Своя");
+    }
+    const GradientPresetInfo preset = ThemeEngine::findPreset(ap.gradientPreset);
+    return QStringLiteral("Обводка: %1").arg(preset.label);
+}
+
+QString providerShortLabel(const QString &provider) {
+    if (isWiredOnlyProvider(provider))           return QStringLiteral("USB");
+    if (provider == QLatin1String("upower"))     return QStringLiteral("Bluetooth");
+    return QStringLiteral("HID");
+}
+
+} // namespace
+
+void AddDeviceDialog::buildProfilesPage(QWidget *parent) {
+    auto *lay = new QVBoxLayout(parent);
+    lay->setContentsMargins(20, 16, 20, 12);
+    lay->setSpacing(12);
+
+    // Top description + Open folder button
+    auto *topRow = new QHBoxLayout();
+    auto *hintLbl = new QLabel(
+        QStringLiteral("Зберігайте різні набори девайсів разом із режимом і темою (наприклад «Дім», «Робота», «Ігровий») та перемикайтесь в один клік."),
+        parent);
+    hintLbl->setObjectName(QStringLiteral("sectionHint"));
+    hintLbl->setWordWrap(true);
+
+    auto *openDirBtn = new QPushButton(QStringLiteral("Папка…"), parent);
+    openDirBtn->setObjectName(QStringLiteral("ghostBtn"));
+    openDirBtn->setCursor(Qt::PointingHandCursor);
+    openDirBtn->setToolTip(m_profileStore.dirPath());
+    connect(openDirBtn, &QPushButton::clicked, this, [this]() {
+        QDir().mkpath(m_profileStore.dirPath());
+        QDesktopServices::openUrl(QUrl::fromLocalFile(m_profileStore.dirPath()));
+    });
+
+    topRow->addWidget(hintLbl, 1);
+    topRow->addWidget(openDirBtn, 0, Qt::AlignVCenter);
+    lay->addLayout(topRow);
+
+    // Save current state card
+    auto *saveCard = new QFrame(parent);
+    saveCard->setObjectName(QStringLiteral("subtleCard"));
+    auto *saveLay = new QVBoxLayout(saveCard);
+    saveLay->setContentsMargins(16, 14, 16, 14);
+    saveLay->setSpacing(9);
+
+    auto *saveTitle = new QLabel(QStringLiteral("Зберегти поточну конфігурацію як профіль"), saveCard);
+    saveTitle->setObjectName(QStringLiteral("cardTitle"));
+    saveLay->addWidget(saveTitle);
+
+    m_profileSnapshotSummary = new QLabel(saveCard);
+    m_profileSnapshotSummary->setObjectName(QStringLiteral("cardSubtitle"));
+    m_profileSnapshotSummary->setWordWrap(true);
+    saveLay->addWidget(m_profileSnapshotSummary);
+
+    auto *formRow = new QHBoxLayout();
+    formRow->setSpacing(8);
+    m_profileNameEdit = new QLineEdit(saveCard);
+    m_profileNameEdit->setPlaceholderText(QStringLiteral("Назва профілю (напр. Дім, Робота, Ігровий)"));
+    m_profileNameEdit->setMaxLength(48);
+
+    auto *saveBtn = new QPushButton(QStringLiteral("Зберегти профіль"), saveCard);
+    saveBtn->setObjectName(QStringLiteral("primaryBtn"));
+    saveBtn->setCursor(Qt::PointingHandCursor);
+
+    auto handleSave = [this]() {
+        if (!m_deviceManager || !m_profileNameEdit) {
+            return;
+        }
+        const QString name = m_profileNameEdit->text().trimmed();
+        if (name.isEmpty()) {
+            showProfileStatus(QStringLiteral("Введіть назву профілю перед збереженням."), true);
+            m_profileNameEdit->setFocus();
+            return;
+        }
+        const auto saved = m_profileStore.saveProfile(name, m_deviceManager->currentConfig());
+        if (!saved.has_value()) {
+            showProfileStatus(QStringLiteral("Не вдалося зберегти профіль у файл."), true);
+            return;
+        }
+        m_profileNameEdit->clear();
+        updateTabCounters();
+        populateProfiles();
+        showProfileStatus(QStringLiteral("Профіль «%1» збережено (%2 дев.).")
+                              .arg(saved->name)
+                              .arg(saved->devices.size()));
+    };
+    connect(saveBtn, &QPushButton::clicked, this, handleSave);
+    connect(m_profileNameEdit, &QLineEdit::returnPressed, this, handleSave);
+
+    formRow->addWidget(m_profileNameEdit, 1);
+    formRow->addWidget(saveBtn);
+    saveLay->addLayout(formRow);
+
+    m_profileStatusLabel = new QLabel(saveCard);
+    m_profileStatusLabel->setObjectName(QStringLiteral("dialogSubtitle"));
+    m_profileStatusLabel->setVisible(false);
+    m_profileStatusLabel->setWordWrap(true);
+    saveLay->addWidget(m_profileStatusLabel);
+
+    lay->addWidget(saveCard);
+
+    // Saved profiles list
+    m_profilesScroll = new QScrollArea(parent);
+    m_profilesScroll->setWidgetResizable(true);
+    m_profilesScroll->setFrameShape(QFrame::NoFrame);
+    auto *listContainer = new QWidget(m_profilesScroll);
+    m_profilesLayout = new QVBoxLayout(listContainer);
+    m_profilesLayout->setContentsMargins(0, 0, 4, 0);
+    m_profilesLayout->setSpacing(10);
+    m_profilesScroll->setWidget(listContainer);
+    lay->addWidget(m_profilesScroll, 1);
+
+    updateProfileSnapshotSummary();
+    populateProfiles();
+}
+
+void AddDeviceDialog::showProfileStatus(const QString &text, bool isError) {
+    if (!m_profileStatusLabel) {
+        return;
+    }
+    m_profileStatusLabel->setObjectName(isError ? QStringLiteral("warnText") : QStringLiteral("dialogSubtitle"));
+    m_profileStatusLabel->style()->unpolish(m_profileStatusLabel);
+    m_profileStatusLabel->style()->polish(m_profileStatusLabel);
+    m_profileStatusLabel->setText(text);
+    m_profileStatusLabel->setVisible(!text.isEmpty());
+}
+
+void AddDeviceDialog::updateProfileSnapshotSummary() {
+    if (!m_profileSnapshotSummary || !m_deviceManager) {
+        return;
+    }
+    const AppConfig cfg = m_deviceManager->currentConfig();
+    QStringList devNames;
+    for (const DeviceConfig &dc : cfg.devices) {
+        devNames.append(dc.displayName);
+    }
+    const QString devsPart = devNames.isEmpty()
+                                 ? QStringLiteral("0 девайсів")
+                                 : QStringLiteral("%1 дев. (%2)").arg(devNames.size()).arg(devNames.join(QStringLiteral(", ")));
+    const QString modePart = cfg.minimalMode ? QStringLiteral("Мінімалізм") : QStringLiteral("Детальний");
+    m_profileSnapshotSummary->setText(
+        QStringLiteral("Зараз запишеться: %1 · %2 · Тема: %3 · %4")
+            .arg(devsPart, modePart, themeModeLabel(cfg.appearance.themeMode), borderSummaryLabel(cfg.appearance)));
+}
+
+void AddDeviceDialog::populateProfiles() {
+    if (!m_profilesLayout) {
+        return;
+    }
+    clearLayout(m_profilesLayout);
+    updateTabCounters();
+
+    const QList<UserConfigProfile> profiles = m_profileStore.listProfiles();
+    if (profiles.isEmpty()) {
+        auto *emptyCard = new QFrame(this);
+        emptyCard->setObjectName(QStringLiteral("subtleCard"));
+        auto *ev = new QVBoxLayout(emptyCard);
+        ev->setContentsMargins(24, 28, 24, 28);
+        ev->setSpacing(6);
+        ev->setAlignment(Qt::AlignCenter);
+
+        auto *title = new QLabel(QStringLiteral("Ще немає збережених профілів"), emptyCard);
+        title->setObjectName(QStringLiteral("cardTitle"));
+        title->setAlignment(Qt::AlignCenter);
+        auto *sub = new QLabel(
+            QStringLiteral("Введіть назву профілю вище й натисніть «Зберегти профіль», щоб зафіксувати поточний набір девайсів і вигляд віджета."),
+            emptyCard);
+        sub->setObjectName(QStringLiteral("cardSubtitle"));
+        sub->setWordWrap(true);
+        sub->setAlignment(Qt::AlignCenter);
+        ev->addWidget(title);
+        ev->addWidget(sub);
+        m_profilesLayout->addWidget(emptyCard);
+        m_profilesLayout->addStretch();
+        return;
+    }
+
+    const QColor iconTint = m_dialogIsLight ? QColor(0x1d, 0x23, 0x2b) : QColor(0xe6, 0xeb, 0xf2);
+
+    for (const UserConfigProfile &prof : profiles) {
+        auto *card = new QFrame(this);
+        card->setObjectName(QStringLiteral("deviceCard"));
+        auto *cv = new QVBoxLayout(card);
+        cv->setContentsMargins(16, 13, 16, 13);
+        cv->setSpacing(10);
+
+        // Header row: title + badges + action buttons
+        auto *hdr = new QHBoxLayout();
+        hdr->setSpacing(8);
+
+        auto *leftCol = new QVBoxLayout();
+        leftCol->setSpacing(5);
+
+        auto *titleRow = new QHBoxLayout();
+        titleRow->setSpacing(8);
+        auto *nameLbl = new QLabel(prof.name, card);
+        nameLbl->setObjectName(QStringLiteral("cardTitle"));
+        titleRow->addWidget(nameLbl);
+
+        if (!prof.updatedAtIso.isEmpty()) {
+            const QDateTime dt = QDateTime::fromString(prof.updatedAtIso, Qt::ISODate).toLocalTime();
+            if (dt.isValid()) {
+                auto *timeLbl = new QLabel(dt.toString(QStringLiteral("dd.MM HH:mm")), card);
+                timeLbl->setObjectName(QStringLiteral("cardSubtitle"));
+                titleRow->addWidget(timeLbl);
+            }
+        }
+        titleRow->addStretch();
+        leftCol->addLayout(titleRow);
+
+        auto *badgeRow = new QHBoxLayout();
+        badgeRow->setSpacing(6);
+        auto addBadge = [&](const QString &txt) {
+            auto *b = new QLabel(txt, card);
+            b->setObjectName(QStringLiteral("metaBadge"));
+            badgeRow->addWidget(b);
+        };
+        addBadge(prof.minimalMode ? QStringLiteral("Мінімалізм") : QStringLiteral("Детальний"));
+        addBadge(QStringLiteral("Тема: %1").arg(themeModeLabel(prof.appearance.themeMode)));
+        addBadge(borderSummaryLabel(prof.appearance));
+        badgeRow->addStretch();
+        leftCol->addLayout(badgeRow);
+
+        hdr->addLayout(leftCol, 1);
+
+        auto *applyBtn = new QPushButton(QStringLiteral("Застосувати"), card);
+        applyBtn->setObjectName(QStringLiteral("primaryBtn"));
+        applyBtn->setCursor(Qt::PointingHandCursor);
+        connect(applyBtn, &QPushButton::clicked, this, [this, prof]() {
+            if (!m_deviceManager) {
+                return;
+            }
+            m_deviceManager->applyUserProfile(prof);
+            updateTabCounters();
+            populateTracked();
+            populateAvailable();
+            syncAppearanceControls();
+            updateProfileSnapshotSummary();
+            showProfileStatus(QStringLiteral("Профіль «%1» застосовано.").arg(prof.name));
+        });
+
+        auto *overwriteBtn = new QPushButton(QStringLiteral("Оновити"), card);
+        overwriteBtn->setObjectName(QStringLiteral("secondaryBtn"));
+        overwriteBtn->setCursor(Qt::PointingHandCursor);
+        overwriteBtn->setToolTip(QStringLiteral("Перезаписати цей профіль поточними девайсами й виглядом віджета"));
+        connect(overwriteBtn, &QPushButton::clicked, this, [this, prof]() {
+            if (!m_deviceManager) {
+                return;
+            }
+            const auto updated = m_profileStore.saveProfile(prof.name, m_deviceManager->currentConfig(), prof.id);
+            if (!updated.has_value()) {
+                showProfileStatus(QStringLiteral("Не вдалося оновити профіль."), true);
+                return;
+            }
+            populateProfiles();
+            showProfileStatus(QStringLiteral("Профіль «%1» оновлено (%2 дев.).")
+                                  .arg(updated->name)
+                                  .arg(updated->devices.size()));
+        });
+
+        auto *deleteBtn = new QPushButton(QStringLiteral("Видалити"), card);
+        deleteBtn->setObjectName(QStringLiteral("dangerBtn"));
+        deleteBtn->setCursor(Qt::PointingHandCursor);
+        connect(deleteBtn, &QPushButton::clicked, this, [this, prof]() {
+            const auto reply = QMessageBox::question(
+                this,
+                QStringLiteral("Видалити профіль"),
+                QStringLiteral("Видалити збережений профіль «%1»?").arg(prof.name),
+                QMessageBox::Yes | QMessageBox::No,
+                QMessageBox::No);
+            if (reply != QMessageBox::Yes) {
+                return;
+            }
+            if (!m_profileStore.deleteProfile(prof.id)) {
+                showProfileStatus(QStringLiteral("Не вдалося видалити профіль «%1».").arg(prof.name), true);
+                return;
+            }
+            updateTabCounters();
+            populateProfiles();
+            showProfileStatus(QStringLiteral("Профіль «%1» видалено.").arg(prof.name));
+        });
+
+        hdr->addWidget(applyBtn, 0, Qt::AlignVCenter);
+        hdr->addWidget(overwriteBtn, 0, Qt::AlignVCenter);
+        hdr->addWidget(deleteBtn, 0, Qt::AlignVCenter);
+        cv->addLayout(hdr);
+
+        // Saved devices breakdown inside the profile
+        auto *devBox = new QFrame(card);
+        devBox->setObjectName(QStringLiteral("subtleCard"));
+        auto *devLay = new QVBoxLayout(devBox);
+        devLay->setContentsMargins(12, 8, 12, 8);
+        devLay->setSpacing(5);
+
+        auto *devHdr = new QLabel(
+            prof.devices.isEmpty()
+                ? QStringLiteral("Збережені девайси: немає (порожній віджет)")
+                : QStringLiteral("Збережені девайси (%1):").arg(prof.devices.size()),
+            devBox);
+        devHdr->setObjectName(QStringLiteral("cardSubtitle"));
+        devLay->addWidget(devHdr);
+
+        for (const DeviceConfig &dc : prof.devices) {
+            auto *dRow = new QHBoxLayout();
+            dRow->setSpacing(7);
+
+            auto *ico = new QLabel(devBox);
+            ico->setFixedSize(16, 16);
+            ico->setPixmap(renderTintedSvg(iconTypeToString(dc.icon), iconTint, 14));
+            dRow->addWidget(ico);
+
+            auto *dName = new QLabel(dc.displayName, devBox);
+            dName->setObjectName(QStringLiteral("sectionHint"));
+            dRow->addWidget(dName);
+
+            auto *dType = new QLabel(providerShortLabel(dc.provider), devBox);
+            dType->setObjectName(QStringLiteral("metaBadge"));
+            dRow->addWidget(dType);
+
+            const QString host = WebHubLauncher::shortHostLabel(dc.hubUrl);
+            if (!host.isEmpty()) {
+                auto *dHub = new QLabel(host, devBox);
+                dHub->setObjectName(QStringLiteral("cardSubtitle"));
+                dRow->addWidget(dHub);
+            }
+            dRow->addStretch();
+            devLay->addLayout(dRow);
+        }
+
+        cv->addWidget(devBox);
+        m_profilesLayout->addWidget(card);
+    }
+
+    m_profilesLayout->addStretch();
 }
 
 } // namespace bw

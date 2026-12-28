@@ -41,6 +41,7 @@ public:
 signals:
     void addDeviceRequested();
     void appearanceRequested();
+    void profilesRequested();
 
 private:
     void ensureTooltipCreated();

@@ -64,34 +64,57 @@ AppConfig ConfigStore::load() const {
                        == QLatin1String("minimal"));
 
     if (root.contains(QStringLiteral("appearance")) && root.value(QStringLiteral("appearance")).isObject()) {
-        const QJsonObject ap = root.value(QStringLiteral("appearance")).toObject();
-        cfg.appearance.themeMode = sanitizeEnum(
-            ap.value(QStringLiteral("theme_mode")).toString(),
-            {QStringLiteral("system"), QStringLiteral("wallpaper"), QStringLiteral("dark"), QStringLiteral("light")},
-            QStringLiteral("system"));
-        cfg.appearance.borderStyle = sanitizeEnum(
-            ap.value(QStringLiteral("border_style")).toString(),
-            {QStringLiteral("off"), QStringLiteral("subtle"), QStringLiteral("vivid")},
-            QStringLiteral("subtle"));
-        cfg.appearance.gradientSource = sanitizeEnum(
-            ap.value(QStringLiteral("gradient_source")).toString(),
-            {QStringLiteral("system"), QStringLiteral("wallpaper"), QStringLiteral("preset"), QStringLiteral("custom")},
-            QStringLiteral("preset"));
-        cfg.appearance.gradientPreset = sanitizeEnum(
-            ap.value(QStringLiteral("gradient_preset")).toString(),
-            {QStringLiteral("emerald"), QStringLiteral("graphite"), QStringLiteral("cyan"),
-             QStringLiteral("indigo"), QStringLiteral("amber"), QStringLiteral("rose"), QStringLiteral("aurora")},
-            QStringLiteral("emerald"));
-        cfg.appearance.customColor1 = sanitizeHexColor(
-            ap.value(QStringLiteral("custom_color_1")).toString(), QStringLiteral("#62b87e"));
-        cfg.appearance.customColor2 = sanitizeHexColor(
-            ap.value(QStringLiteral("custom_color_2")).toString(), QStringLiteral("#38bdf8"));
-        if (ap.contains(QStringLiteral("glass_opacity")) && ap.value(QStringLiteral("glass_opacity")).isDouble()) {
-            cfg.appearance.glassOpacity = std::clamp(ap.value(QStringLiteral("glass_opacity")).toDouble(0.60), 0.30, 0.90);
-        }
+        cfg.appearance = parseAppearance(root.value(QStringLiteral("appearance")).toObject());
     }
 
-    const QJsonArray devArr = root.value(QStringLiteral("devices")).toArray();
+    cfg.devices = parseDevices(root.value(QStringLiteral("devices")).toArray());
+
+    return cfg;
+}
+
+AppearanceConfig ConfigStore::parseAppearance(const QJsonObject &ap) {
+    AppearanceConfig out;
+    out.themeMode = sanitizeEnum(
+        ap.value(QStringLiteral("theme_mode")).toString(),
+        {QStringLiteral("system"), QStringLiteral("wallpaper"), QStringLiteral("dark"), QStringLiteral("light")},
+        QStringLiteral("system"));
+    out.borderStyle = sanitizeEnum(
+        ap.value(QStringLiteral("border_style")).toString(),
+        {QStringLiteral("off"), QStringLiteral("subtle"), QStringLiteral("vivid")},
+        QStringLiteral("subtle"));
+    out.gradientSource = sanitizeEnum(
+        ap.value(QStringLiteral("gradient_source")).toString(),
+        {QStringLiteral("system"), QStringLiteral("wallpaper"), QStringLiteral("preset"), QStringLiteral("custom")},
+        QStringLiteral("preset"));
+    out.gradientPreset = sanitizeEnum(
+        ap.value(QStringLiteral("gradient_preset")).toString(),
+        {QStringLiteral("emerald"), QStringLiteral("graphite"), QStringLiteral("cyan"),
+         QStringLiteral("indigo"), QStringLiteral("amber"), QStringLiteral("rose"), QStringLiteral("aurora")},
+        QStringLiteral("emerald"));
+    out.customColor1 = sanitizeHexColor(
+        ap.value(QStringLiteral("custom_color_1")).toString(), QStringLiteral("#62b87e"));
+    out.customColor2 = sanitizeHexColor(
+        ap.value(QStringLiteral("custom_color_2")).toString(), QStringLiteral("#38bdf8"));
+    if (ap.contains(QStringLiteral("glass_opacity")) && ap.value(QStringLiteral("glass_opacity")).isDouble()) {
+        out.glassOpacity = std::clamp(ap.value(QStringLiteral("glass_opacity")).toDouble(0.60), 0.30, 0.90);
+    }
+    return out;
+}
+
+QJsonObject ConfigStore::serializeAppearance(const AppearanceConfig &appearance) {
+    QJsonObject ap;
+    ap.insert(QStringLiteral("theme_mode"), appearance.themeMode);
+    ap.insert(QStringLiteral("border_style"), appearance.borderStyle);
+    ap.insert(QStringLiteral("gradient_source"), appearance.gradientSource);
+    ap.insert(QStringLiteral("gradient_preset"), appearance.gradientPreset);
+    ap.insert(QStringLiteral("custom_color_1"), sanitizeHexColor(appearance.customColor1, QStringLiteral("#62b87e")));
+    ap.insert(QStringLiteral("custom_color_2"), sanitizeHexColor(appearance.customColor2, QStringLiteral("#38bdf8")));
+    ap.insert(QStringLiteral("glass_opacity"), std::clamp(appearance.glassOpacity, 0.30, 0.90));
+    return ap;
+}
+
+QList<DeviceConfig> ConfigStore::parseDevices(const QJsonArray &devArr) {
+    QList<DeviceConfig> out;
     for (const QJsonValue &dv : devArr) {
         if (!dv.isObject()) {
             continue;
@@ -108,11 +131,28 @@ AppConfig ConfigStore::load() const {
             if (dc.displayName.isEmpty()) {
                 dc.displayName = dc.id;
             }
-            cfg.devices.append(dc);
+            out.append(dc);
         }
     }
+    return out;
+}
 
-    return cfg;
+QJsonArray ConfigStore::serializeDevices(const QList<DeviceConfig> &devices) {
+    QJsonArray devArr;
+    for (const DeviceConfig &dc : devices) {
+        QJsonObject o;
+        o.insert(QStringLiteral("id"), dc.id);
+        o.insert(QStringLiteral("provider"), dc.provider);
+        o.insert(QStringLiteral("source_id"), dc.sourceId);
+        o.insert(QStringLiteral("display_name"), dc.displayName);
+        o.insert(QStringLiteral("icon"), iconTypeToString(dc.icon));
+        const QString normalizedHub = WebHubLauncher::normalizeHubUrl(dc.hubUrl);
+        if (!normalizedHub.isEmpty()) {
+            o.insert(QStringLiteral("hub_url"), normalizedHub);
+        }
+        devArr.append(o);
+    }
+    return devArr;
 }
 
 bool ConfigStore::saveAtomic(const AppConfig &config) const {
@@ -126,29 +166,8 @@ bool ConfigStore::saveAtomic(const AppConfig &config) const {
     win.insert(QStringLiteral("y"), config.windowY);
     win.insert(QStringLiteral("screen"), config.screenName);
 
-    QJsonArray devArr;
-    for (const DeviceConfig &dc : config.devices) {
-        QJsonObject o;
-        o.insert(QStringLiteral("id"), dc.id);
-        o.insert(QStringLiteral("provider"), dc.provider);
-        o.insert(QStringLiteral("source_id"), dc.sourceId);
-        o.insert(QStringLiteral("display_name"), dc.displayName);
-        o.insert(QStringLiteral("icon"), iconTypeToString(dc.icon));
-        const QString normalizedHub = WebHubLauncher::normalizeHubUrl(dc.hubUrl);
-        if (!normalizedHub.isEmpty()) {
-            o.insert(QStringLiteral("hub_url"), normalizedHub);
-        }
-        devArr.append(o);
-    }
-
-    QJsonObject ap;
-    ap.insert(QStringLiteral("theme_mode"), config.appearance.themeMode);
-    ap.insert(QStringLiteral("border_style"), config.appearance.borderStyle);
-    ap.insert(QStringLiteral("gradient_source"), config.appearance.gradientSource);
-    ap.insert(QStringLiteral("gradient_preset"), config.appearance.gradientPreset);
-    ap.insert(QStringLiteral("custom_color_1"), sanitizeHexColor(config.appearance.customColor1, QStringLiteral("#62b87e")));
-    ap.insert(QStringLiteral("custom_color_2"), sanitizeHexColor(config.appearance.customColor2, QStringLiteral("#38bdf8")));
-    ap.insert(QStringLiteral("glass_opacity"), std::clamp(config.appearance.glassOpacity, 0.30, 0.90));
+    const QJsonArray devArr = serializeDevices(config.devices);
+    const QJsonObject ap = serializeAppearance(config.appearance);
 
     QJsonObject root;
     root.insert(QStringLiteral("version"), 1);

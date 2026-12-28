@@ -3,6 +3,7 @@
 #include "core/ConfigStore.h"
 #include "core/DeviceTypes.h"
 #include "core/DischargeCycleTracker.h"
+#include "core/UserProfileStore.h"
 #include "providers/IDeviceProvider.h"
 
 #include <QAbstractListModel>
@@ -84,6 +85,7 @@ public:
     void setAppearance(const AppearanceConfig &appearance);
     bool minimalMode() const;
     Q_INVOKABLE void setMinimalMode(bool minimal);
+    void applyUserProfile(const UserConfigProfile &profile);
     bool anyCharging() const;
     void saveWindowGeometry(int x, int y, const QString &screenName);
     QString traySummary() const;

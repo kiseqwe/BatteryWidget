@@ -1,5 +1,7 @@
 #include "ui/TrayController.h"
 
+#include "core/UserProfileStore.h"
+
 #include <QActionGroup>
 #include <QIcon>
 
@@ -47,6 +49,11 @@ TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
     QAction *appearAct = m_menu->addAction(QStringLiteral("Вигляд і тема…"));
     connect(appearAct, &QAction::triggered, this, &TrayController::appearanceRequested);
 
+    m_profilesMenu = m_menu->addMenu(QStringLiteral("Профілі"));
+    connect(m_profilesMenu, &QMenu::aboutToShow, this, &TrayController::rebuildProfilesMenu);
+    connect(m_menu.get(), &QMenu::aboutToShow, this, &TrayController::rebuildProfilesMenu);
+    rebuildProfilesMenu();
+
     m_menu->addSeparator();
 
     QAction *quitAct = m_menu->addAction(QStringLiteral("Вийти"));
@@ -80,6 +87,29 @@ void TrayController::syncModeActions() {
     if (m_minimalAction) {
         m_minimalAction->setChecked(minimal);
     }
+}
+
+void TrayController::rebuildProfilesMenu() {
+    if (!m_profilesMenu) {
+        return;
+    }
+    m_profilesMenu->clear();
+    const UserProfileStore store;
+    const QList<UserConfigProfile> profiles = store.listProfiles();
+    for (const UserConfigProfile &prof : profiles) {
+        QAction *act = m_profilesMenu->addAction(
+            QStringLiteral("%1 (%2 дев.)").arg(prof.name).arg(prof.devices.size()));
+        connect(act, &QAction::triggered, this, [this, prof]() {
+            if (m_deviceManager) {
+                m_deviceManager->applyUserProfile(prof);
+            }
+        });
+    }
+    if (!profiles.isEmpty()) {
+        m_profilesMenu->addSeparator();
+    }
+    QAction *manageAct = m_profilesMenu->addAction(QStringLiteral("Керувати профілями…"));
+    connect(manageAct, &QAction::triggered, this, &TrayController::profilesRequested);
 }
 
 } // namespace bw

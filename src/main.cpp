@@ -351,8 +351,10 @@ int main(int argc, char *argv[]) {
 
     QObject::connect(&tray, &bw::TrayController::addDeviceRequested, &app, [&]() { openSettingsTab(0); });
     QObject::connect(&tray, &bw::TrayController::appearanceRequested, &app, [&]() { openSettingsTab(2); });
+    QObject::connect(&tray, &bw::TrayController::profilesRequested, &app, [&]() { openSettingsTab(3); });
     QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::addDeviceRequested, &app, [&]() { openSettingsTab(0); });
     QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::appearanceRequested, &app, [&]() { openSettingsTab(2); });
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::profilesRequested, &app, [&]() { openSettingsTab(3); });
     QObject::connect(&tray, &bw::TrayController::quitRequested, &app, &QCoreApplication::quit);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [&]() {
         desktopWindow.close();

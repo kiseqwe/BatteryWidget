@@ -576,6 +576,65 @@ void DeviceManager::setMinimalMode(bool minimal) {
     emit minimalModeChanged();
 }
 
+void DeviceManager::applyUserProfile(const UserConfigProfile &profile) {
+    QHash<QString, DeviceState> previousStates;
+    for (const TrackedItem &item : m_items) {
+        previousStates.insert(item.config.id, item.state);
+    }
+
+    const bool minimalChanged = (m_config.minimalMode != profile.minimalMode);
+    const bool appearanceDiff = !(m_config.appearance == profile.appearance);
+
+    beginResetModel();
+    m_items.clear();
+    m_config.devices.clear();
+    for (const DeviceConfig &raw : profile.devices) {
+        if (raw.id.isEmpty() || raw.provider.isEmpty() || raw.sourceId.isEmpty()) {
+            continue;
+        }
+        DeviceConfig dc = raw;
+        dc.displayName = dc.displayName.trimmed().isEmpty() ? dc.id : dc.displayName.trimmed();
+        dc.hubUrl = WebHubLauncher::normalizeHubUrl(dc.hubUrl);
+
+        DeviceState state = DeviceState::Disconnected;
+        if (previousStates.contains(dc.id)) {
+            state = previousStates.value(dc.id);
+        } else if (isWiredOnlyProvider(dc.provider) &&
+                   dc.sourceId.compare(QLatin1String("manual"), Qt::CaseInsensitive) == 0) {
+            state = DeviceState::Active;
+        }
+        m_items.append({dc, state});
+        m_config.devices.append(dc);
+    }
+    m_config.minimalMode = profile.minimalMode;
+    m_config.appearance = profile.appearance;
+    endResetModel();
+
+    persistConfig();
+    syncWorkerTargets();
+
+    emit countChanged();
+    emit traySummaryChanged();
+    if (minimalChanged) {
+        emit minimalModeChanged();
+    }
+    if (appearanceDiff) {
+        emit appearanceChanged();
+    }
+    const bool nowCharging = anyCharging();
+    if (nowCharging != m_anyCharging) {
+        m_anyCharging = nowCharging;
+        emit anyChargingChanged();
+    }
+
+    for (const DeviceConfig &dc : m_config.devices) {
+        if (dc.provider == QLatin1String("upower")) {
+            pollUPowerOnce(dc);
+        }
+    }
+    triggerPollNow(true);
+}
+
 void DeviceManager::saveWindowGeometry(int x, int y, const QString &screenName) {
     m_config.windowX = x;
     m_config.windowY = y;

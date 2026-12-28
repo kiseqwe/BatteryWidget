@@ -1,5 +1,6 @@
 #include "ui/DesktopWidgetWindow.h"
 
+#include "core/UserProfileStore.h"
 #include "core/WebHubLauncher.h"
 
 #include <KWindowEffects>
@@ -428,6 +429,24 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
 
     QAction *appearAct = menu->addAction(QStringLiteral("Вигляд і тема…"));
     connect(appearAct, &QAction::triggered, this, &DesktopWidgetWindow::appearanceRequested);
+
+    QMenu *profilesMenu = menu->addMenu(QStringLiteral("Профілі"));
+    const UserProfileStore profileStore;
+    const QList<UserConfigProfile> savedProfiles = profileStore.listProfiles();
+    for (const UserConfigProfile &prof : savedProfiles) {
+        QAction *pAct = profilesMenu->addAction(
+            QStringLiteral("%1 (%2 дев.)").arg(prof.name).arg(prof.devices.size()));
+        connect(pAct, &QAction::triggered, this, [this, prof]() {
+            if (m_deviceManager) {
+                m_deviceManager->applyUserProfile(prof);
+            }
+        });
+    }
+    if (!savedProfiles.isEmpty()) {
+        profilesMenu->addSeparator();
+    }
+    QAction *manageProfAct = profilesMenu->addAction(QStringLiteral("Керувати профілями…"));
+    connect(manageProfAct, &QAction::triggered, this, &DesktopWidgetWindow::profilesRequested);
 
     menu->winId();
     if (QWindow *menuWin = menu->windowHandle()) {
