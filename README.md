@@ -4,8 +4,15 @@
 
 ## Можливості
 
-- **Бездротові девайси з телеметрією:**
-  - OEM HID-миші на протоколі `compx_17b` (VGN Dragonfly 4K, VXE, ATK, Lamzu тощо) — заряд (`%`), напруга (`В`), частота опитування (`Hz`), активний `DPI`, анімація зарядки при підключенні по кабелю.
+- **Бездротові девайси з телеметрією (з коробки):**
+  - **Logitech:**
+    - Універсальний **HID++ 2.0** (`logitech_hidpp`) — миші, клавіатури та гарнітури через Lightspeed / Unifying / Bolt донгли (G Pro X Superlight / 2, G305, G502 X, G703, G903, MX Master / Keys, G535, G733, G533, G933/G935, G Pro X Wireless тощо).
+    - **Logitech G435 LIGHTSPEED** (`046d:0acb` і `046d:0adf`) — напруга в `mV` → `%`, із безпечною перевіркою тиші в `/proc/asound` для `0acb`, щоб не переривати звук під час ігор чи дзвінків.
+  - **Razer (`razer_hid`):** бездротові миші та донгли (`1532:*` — Viper Ultimate / V2 Pro / V3 Pro / Mini SE, DeathAdder V2/V3/V4 Pro, Basilisk Ultimate / V3 Pro / X HyperSpeed, Orochi V2, Naga Pro, Cobra Pro, HyperPolling 8K тощо) — заряд (`%`) і статус зарядки.
+  - **HyperX (`hyperx_hid`):** бездротові гарнітури Cloud II Wireless (HP & Kingston), Cloud III S Wireless, Cloud Alpha Wireless, Cloud Alpha 2 Wireless, Cloud Flight Wireless — заряд (`%`), напруга та статус зарядки.
+  - **Китайські та boutique-бренди:**
+    - **CompX (`compx_17b` + автопошук):** VGN Dragonfly 4K/F1, VXE R1 / MAD R, ATK F1 / A9 / Zero (включно з Nordic 54L15 Protocol 2), Lamzu (CompX), Pulsar X2 / Xlite / 8K, Attack Shark (X3/X6/X11/R1), Scyrox, MCHOSE, Incott, Hitscan, Zaopin — заряд (`%`), напруга, `Hz`, `DPI` та анімація зарядки.
+    - **WLmouse та Lamzu Aurora (`aurora_hid`):** Beast X / Beast X Mini Pro (`36a7:*`) та Lamzu Aurora (`373e:*`, `37b0:*`) — заряд (`%`) і статус зарядки + швидкий перехід у веб-хаб.
   - Стандартні **Bluetooth / UPower** пристрої (миші, клавіатури, навушники, геймпади, ноутбуки) — автоматично через D-Bus `UPower`.
   - Довільні HID-девайси через JSON-профілі у `~/.config/battery-widget/profiles/` без перекомпіляції.
 - **Провідні USB / HID девайси та веб-хаби:**
@@ -46,6 +53,7 @@ chmod +x install.sh
 Скрипт збере Release-версію, прожене unit-тести, встановить `battery-widget`, іконки й `.desktop` у `~/.local`, додасть програму в автозапуск KDE (`~/.config/autostart/battery-widget.desktop`) і одразу запустить віджет.
 
 Опції:
+- `./install.sh --udev` — додатково встановити `udev`-правила для бездротових HID-донглів (Logitech, Razer, HyperX, ATK, WLmouse, Lamzu тощо);
 - `./install.sh --no-autostart` — встановити без додавання в автозапуск;
 - `./install.sh --no-start` — встановити без автоматичного запуску.
 
@@ -62,18 +70,16 @@ cmake --install build
 
 ---
 
-## Права `udev` (для HID-мишок на кшталт VGN / VXE / ATK)
+## Права `udev` (для бездротових HID-донглів)
 
-Щоб віджет міг читати заряд та статус зарядки з `/dev/hidraw*` без `root`, додайте правило `/etc/udev/rules.d/99-compx-mouse.rules`:
+Щоб віджет міг читати заряд та статус зарядки з `/dev/hidraw*` без `root` (Logitech G435/HID++, Razer, HyperX, VGN/VXE/ATK, WLmouse, Lamzu, Pulsar, Attack Shark тощо), встановіть готове правило з репозиторію:
 
-```udev
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3554", MODE="0666"
-```
-
-Застосуйте правило:
 ```bash
-sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo cp packaging/99-battery-widget.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
 ```
+
+Або запустіть `./install.sh --udev`. Після цього достатньо перепідключити донгл (або перезапустити віджет).
 
 ---
 

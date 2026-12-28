@@ -284,10 +284,20 @@ void DeviceManager::initialize() {
     if (hadConfig) {
         m_config = m_configStore->load();
     } else {
-        // First run: auto-discover and add supported compx_17b devices (e.g. VGN Dragonfly)
+        // First run: auto-discover and add connected wireless HID battery devices
+        auto isAutoAddProvider = [](const QString &type) {
+            return type == QLatin1String("compx_17b") ||
+                   type == QLatin1String("logitech_hidpp") ||
+                   type == QLatin1String("razer_hid") ||
+                   type == QLatin1String("hyperx_hid") ||
+                   type == QLatin1String("aurora_hid");
+        };
         for (const auto &prov : m_providers) {
-            if (prov->providerType() == QLatin1String("compx_17b")) {
+            if (isAutoAddProvider(prov->providerType())) {
                 for (const DiscoveredDevice &d : prov->discover()) {
+                    if (d.permissionDenied) {
+                        continue;
+                    }
                     m_config.devices.append({
                         d.id,
                         d.provider,

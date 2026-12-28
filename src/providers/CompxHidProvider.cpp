@@ -2,6 +2,7 @@
 
 #include "providers/CompxProtocol.h"
 
+#include <QSet>
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -111,9 +112,152 @@ bool readEepromImage(IHidHandle &handle, std::array<uint8_t, compx::kEepromReadL
 }
 
 QString formatUdevHint(uint16_t vid, uint16_t pid) {
-    return QStringLiteral("SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"%1\", ATTRS{idProduct}==\"%2\", MODE=\"0666\"")
-        .arg(vid, 4, 16, QLatin1Char('0'))
-        .arg(pid, 4, 16, QLatin1Char('0'));
+    return IHidTransport::formatUdevHint(vid, pid);
+}
+
+bool isKnownCompxAutoVendor(uint16_t vid) {
+    switch (vid) {
+    case 0x3554: // CompX OEM (VGN, VXE, ATK, Lamzu, Scyrox, MCHOSE, Zaopin, Incott, Darmoshark)
+    case 0x373B: // ATK / VXE 8K (Nordic 52840 / 54L15)
+    case 0x373E: // Lamzu
+    case 0x37B0: // Lamzu
+    case 0x25A7: // Areson / Pulsar X2 / Xlite
+    case 0x3710: // Pulsar 8K Gen.2 / OEM
+    case 0x1D57: // Attack Shark (X3, X6, X11, R1)
+    case 0x093A: // PixArt / Incott G24 Pro
+    case 0x3770: // Hitscan Hyperlight
+    case 0x320F: // VXE R1 alt
+    case 0x3537: // VXE R1 alt
+        return true;
+    default:
+        return false;
+    }
+}
+
+QString knownAutoCompxModelName(uint16_t vid, uint16_t pid) {
+    if (vid == 0x373B) {
+        switch (pid) {
+        case 0x1031: case 0x102E: return QStringLiteral("ATK F1 Ultimate");
+        case 0x104D: case 0x103F: return QStringLiteral("VXE MAD R");
+        case 0x1040: case 0x104C: return QStringLiteral("VXE MAD R Major Plus");
+        case 0x11D9: case 0x11B6: return QStringLiteral("ATK A9 Ultimate");
+        case 0x1155: case 0x1154: return QStringLiteral("ATK Zero");
+        default: break;
+        }
+    } else if (vid == 0x3554) {
+        switch (pid) {
+        case 0xF503: case 0xF502: return QStringLiteral("VGN F1 Pro");
+        case 0xF58A: case 0xF58C: return QStringLiteral("VXE R1 Pro Max");
+        case 0xF58E: case 0xF58F: return QStringLiteral("VXE R1 SE+");
+        default: break;
+        }
+    } else if (vid == 0x25A7) {
+        switch (pid) {
+        case 0xFA7C: case 0xFA7B: return QStringLiteral("Pulsar X2 / Xlite");
+        default: break;
+        }
+    } else if (vid == 0x3710 && pid == 0x5406) {
+        return QStringLiteral("Pulsar 8K Dongle");
+    } else if (vid == 0x1D57) {
+        switch (pid) {
+        case 0xFA50: return QStringLiteral("Attack Shark X3");
+        case 0xFA55: return QStringLiteral("Attack Shark X11");
+        case 0xFA56: case 0xFA62: return QStringLiteral("Attack Shark X6");
+        case 0xFA61: return QStringLiteral("Attack Shark R1");
+        case 0xFA60: return QStringLiteral("Attack Shark Wireless");
+        default: break;
+        }
+    } else if (vid == 0x3770 && pid == 0x0300) {
+        return QStringLiteral("Hitscan Hyperlight");
+    } else if (vid == 0x093A && (pid == 0x522C || pid == 0x622C)) {
+        return QStringLiteral("Incott G24 Pro");
+    }
+    return {};
+}
+
+QString guessAutoCompxHubUrl(uint16_t vid, const QString &name) {
+    const QString lower = name.toLower();
+    if (vid == 0x373B || lower.contains(QLatin1String("atk ")) || lower.contains(QLatin1String("vxe")) ||
+        lower.contains(QLatin1String("vgn")) || lower.contains(QLatin1String("dragonfly"))) {
+        return QStringLiteral("https://hub.atk.pro/");
+    }
+    if (vid == 0x373E || vid == 0x37B0 || lower.contains(QLatin1String("lamzu"))) {
+        return QStringLiteral("https://www.lamzu.net/");
+    }
+    if (lower.contains(QLatin1String("scyrox"))) {
+        return QStringLiteral("https://scyrox.net/");
+    }
+    if (lower.contains(QLatin1String("mchose"))) {
+        return QStringLiteral("https://www.mchose.com.cn/");
+    }
+    if (lower.contains(QLatin1String("pulsar"))) {
+        return QStringLiteral("https://bbb.pulsar.gg/");
+    }
+    return {};
+}
+
+bool parseAutoSourceId(const QString &sourceId, uint16_t &vidOut, uint16_t &pidOut) {
+    // Format: "compx-auto:<vid_hex>:<pid_hex>"
+    const QStringList parts = sourceId.split(QLatin1Char(':'));
+    if (parts.size() != 3 || parts[0] != QLatin1String("compx-auto")) {
+        return false;
+    }
+    bool okV = false;
+    bool okP = false;
+    const uint v = parts[1].toUInt(&okV, 16);
+    const uint p = parts[2].toUInt(&okP, 16);
+    if (!okV || !okP || v > 0xFFFF || p > 0xFFFF) {
+        return false;
+    }
+    vidOut = static_cast<uint16_t>(v);
+    pidOut = static_cast<uint16_t>(p);
+    return true;
+}
+
+// ATK Nordic 54L15 Protocol 2 (64-byte Report ID 0x08, e.g. ATK Zero 373b:1155)
+std::optional<DeviceReading> tryAtkProtocol2Battery(IHidHandle &handle, bool &fatalIoError) {
+    fatalIoError = false;
+    std::array<uint8_t, 64> req{};
+    req[0] = 0x08;
+    req[1] = 0x7D; // Wireless query
+    req[2] = 0x72;
+    req[3] = 0x02;
+    req[4] = 0x00;
+    req[5] = 0x01;
+    req[6] = 0x07;
+    req[7] = 0x01;
+
+    const int w = handle.writeReport(req);
+    if (w < 0) {
+        if (-w == ENODEV || -w == EIO || -w == EBADF) {
+            fatalIoError = true;
+        }
+        return std::nullopt;
+    }
+
+    std::array<uint8_t, 64> rx{};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(350);
+    for (int step = 0; step < 8; ++step) {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= deadline) break;
+        const int left = static_cast<int>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
+        const int r = handle.readReport(rx, std::clamp(left, 1, 100));
+        if (r < 0) {
+            if (-r == ENODEV || -r == EIO || -r == EBADF) {
+                fatalIoError = true;
+            }
+            return std::nullopt;
+        }
+        if (r == 0) break;
+        if (r >= 8 && rx[1] == 0x72 && rx[5] == 0x07 && rx[7] <= 100) {
+            DeviceReading reading;
+            reading.state = DeviceState::Active;
+            reading.batteryPercent = rx[7];
+            return reading;
+        }
+    }
+    return std::nullopt;
 }
 
 } // namespace
@@ -131,11 +275,15 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
 
     const QList<HidNodeInfo> allNodes = m_transport->enumerateNodes();
     const QList<DeviceProfile> profiles = m_registry.profilesByProtocol(providerType());
+    QSet<uint32_t> claimedVidPids;
 
     for (const DeviceProfile &profile : profiles) {
         const QList<MatchedNode> matched = findMatchingNodes(profile, allNodes);
         if (matched.isEmpty()) {
             continue;
+        }
+        for (const MatchedNode &mn : matched) {
+            claimedVidPids.insert((static_cast<uint32_t>(mn.node.vendorId) << 16) | mn.node.productId);
         }
 
         DiscoveredDevice dev;
@@ -167,6 +315,69 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
         }
         result.append(dev);
     }
+
+    // Auto-discover any other CompX / ATK / VXE / Lamzu / Pulsar / Attack Shark / Scyrox / MCHOSE
+    // wireless/wired mouse exposing Report ID 0x08 without requiring a manual JSON profile
+    QMap<uint32_t, QList<HidNodeInfo>> autoByVidPid;
+    for (const HidNodeInfo &node : allNodes) {
+        if (!isKnownCompxAutoVendor(node.vendorId)) {
+            continue;
+        }
+        const uint32_t key = (static_cast<uint32_t>(node.vendorId) << 16) | node.productId;
+        if (claimedVidPids.contains(key)) {
+            continue;
+        }
+        if (!IHidTransport::descriptorHasReportId(node.reportDescriptor, compx::kReportId)) {
+            continue;
+        }
+        autoByVidPid[key].append(node);
+    }
+
+    for (auto it = autoByVidPid.constBegin(); it != autoByVidPid.constEnd(); ++it) {
+        const uint16_t vid = static_cast<uint16_t>(it.key() >> 16);
+        const uint16_t pid = static_cast<uint16_t>(it.key() & 0xFFFF);
+        const QList<HidNodeInfo> &nodes = it.value();
+
+        const QString vidHex = QStringLiteral("%1").arg(vid, 4, 16, QLatin1Char('0'));
+        const QString pidHex = QStringLiteral("%1").arg(pid, 4, 16, QLatin1Char('0'));
+        const QString sourceId = QStringLiteral("compx-auto:%1:%2").arg(vidHex, pidHex);
+
+        QString name = knownAutoCompxModelName(vid, pid);
+        if (name.isEmpty()) {
+            name = nodes.first().hidName.trimmed();
+        }
+        if (name.isEmpty()) {
+            name = QStringLiteral("CompX Mouse (%1:%2)").arg(vidHex, pidHex);
+        }
+
+        DiscoveredDevice dev;
+        dev.id = QStringLiteral("compx-%1-%2").arg(vidHex, pidHex);
+        dev.defaultName = name;
+        dev.icon = IconType::Mouse;
+        dev.provider = providerType();
+        dev.sourceId = sourceId;
+        dev.defaultHubUrl = guessAutoCompxHubUrl(vid, name);
+
+        bool anyReadable = false;
+        for (const HidNodeInfo &n : nodes) {
+            if (n.readableWritable) {
+                anyReadable = true;
+                break;
+            }
+        }
+        if (!anyReadable) {
+            dev.connected = false;
+            dev.permissionDenied = true;
+            dev.permissionHint = formatUdevHint(vid, pid);
+        } else {
+            dev.connected = true;
+            if (auto reading = pollDeviceLocked(sourceId, false)) {
+                dev.batteryPercent = reading->batteryPercent;
+            }
+        }
+        result.append(dev);
+    }
+
     return result;
 }
 
@@ -182,11 +393,31 @@ std::optional<DeviceReading> CompxHidProvider::pollDeviceLocked(const QString &s
         return std::nullopt;
     }
 
-    const auto profileOpt = m_registry.findById(sourceId);
-    if (!profileOpt.has_value() || profileOpt->protocol != providerType()) {
-        return std::nullopt;
+    DeviceProfile profile;
+    bool isAutoDetected = false;
+    uint16_t autoVid = 0;
+    uint16_t autoPid = 0;
+
+    if (parseAutoSourceId(sourceId, autoVid, autoPid)) {
+        isAutoDetected = true;
+        profile.id = sourceId;
+        profile.protocol = providerType();
+        profile.pollSettingsSec = 60;
+        HidMatchRule rule;
+        rule.vendorId = autoVid;
+        rule.productIds = {autoPid};
+        rule.reportId = compx::kReportId;
+        // Auto-detected CompX mice (ATK, VXE, Lamzu, Pulsar, etc.): skip 0x03 online gate because
+        // many CompX OEM firmwares reply directly to 0x04 battery without implementing 0x03 online
+        rule.skipOnlineCheck = true;
+        profile.match = {rule};
+    } else {
+        const auto profileOpt = m_registry.findById(sourceId);
+        if (!profileOpt.has_value() || profileOpt->protocol != providerType()) {
+            return std::nullopt;
+        }
+        profile = *profileOpt;
     }
-    const DeviceProfile &profile = *profileOpt;
 
     const QList<HidNodeInfo> allNodes = m_transport->enumerateNodes();
     const QList<MatchedNode> matched = findMatchingNodes(profile, allNodes);
@@ -252,6 +483,13 @@ std::optional<DeviceReading> CompxHidProvider::pollDeviceLocked(const QString &s
             } else {
                 // Invalid / sleep-race frame -> treat as Sleeping without overwriting cached %
                 candidate.state = DeviceState::Sleeping;
+            }
+        } else if (isAutoDetected && autoVid == 0x373B) {
+            // Fallback for ATK Nordic 54L15 Protocol 2 mice (e.g., ATK Zero)
+            if (auto atk2 = tryAtkProtocol2Battery(*handle, fatalIo)) {
+                candidate = *atk2;
+            } else {
+                candidate.state = fatalIo ? DeviceState::Disconnected : DeviceState::Sleeping;
             }
         } else {
             candidate.state = fatalIo ? DeviceState::Disconnected : DeviceState::Sleeping;

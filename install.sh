@@ -4,14 +4,16 @@ set -euo pipefail
 PREFIX="${PREFIX:-$HOME/.local}"
 AUTOSTART=1
 START_AFTER=1
+INSTALL_UDEV=0
 
 for arg in "$@"; do
     case "$arg" in
         --no-autostart) AUTOSTART=0 ;;
         --no-start)     START_AFTER=0 ;;
+        --udev)         INSTALL_UDEV=1 ;;
         --prefix=*)     PREFIX="${arg#*=}" ;;
         -h|--help)
-            echo "Використання: ./install.sh [--prefix=~/.local] [--no-autostart] [--no-start]"
+            echo "Використання: ./install.sh [--prefix=~/.local] [--udev] [--no-autostart] [--no-start]"
             exit 0
             ;;
         *)
@@ -60,6 +62,17 @@ if command -v update-desktop-database >/dev/null 2>&1; then
 fi
 if command -v kbuildsycoca6 >/dev/null 2>&1; then
     kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+fi
+
+if [[ "$INSTALL_UDEV" -eq 1 ]]; then
+    echo "==> Встановлення udev-правил для HID-донглів (потрібен sudo)..."
+    sudo cp "$SCRIPT_DIR/packaging/99-battery-widget.rules" /etc/udev/rules.d/99-battery-widget.rules
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --subsystem-match=hidraw
+else
+    echo "Підказка: для бездротових донглів (Logitech/Razer/HyperX/ATK/WLmouse/Lamzu) встановіть udev-правила:"
+    echo "  ./install.sh --udev"
+    echo "  або: sudo cp packaging/99-battery-widget.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger"
 fi
 
 if [[ "$START_AFTER" -eq 1 ]]; then

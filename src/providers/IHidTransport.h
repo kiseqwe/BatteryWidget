@@ -30,6 +30,10 @@ public:
     virtual int sendFeatureReport(std::span<const uint8_t> data) = 0;
     // HIDIOCGFEATURE: buf[0] contains report ID; returns bytes read (>0) or negative -errno
     virtual int getFeatureReport(std::span<uint8_t> buf) = 0;
+    // HIDIOCSOUTPUT: sends an output report via control pipe (used e.g. by Logitech G435 0acb)
+    virtual int sendOutputReport(std::span<const uint8_t> data) {
+        return writeReport(data);
+    }
 };
 
 class IHidTransport {
@@ -45,12 +49,60 @@ public:
         }
         const auto *bytes = reinterpret_cast<const uint8_t *>(desc.constData());
         const qsizetype n = desc.size();
-        for (qsizetype i = 0; i + 1 < n; ++i) {
-            if (bytes[i] == 0x85 && bytes[i + 1] == reportId) {
+        for (qsizetype i = 0; i < n;) {
+            const uint8_t b = bytes[i];
+            if (b == 0xFE) { // HID Long Item
+                if (i + 1 >= n) {
+                    break;
+                }
+                i += 3 + bytes[i + 1];
+                continue;
+            }
+            const uint8_t sizeCode = b & 0x03;
+            const qsizetype dataLen = (sizeCode == 3) ? 4 : sizeCode;
+            if (b == 0x85 && i + 1 < n && bytes[i + 1] == reportId) {
                 return true;
             }
+            i += 1 + dataLen;
         }
         return false;
+    }
+
+    static bool descriptorHasUsagePage(const QByteArray &desc, uint16_t usagePage) {
+        const auto *bytes = reinterpret_cast<const uint8_t *>(desc.constData());
+        const qsizetype n = desc.size();
+        for (qsizetype i = 0; i < n;) {
+            const uint8_t b = bytes[i];
+            if (b == 0xFE) { // HID Long Item
+                if (i + 1 >= n) {
+                    break;
+                }
+                i += 3 + bytes[i + 1];
+                continue;
+            }
+            const uint8_t sizeCode = b & 0x03;
+            const qsizetype dataLen = (sizeCode == 3) ? 4 : sizeCode;
+            // Global Usage Page tag: bType=1 (Global), bTag=0 -> prefix 0x04 | sizeCode
+            if ((b & 0xFC) == 0x04 && i + dataLen < n) {
+                uint16_t page = 0;
+                if (dataLen == 1) {
+                    page = bytes[i + 1];
+                } else if (dataLen >= 2) {
+                    page = static_cast<uint16_t>(bytes[i + 1] | (static_cast<uint16_t>(bytes[i + 2]) << 8));
+                }
+                if (page == usagePage) {
+                    return true;
+                }
+            }
+            i += 1 + dataLen;
+        }
+        return false;
+    }
+
+    static QString formatUdevHint(uint16_t vid, uint16_t pid) {
+        return QStringLiteral("SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"%1\", ATTRS{idProduct}==\"%2\", TAG+=\"uaccess\"")
+            .arg(vid, 4, 16, QLatin1Char('0'))
+            .arg(pid, 4, 16, QLatin1Char('0'));
     }
 };
 

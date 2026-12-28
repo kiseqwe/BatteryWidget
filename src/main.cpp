@@ -3,9 +3,13 @@
 #include "core/DischargeCycleTracker.h"
 #include "core/ProfileRegistry.h"
 #include "core/ThemeEngine.h"
+#include "providers/AuroraHidProvider.h"
 #include "providers/CompxHidProvider.h"
 #include "providers/HidTemplateProvider.h"
+#include "providers/HyperXHidProvider.h"
 #include "providers/LinuxHidTransport.h"
+#include "providers/LogitechHidppProvider.h"
+#include "providers/RazerHidProvider.h"
 #include "providers/UPowerProvider.h"
 #include "providers/UsbWiredProvider.h"
 #include "ui/AddDeviceDialog.h"
@@ -117,12 +121,17 @@ int main(int argc, char *argv[]) {
     auto hidTransport = std::make_shared<bw::LinuxHidTransport>();
 
     auto compxProvider = std::make_shared<bw::CompxHidProvider>(profiles, hidTransport);
+    auto logitechProvider = std::make_shared<bw::LogitechHidppProvider>(hidTransport);
+    auto razerProvider = std::make_shared<bw::RazerHidProvider>(hidTransport);
+    auto hyperxProvider = std::make_shared<bw::HyperXHidProvider>(hidTransport);
+    auto auroraProvider = std::make_shared<bw::AuroraHidProvider>(hidTransport);
     auto templateProvider = std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport);
     auto upowerProvider = std::make_shared<bw::UPowerProvider>();
     auto usbWiredProvider = std::make_shared<bw::UsbWiredProvider>(profiles);
 
     bw::DeviceManager deviceManager(configStore, cycleTracker,
-                                    {compxProvider, templateProvider, upowerProvider, usbWiredProvider});
+                                    {compxProvider, logitechProvider, razerProvider, hyperxProvider,
+                                     auroraProvider, templateProvider, upowerProvider, usbWiredProvider});
     deviceManager.initialize();
 
     bw::ThemeEngine themeEngine;

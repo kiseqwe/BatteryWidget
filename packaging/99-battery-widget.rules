@@ -1,0 +1,34 @@
+# BatteryWidget udev rules — non-root local-session access to wireless HID dongles/devices
+# Install:
+#   sudo cp packaging/99-battery-widget.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+
+# Logitech (HID++ 2.0 Lightspeed / Unifying / Bolt mice, keyboards, headsets + G435 0acb/0adf)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="046d", TAG+="uaccess"
+
+# Razer (Viper / DeathAdder / Basilisk / Orochi / Naga / Cobra / HyperPolling 8K)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1532", TAG+="uaccess"
+
+# HyperX (HP & Kingston wireless headsets: Cloud II / III S / Alpha / Alpha 2 / Flight)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="03f0", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0951", TAG+="uaccess"
+
+# CompX / VGN / VXE / ATK / Scyrox / MCHOSE / Zaopin / Incott / Darmoshark / Lamzu
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3554", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="373b", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="373e", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="37b0", TAG+="uaccess"
+
+# WLmouse (Beast X / Mini Pro / Max / Sword X)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="36a7", TAG+="uaccess"
+
+# Pulsar (X2 / Xlite / 8K Dongle Gen.2)
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="25a7", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3710", TAG+="uaccess"
+
+# Attack Shark / Hitscan / Incott / VXE alt VIDs
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3770", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="093a", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="320f", TAG+="uaccess"
+KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="3537", TAG+="uaccess"

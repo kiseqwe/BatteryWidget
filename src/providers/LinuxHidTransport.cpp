@@ -112,6 +112,17 @@ public:
         return r;
     }
 
+    int sendOutputReport(std::span<const uint8_t> data) override {
+        if (m_fd < 0) {
+            return -EBADF;
+        }
+        const int r = ::ioctl(m_fd, HIDIOCSOUTPUT(data.size()), const_cast<uint8_t *>(data.data()));
+        if (r < 0) {
+            return -errno;
+        }
+        return r;
+    }
+
 private:
     int m_fd = -1;
 };

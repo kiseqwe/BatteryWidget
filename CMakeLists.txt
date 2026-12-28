@@ -33,6 +33,14 @@ add_library(battery_core STATIC
     src/providers/LinuxHidTransport.cpp
     src/providers/CompxHidProvider.h
     src/providers/CompxHidProvider.cpp
+    src/providers/LogitechHidppProvider.h
+    src/providers/LogitechHidppProvider.cpp
+    src/providers/RazerHidProvider.h
+    src/providers/RazerHidProvider.cpp
+    src/providers/HyperXHidProvider.h
+    src/providers/HyperXHidProvider.cpp
+    src/providers/AuroraHidProvider.h
+    src/providers/AuroraHidProvider.cpp
     src/providers/HidTemplateProvider.h
     src/providers/HidTemplateProvider.cpp
     src/providers/UPowerProvider.h
@@ -58,6 +66,7 @@ bw_add_test(test_compx_protocol tests/test_compx_protocol.cpp)
 bw_add_test(test_profile_registry tests/test_profile_registry.cpp)
 bw_add_test(test_cycle_tracker tests/test_cycle_tracker.cpp)
 bw_add_test(test_hid_providers tests/test_hid_providers.cpp)
+bw_add_test(test_brand_providers tests/test_brand_providers.cpp)
 bw_add_test(test_device_manager tests/test_device_manager.cpp)
 bw_add_test(test_web_hub_and_wired tests/test_web_hub_and_wired.cpp)
 bw_add_test(test_theme_engine tests/test_theme_engine.cpp)

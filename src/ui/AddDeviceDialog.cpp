@@ -271,6 +271,20 @@ QString providerShortTag(const DeviceConfig &dc) {
     if (dc.provider == QLatin1String("upower")) {
         return QStringLiteral("Bluetooth / UPower");
     }
+    if (dc.provider == QLatin1String("logitech_hidpp")) {
+        return dc.sourceId.startsWith(QLatin1String("g435:"))
+                   ? QStringLiteral("Logitech G435")
+                   : QStringLiteral("Logitech HID++");
+    }
+    if (dc.provider == QLatin1String("razer_hid")) {
+        return QStringLiteral("Razer HID");
+    }
+    if (dc.provider == QLatin1String("hyperx_hid")) {
+        return QStringLiteral("HyperX HID");
+    }
+    if (dc.provider == QLatin1String("aurora_hid")) {
+        return QStringLiteral("Aurora / WLmouse");
+    }
     return QStringLiteral("Бездротовий HID");
 }
 
@@ -1514,9 +1528,21 @@ void AddDeviceDialog::populateAvailable() {
         item.name = dev.defaultName;
         item.icon = dev.icon;
         item.defaultHubUrl = dev.defaultHubUrl;
-        item.badgeText = (dev.provider == QLatin1String("upower"))
-                             ? QStringLiteral("Bluetooth / UPower")
-                             : QStringLiteral("Бездротовий HID");
+        if (dev.provider == QLatin1String("upower")) {
+            item.badgeText = QStringLiteral("Bluetooth / UPower");
+        } else if (dev.provider == QLatin1String("logitech_hidpp")) {
+            item.badgeText = dev.sourceId.startsWith(QLatin1String("g435:"))
+                                 ? QStringLiteral("Logitech G435")
+                                 : QStringLiteral("Logitech HID++");
+        } else if (dev.provider == QLatin1String("razer_hid")) {
+            item.badgeText = QStringLiteral("Razer HID");
+        } else if (dev.provider == QLatin1String("hyperx_hid")) {
+            item.badgeText = QStringLiteral("HyperX HID");
+        } else if (dev.provider == QLatin1String("aurora_hid")) {
+            item.badgeText = QStringLiteral("Aurora / WLmouse");
+        } else {
+            item.badgeText = QStringLiteral("Бездротовий HID");
+        }
         if (dev.batteryPercent.has_value()) {
             item.secondaryBadge = QStringLiteral("%1%").arg(*dev.batteryPercent);
         }
