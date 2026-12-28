@@ -18,7 +18,7 @@ Item {
     readonly property color fgSecondary: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.56)
     readonly property color fgMuted: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.78)
 
-    readonly property int cardWidth: {
+    readonly property int targetWidth: {
         if (isEmpty) return 224
         if (isMinimal) {
             return isSingle ? 86 : Math.max(164, deviceManager.count * 72 + 20)
@@ -26,30 +26,147 @@ Item {
         return isSingle ? 246 : Math.max(168, deviceManager.count * 74 + 20)
     }
 
-    readonly property int cardHeight: {
+    readonly property int targetHeight: {
         if (isEmpty) return 78
         if (isMinimal) return 94
         return isSingle ? 92 : 104
     }
 
-    implicitWidth: cardWidth
-    implicitHeight: cardHeight
-    width: cardWidth
-    height: cardHeight
+    // Surface size stays stable during morph animations to eliminate Wayland resize jitter;
+    // it expands once before an expansion and trims once after a contraction finishes.
+    property int surfaceWidth: targetWidth
+    property int surfaceHeight: targetHeight
+    property bool initialized: false
+    property bool isPressed: false
 
-    function notifySize() {
+    implicitWidth: surfaceWidth
+    implicitHeight: surfaceHeight
+    width: surfaceWidth
+    height: surfaceHeight
+
+    function syncSurfaceTo(w, h) {
+        surfaceWidth = w
+        surfaceHeight = h
         if (windowController) {
-            windowController.updateContentSize(cardWidth, cardHeight)
+            windowController.updateContentSize(w, h)
         }
     }
 
-    Component.onCompleted: notifySize()
-    onCardWidthChanged: notifySize()
-    onCardHeightChanged: notifySize()
+    function morphToTarget() {
+        if (!initialized) {
+            return
+        }
+        morphAnim.stop()
+        const maxW = Math.max(Math.ceil(card.width), targetWidth)
+        const maxH = Math.max(Math.ceil(card.height), targetHeight)
+        syncSurfaceTo(maxW, maxH)
+
+        widthAnim.from = card.width
+        widthAnim.to = targetWidth
+        heightAnim.from = card.height
+        heightAnim.to = targetHeight
+        morphAnim.start()
+    }
+
+    Component.onCompleted: {
+        card.width = targetWidth
+        card.height = targetHeight
+        syncSurfaceTo(targetWidth, targetHeight)
+        if (windowController) {
+            windowController.updateBlurRect(targetWidth, targetHeight)
+        }
+        initialized = true
+        appearAnim.start()
+    }
+
+    onTargetWidthChanged: morphToTarget()
+    onTargetHeightChanged: morphToTarget()
+
+    ParallelAnimation {
+        id: morphAnim
+        NumberAnimation {
+            id: widthAnim
+            target: card
+            property: "width"
+            duration: 260
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            id: heightAnim
+            target: card
+            property: "height"
+            duration: 260
+            easing.type: Easing.OutCubic
+        }
+        onFinished: {
+            if (Math.round(card.width) === root.targetWidth &&
+                Math.round(card.height) === root.targetHeight) {
+                root.syncSurfaceTo(root.targetWidth, root.targetHeight)
+                if (windowController) {
+                    windowController.updateBlurRect(root.targetWidth, root.targetHeight)
+                }
+            }
+        }
+    }
+
+    ParallelAnimation {
+        id: appearAnim
+        NumberAnimation {
+            target: card
+            property: "opacity"
+            from: 0.0
+            to: 1.0
+            duration: 220
+            easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            target: card
+            property: "appearScale"
+            from: 0.96
+            to: 1.0
+            duration: 240
+            easing.type: Easing.OutCubic
+        }
+    }
 
     Item {
         id: card
-        anchors.fill: parent
+        x: 0
+        y: 0
+        width: root.targetWidth
+        height: root.targetHeight
+        opacity: 0.0
+        transformOrigin: Item.Center
+
+        property real appearScale: 0.96
+        property real pressScale: root.isPressed ? 0.985 : 1.0
+        Behavior on pressScale {
+            NumberAnimation { duration: 130; easing.type: Easing.OutCubic }
+        }
+        scale: appearScale * pressScale
+
+        property real hoverLevel: cardHover.hovered ? 1.0 : 0.0
+        Behavior on hoverLevel {
+            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+        }
+
+        HoverHandler {
+            id: cardHover
+        }
+
+        onWidthChanged: {
+            glassCanvas.requestPaint()
+            if (root.initialized && windowController) {
+                windowController.updateBlurRect(Math.round(width), Math.round(height))
+            }
+        }
+        onHeightChanged: {
+            glassCanvas.requestPaint()
+            if (root.initialized && windowController) {
+                windowController.updateBlurRect(Math.round(width), Math.round(height))
+            }
+        }
+        onHoverLevelChanged: glassCanvas.requestPaint()
 
         // Understated KDE Breeze Dark smoked glass: pulls base color from SystemPalette,
         // lets KWin backdrop blur shine softly through without flashy specular glare.
@@ -61,8 +178,6 @@ Item {
 
             readonly property color baseColor: sysPal.window
 
-            onWidthChanged: requestPaint()
-            onHeightChanged: requestPaint()
             onBaseColorChanged: requestPaint()
             Component.onCompleted: requestPaint()
 
@@ -84,6 +199,7 @@ Item {
                 var h = height
                 if (w <= 2 || h <= 2) return
                 var r = root.cardRadius
+                var hl = card.hoverLevel
 
                 var br = Math.round(baseColor.r * 255)
                 var bg = Math.round(baseColor.g * 255)
@@ -94,12 +210,13 @@ Item {
                 roundedRectPath(ctx, 0.5, 0.5, w - 1, h - 1, r)
                 ctx.clip()
 
-                ctx.fillStyle = "rgba(" + br + "," + bg + "," + bb + ",0.58)"
+                var fillAlpha = 0.58 + 0.05 * hl
+                ctx.fillStyle = "rgba(" + br + "," + bg + "," + bb + "," + fillAlpha.toFixed(3) + ")"
                 ctx.fillRect(0, 0, w, h)
 
-                // Whisper-subtle vertical glass depth (no bright glare spots)
+                // Whisper-subtle vertical glass depth
                 var depthGrad = ctx.createLinearGradient(0, 0, 0, h)
-                depthGrad.addColorStop(0.00, "rgba(255, 255, 255, 0.045)")
+                depthGrad.addColorStop(0.00, "rgba(255, 255, 255, " + (0.045 + 0.025 * hl).toFixed(3) + ")")
                 depthGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.00)")
                 depthGrad.addColorStop(1.00, "rgba(0, 0, 0, 0.10)")
                 ctx.fillStyle = depthGrad
@@ -107,12 +224,12 @@ Item {
 
                 ctx.restore()
 
-                // 2. Quiet Breeze-style hairline border (subtly lighter on top edge)
+                // 2. Quiet Breeze-style hairline border (gently brightens on hover)
                 roundedRectPath(ctx, 0.5, 0.5, w - 1.0, h - 1.0, r)
                 var rimGrad = ctx.createLinearGradient(0, 0, 0, h)
-                rimGrad.addColorStop(0.00, "rgba(255, 255, 255, 0.14)")
-                rimGrad.addColorStop(0.35, "rgba(255, 255, 255, 0.08)")
-                rimGrad.addColorStop(1.00, "rgba(255, 255, 255, 0.05)")
+                rimGrad.addColorStop(0.00, "rgba(255, 255, 255, " + (0.14 + 0.08 * hl).toFixed(3) + ")")
+                rimGrad.addColorStop(0.35, "rgba(255, 255, 255, " + (0.08 + 0.05 * hl).toFixed(3) + ")")
+                rimGrad.addColorStop(1.00, "rgba(255, 255, 255, " + (0.05 + 0.04 * hl).toFixed(3) + ")")
                 ctx.lineWidth = 1.0
                 ctx.strokeStyle = rimGrad
                 ctx.stroke()
@@ -139,6 +256,7 @@ Item {
                 }
                 pressPos = Qt.point(mouse.x, mouse.y)
                 dragging = true
+                root.isPressed = true
                 if (windowController) {
                     windowController.beginDrag(mouse.x, mouse.y)
                 }
@@ -151,60 +269,78 @@ Item {
             onReleased: {
                 if (dragging && windowController) {
                     dragging = false
+                    root.isPressed = false
                     windowController.endDrag()
                 }
             }
             onCanceled: {
                 if (dragging && windowController) {
                     dragging = false
+                    root.isPressed = false
                     windowController.endDrag()
                 }
             }
         }
 
-        // Empty state (0 devices)
-        Column {
-            visible: root.isEmpty
-            anchors.centerIn: parent
-            spacing: 3
+        // Clipped inner content surface so shrinking/expanding morphs never spill past glass edges
+        Item {
+            id: contentClip
+            anchors.fill: parent
+            anchors.margins: 2
+            clip: true
 
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "Немає девайсів"
-                color: root.fgPrimary
-                font.pixelSize: 13
-                font.weight: Font.Medium
+            // Empty state (0 devices)
+            Column {
+                anchors.centerIn: parent
+                spacing: 3
+                opacity: root.isEmpty ? 1.0 : 0.0
+                visible: opacity > 0.01
+
+                Behavior on opacity {
+                    NumberAnimation { duration: 200; easing.type: Easing.OutCubic }
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Немає девайсів"
+                    color: root.fgPrimary
+                    font.pixelSize: 13
+                    font.weight: Font.Medium
+                }
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: "Додайте через іконку в треї"
+                    color: root.fgSecondary
+                    font.pixelSize: 11
+                }
             }
-            Text {
-                anchors.horizontalCenter: parent.horizontalCenter
-                text: "Додайте через іконку в треї"
-                color: root.fgSecondary
-                font.pixelSize: 11
-            }
-        }
 
-        // MODE A (Detailed, 1 device): Compact Breeze Dark horizontal card
-        Repeater {
-            model: (!root.isMinimal && root.isSingle) ? deviceManager : null
+            // SINGLE DEVICE (persistent delegate that smoothly morphs Detailed <-> Minimal)
+            Repeater {
+                model: root.isSingle ? deviceManager : null
 
-            Item {
-                anchors.fill: parent
-                anchors.leftMargin: 14
-                anchors.rightMargin: 14
-                anchors.topMargin: 9
-                anchors.bottomMargin: 9
-
-                RowLayout {
+                Item {
                     anchors.fill: parent
-                    spacing: 13
 
+                    // Ring + % column stays continuously alive and glides to center in Minimal mode
                     Column {
-                        Layout.alignment: Qt.AlignVCenter
-                        spacing: 3
+                        id: ringCol
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: root.isMinimal ? 4 : 3
+                        x: root.isMinimal
+                            ? Math.round(((root.targetWidth - 4) - width) / 2)
+                            : 12
+
+                        Behavior on x {
+                            NumberAnimation { duration: 260; easing.type: Easing.OutCubic }
+                        }
+                        Behavior on spacing {
+                            NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                        }
 
                         DeviceRing {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            ringSize: 50
+                            ringSize: root.isMinimal ? 52 : 50
                             percent: model.batteryPercent
                             hasBattery: model.hasBattery
                             iconName: model.icon
@@ -217,15 +353,30 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: model.hasBattery ? (model.batteryPercent + "%") : "—"
                             color: (model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary
-                            font.pixelSize: 12
+                            font.pixelSize: root.isMinimal ? 13 : 12
                             font.weight: Font.Medium
                         }
                     }
 
+                    // Detailed telemetry column smoothly glides & fades in/out during morph
                     Column {
-                        Layout.fillWidth: true
-                        Layout.alignment: Qt.AlignVCenter
+                        id: infoCol
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 154
                         spacing: 5
+                        x: root.isMinimal ? 64 : 76
+                        opacity: root.isMinimal ? 0.0 : 1.0
+                        visible: opacity > 0.01
+
+                        Behavior on x {
+                            NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                        }
+                        Behavior on opacity {
+                            NumberAnimation {
+                                duration: root.isMinimal ? 130 : 230
+                                easing.type: Easing.OutCubic
+                            }
+                        }
 
                         Text {
                             width: parent.width
@@ -292,122 +443,9 @@ Item {
                             }
                         }
                     }
-                }
-
-                MouseArea {
-                    id: detailedSingleArea
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    acceptedButtons: Qt.LeftButton | Qt.RightButton
-                    property point pressPos: Qt.point(0, 0)
-                    property bool dragging: false
-
-                    Timer {
-                        id: detailedHoverTimer
-                        interval: 300
-                        onTriggered: {
-                            if (detailedSingleArea.containsMouse && !detailedSingleArea.dragging && windowController) {
-                                windowController.showHoverTooltip(index, detailedSingleArea.mouseX, detailedSingleArea.mouseY)
-                            }
-                        }
-                    }
-
-                    onEntered: detailedHoverTimer.restart()
-                    onExited: {
-                        detailedHoverTimer.stop()
-                        if (windowController) windowController.hideHoverTooltip()
-                    }
-                    onPressed: function(mouse) {
-                        detailedHoverTimer.stop()
-                        if (windowController) windowController.hideHoverTooltip()
-                        if (mouse.button === Qt.RightButton) {
-                            if (windowController) windowController.showContextMenu(model.deviceId, mouse.x + 14, mouse.y + 9)
-                            return
-                        }
-                        pressPos = Qt.point(mouse.x, mouse.y)
-                        dragging = true
-                        if (windowController) windowController.beginDrag(mouse.x, mouse.y)
-                    }
-                    onPositionChanged: function(mouse) {
-                        if (dragging && windowController) {
-                            windowController.dragBy(mouse.x - pressPos.x, mouse.y - pressPos.y)
-                        }
-                    }
-                    onReleased: {
-                        if (dragging && windowController) {
-                            dragging = false
-                            windowController.endDrag()
-                        }
-                    }
-                    onCanceled: {
-                        if (dragging && windowController) {
-                            dragging = false
-                            windowController.endDrag()
-                        }
-                    }
-                }
-            }
-        }
-
-        // MODE B (Minimal 1+ devices) OR (Detailed 2+ devices): Clean ring tile / strip
-        Row {
-            visible: !root.isEmpty && (root.isMinimal || !root.isSingle)
-            anchors.centerIn: parent
-            spacing: root.isMinimal ? 6 : 8
-
-            Repeater {
-                model: (!root.isEmpty && (root.isMinimal || !root.isSingle)) ? deviceManager : null
-
-                Item {
-                    width: root.isMinimal ? (root.isSingle ? 70 : 66) : 66
-                    height: root.isMinimal ? 78 : 88
-
-                    Column {
-                        anchors.centerIn: parent
-                        spacing: root.isMinimal ? 4 : 3
-
-                        DeviceRing {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            ringSize: root.isMinimal ? (root.isSingle ? 52 : 48) : 46
-                            percent: model.batteryPercent
-                            hasBattery: model.hasBattery
-                            iconName: model.icon
-                            isCharging: model.isCharging
-                            isSleeping: model.isSleeping
-                            isDisconnected: model.isDisconnected
-                        }
-
-                        Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            text: model.hasBattery ? (model.batteryPercent + "%") : "—"
-                            color: (model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary
-                            font.pixelSize: root.isMinimal ? 13 : 12
-                            font.weight: Font.Medium
-                        }
-
-                        Text {
-                            visible: !root.isMinimal
-                            anchors.horizontalCenter: parent.horizontalCenter
-                            width: 64
-                            horizontalAlignment: Text.AlignHCenter
-                            elide: Text.ElideRight
-                            color: root.fgSecondary
-                            font.pixelSize: 10
-                            text: {
-                                if (model.isCharging) return "Заряд"
-                                if (model.isDisconnected) return "Офлайн"
-                                if (model.isSleeping) return "Спить"
-                                if (model.pollingText.length > 0) {
-                                    const shortHz = model.pollingText.replace(" Hz", "")
-                                    return shortHz + " · " + model.activeTimeCompact
-                                }
-                                return model.activeTimeCompact
-                            }
-                        }
-                    }
 
                     MouseArea {
-                        id: stripSlotArea
+                        id: singleSlotArea
                         anchors.fill: parent
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
@@ -415,31 +453,30 @@ Item {
                         property bool dragging: false
 
                         Timer {
-                            id: stripHoverTimer
+                            id: singleHoverTimer
                             interval: 300
                             onTriggered: {
-                                if (stripSlotArea.containsMouse && !stripSlotArea.dragging && windowController) {
-                                    const p = stripSlotArea.mapToItem(root, stripSlotArea.mouseX, stripSlotArea.mouseY)
-                                    windowController.showHoverTooltip(index, p.x, p.y)
+                                if (singleSlotArea.containsMouse && !singleSlotArea.dragging && windowController) {
+                                    windowController.showHoverTooltip(index, singleSlotArea.mouseX, singleSlotArea.mouseY)
                                 }
                             }
                         }
 
-                        onEntered: stripHoverTimer.restart()
+                        onEntered: singleHoverTimer.restart()
                         onExited: {
-                            stripHoverTimer.stop()
+                            singleHoverTimer.stop()
                             if (windowController) windowController.hideHoverTooltip()
                         }
                         onPressed: function(mouse) {
-                            stripHoverTimer.stop()
+                            singleHoverTimer.stop()
                             if (windowController) windowController.hideHoverTooltip()
                             if (mouse.button === Qt.RightButton) {
-                                const p = stripSlotArea.mapToItem(root, mouse.x, mouse.y)
-                                if (windowController) windowController.showContextMenu(model.deviceId, p.x, p.y)
+                                if (windowController) windowController.showContextMenu(model.deviceId, mouse.x + 2, mouse.y + 2)
                                 return
                             }
                             pressPos = Qt.point(mouse.x, mouse.y)
                             dragging = true
+                            root.isPressed = true
                             if (windowController) windowController.beginDrag(mouse.x, mouse.y)
                         }
                         onPositionChanged: function(mouse) {
@@ -450,13 +487,159 @@ Item {
                         onReleased: {
                             if (dragging && windowController) {
                                 dragging = false
+                                root.isPressed = false
                                 windowController.endDrag()
                             }
                         }
                         onCanceled: {
                             if (dragging && windowController) {
                                 dragging = false
+                                root.isPressed = false
                                 windowController.endDrag()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // MULTI-DEVICE (2+ devices): persistent ring strip that smoothly morphs Detailed <-> Minimal
+            Row {
+                visible: !root.isEmpty && !root.isSingle
+                anchors.centerIn: parent
+                spacing: root.isMinimal ? 6 : 8
+
+                Behavior on spacing {
+                    NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                }
+
+                Repeater {
+                    model: (!root.isEmpty && !root.isSingle) ? deviceManager : null
+
+                    Item {
+                        width: 66
+                        height: root.isMinimal ? 78 : 88
+
+                        Behavior on height {
+                            NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                        }
+
+                        Column {
+                            anchors.centerIn: parent
+                            spacing: root.isMinimal ? 4 : 3
+
+                            Behavior on spacing {
+                                NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                            }
+
+                            DeviceRing {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                ringSize: root.isMinimal ? 48 : 46
+                                percent: model.batteryPercent
+                                hasBattery: model.hasBattery
+                                iconName: model.icon
+                                isCharging: model.isCharging
+                                isSleeping: model.isSleeping
+                                isDisconnected: model.isDisconnected
+                            }
+
+                            Text {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                text: model.hasBattery ? (model.batteryPercent + "%") : "—"
+                                color: (model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary
+                                font.pixelSize: root.isMinimal ? 13 : 12
+                                font.weight: Font.Medium
+                            }
+
+                            Item {
+                                anchors.horizontalCenter: parent.horizontalCenter
+                                width: 64
+                                height: root.isMinimal ? 0 : captionLbl.implicitHeight
+                                opacity: root.isMinimal ? 0.0 : 1.0
+                                clip: true
+
+                                Behavior on height {
+                                    NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
+                                }
+                                Behavior on opacity {
+                                    NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+                                }
+
+                                Text {
+                                    id: captionLbl
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    color: root.fgSecondary
+                                    font.pixelSize: 10
+                                    text: {
+                                        if (model.isCharging) return "Заряд"
+                                        if (model.isDisconnected) return "Офлайн"
+                                        if (model.isSleeping) return "Спить"
+                                        if (model.pollingText.length > 0) {
+                                            const shortHz = model.pollingText.replace(" Hz", "")
+                                            return shortHz + " · " + model.activeTimeCompact
+                                        }
+                                        return model.activeTimeCompact
+                                    }
+                                }
+                            }
+                        }
+
+                        MouseArea {
+                            id: stripSlotArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.RightButton
+                            property point pressPos: Qt.point(0, 0)
+                            property bool dragging: false
+
+                            Timer {
+                                id: stripHoverTimer
+                                interval: 300
+                                onTriggered: {
+                                    if (stripSlotArea.containsMouse && !stripSlotArea.dragging && windowController) {
+                                        const p = stripSlotArea.mapToItem(root, stripSlotArea.mouseX, stripSlotArea.mouseY)
+                                        windowController.showHoverTooltip(index, p.x, p.y)
+                                    }
+                                }
+                            }
+
+                            onEntered: stripHoverTimer.restart()
+                            onExited: {
+                                stripHoverTimer.stop()
+                                if (windowController) windowController.hideHoverTooltip()
+                            }
+                            onPressed: function(mouse) {
+                                stripHoverTimer.stop()
+                                if (windowController) windowController.hideHoverTooltip()
+                                if (mouse.button === Qt.RightButton) {
+                                    const p = stripSlotArea.mapToItem(root, mouse.x, mouse.y)
+                                    if (windowController) windowController.showContextMenu(model.deviceId, p.x, p.y)
+                                    return
+                                }
+                                pressPos = Qt.point(mouse.x, mouse.y)
+                                dragging = true
+                                root.isPressed = true
+                                if (windowController) windowController.beginDrag(mouse.x, mouse.y)
+                            }
+                            onPositionChanged: function(mouse) {
+                                if (dragging && windowController) {
+                                    windowController.dragBy(mouse.x - pressPos.x, mouse.y - pressPos.y)
+                                }
+                            }
+                            onReleased: {
+                                if (dragging && windowController) {
+                                    dragging = false
+                                    root.isPressed = false
+                                    windowController.endDrag()
+                                }
+                            }
+                            onCanceled: {
+                                if (dragging && windowController) {
+                                    dragging = false
+                                    root.isPressed = false
+                                    windowController.endDrag()
+                                }
                             }
                         }
                     }

@@ -6,7 +6,9 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCursor>
+#include <QEasingCurve>
 #include <QGuiApplication>
+#include <QHBoxLayout>
 #include <QMenu>
 #include <QPainterPath>
 #include <QQmlContext>
@@ -42,19 +44,18 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
     m_view->rootContext()->setContextProperty(QStringLiteral("windowController"), this);
     m_view->setSource(QUrl(QStringLiteral("qrc:/qml/MainWidget.qml")));
 
-    // Prepare rich hover tooltip widget (positioned via LayerShell Overlay on Wayland; no Qt::ToolTip conflict)
-    m_tooltip = std::make_unique<QLabel>();
-    m_tooltip->setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
-    m_tooltip->setAttribute(Qt::WA_TranslucentBackground, true);
-    m_tooltip->setAttribute(Qt::WA_ShowWithoutActivating, true);
+    // Prepare rich hover tooltip container with smooth opacity fade (Wayland LayerOverlay)
+    m_tooltipContainer = std::make_unique<QWidget>();
+    m_tooltipContainer->setWindowFlags(
+        Qt::Window | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
+    m_tooltipContainer->setAttribute(Qt::WA_TranslucentBackground, true);
+    m_tooltipContainer->setAttribute(Qt::WA_ShowWithoutActivating, true);
 
-    connect(m_view.get(), &QQuickWindow::frameSwapped, this, [this]() {
-        m_awaitingFrameSwap = false;
-    });
-    connect(m_view.get(), &QQuickWindow::sceneGraphInitialized,
-            this, &DesktopWidgetWindow::updateBlurMask, Qt::QueuedConnection);
-    m_tooltip->setTextFormat(Qt::RichText);
-    m_tooltip->setStyleSheet(QStringLiteral(
+    auto *tipLayout = new QHBoxLayout(m_tooltipContainer.get());
+    tipLayout->setContentsMargins(0, 0, 0, 0);
+    m_tooltipLabel = new QLabel(m_tooltipContainer.get());
+    m_tooltipLabel->setTextFormat(Qt::RichText);
+    m_tooltipLabel->setStyleSheet(QStringLiteral(
         "QLabel {"
         "  background-color: rgba(32, 35, 38, 218);"
         "  border: 1px solid rgba(255, 255, 255, 24);"
@@ -63,6 +64,26 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
         "  padding: 9px 12px;"
         "  font-size: 12px;"
         "}"));
+    tipLayout->addWidget(m_tooltipLabel);
+
+    m_tooltipOpacity = new QGraphicsOpacityEffect(m_tooltipLabel);
+    m_tooltipOpacity->setOpacity(0.0);
+    m_tooltipLabel->setGraphicsEffect(m_tooltipOpacity);
+
+    m_tooltipFadeAnim = new QPropertyAnimation(m_tooltipOpacity, "opacity", this);
+    m_tooltipFadeAnim->setEasingCurve(QEasingCurve::OutCubic);
+    connect(m_tooltipFadeAnim, &QPropertyAnimation::finished, this, [this]() {
+        if (m_tooltipHiding && m_tooltipContainer) {
+            m_tooltipContainer->hide();
+            m_tooltipHiding = false;
+        }
+    });
+
+    connect(m_view.get(), &QQuickWindow::frameSwapped, this, [this]() {
+        m_awaitingFrameSwap = false;
+    });
+    connect(m_view.get(), &QQuickWindow::sceneGraphInitialized,
+            this, &DesktopWidgetWindow::updateBlurMask, Qt::QueuedConnection);
 }
 
 DesktopWidgetWindow::~DesktopWidgetWindow() {
@@ -236,6 +257,18 @@ void DesktopWidgetWindow::updateContentSize(int w, int h) {
     updateBlurMask();
 }
 
+void DesktopWidgetWindow::updateBlurRect(int w, int h) {
+    if (w <= 0 || h <= 0) {
+        return;
+    }
+    if (w == m_blurWidth && h == m_blurHeight) {
+        return;
+    }
+    m_blurWidth = w;
+    m_blurHeight = h;
+    updateBlurMask();
+}
+
 void DesktopWidgetWindow::applyPositionAndMargins() {
     const QSize area = targetWorkareaSize();
     const int maxX = std::max(0, area.width() - m_width);
@@ -250,11 +283,13 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
 }
 
 void DesktopWidgetWindow::updateBlurMask() {
-    if (!m_view || m_width <= 0 || m_height <= 0) {
+    const int bw = (m_blurWidth > 0) ? std::min(m_blurWidth, m_width) : m_width;
+    const int bh = (m_blurHeight > 0) ? std::min(m_blurHeight, m_height) : m_height;
+    if (!m_view || bw <= 0 || bh <= 0) {
         return;
     }
     QPainterPath path;
-    path.addRoundedRect(QRectF(0, 0, m_width, m_height), 14.0, 14.0);
+    path.addRoundedRect(QRectF(0, 0, bw, bh), 14.0, 14.0);
     const QRegion region(path.toFillPolygon().toPolygon());
     // Call unconditionally: on KWin Wayland, ext_background_effect_manager_v1 binds
     // asynchronously and KF6WindowSystem attaches/re-applies blur once the surface is ready.
@@ -350,21 +385,24 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
         html += QStringLiteral(" (з %1)").arg(startDate);
     }
 
-    m_tooltip->setText(html);
-    m_tooltip->adjustSize();
-    m_tooltip->winId(); // Ensure QWindow exists for LayerShellQt
+    m_tooltipLabel->setText(html);
+    m_tooltipLabel->adjustSize();
+    m_tooltipContainer->adjustSize();
+    m_tooltipContainer->winId(); // Ensure QWindow exists for LayerShellQt
 
     const QSize area = targetWorkareaSize();
-    const int tipW = m_tooltip->width();
-    const int tipH = m_tooltip->height();
+    const int tipW = m_tooltipContainer->width();
+    const int tipH = m_tooltipContainer->height();
+    const int cardW = (m_blurWidth > 0) ? m_blurWidth : m_width;
+    const int cardH = (m_blurHeight > 0) ? m_blurHeight : m_height;
 
-    int tipX = std::clamp(m_x + (m_width - tipW) / 2, 8, std::max(8, area.width() - tipW - 8));
-    int tipY = m_y + m_height + 10;
+    int tipX = std::clamp(m_x + (cardW - tipW) / 2, 8, std::max(8, area.width() - tipW - 8));
+    int tipY = m_y + cardH + 10;
     if (tipY + tipH + 8 > area.height()) {
         tipY = std::max(8, m_y - tipH - 10);
     }
 
-    if (QWindow *tw = m_tooltip->windowHandle()) {
+    if (QWindow *tw = m_tooltipContainer->windowHandle()) {
         if (auto *layerTip = LayerShellQt::Window::get(tw)) {
             layerTip->setLayer(LayerShellQt::Window::LayerOverlay);
             layerTip->setAnchors(LayerShellQt::Window::Anchors(
@@ -372,7 +410,7 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
             layerTip->setExclusiveZone(0);
             layerTip->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             layerTip->setActivateOnShow(false);
-            layerTip->setDesiredSize(m_tooltip->size());
+            layerTip->setDesiredSize(m_tooltipContainer->size());
             layerTip->setMargins(QMargins(tipX, tipY, 0, 0));
             if (QScreen *s = resolveTargetScreen()) {
                 layerTip->setScreen(s);
@@ -382,13 +420,32 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
         tipPath.addRoundedRect(QRectF(0, 0, tipW, tipH), 10.0, 10.0);
         KWindowEffects::enableBlurBehind(tw, true, QRegion(tipPath.toFillPolygon().toPolygon()));
     }
-    m_tooltip->show();
+
+    m_tooltipHiding = false;
+    m_tooltipFadeAnim->stop();
+    if (!m_tooltipContainer->isVisible()) {
+        m_tooltipOpacity->setOpacity(0.0);
+        m_tooltipContainer->show();
+    }
+    m_tooltipFadeAnim->setDuration(140);
+    m_tooltipFadeAnim->setStartValue(m_tooltipOpacity->opacity());
+    m_tooltipFadeAnim->setEndValue(1.0);
+    m_tooltipFadeAnim->start();
 }
 
 void DesktopWidgetWindow::hideHoverTooltip() {
-    if (m_tooltip && m_tooltip->isVisible()) {
-        m_tooltip->hide();
+    if (!m_tooltipContainer || !m_tooltipContainer->isVisible()) {
+        return;
     }
+    if (m_tooltipHiding) {
+        return;
+    }
+    m_tooltipHiding = true;
+    m_tooltipFadeAnim->stop();
+    m_tooltipFadeAnim->setDuration(100);
+    m_tooltipFadeAnim->setStartValue(m_tooltipOpacity->opacity());
+    m_tooltipFadeAnim->setEndValue(0.0);
+    m_tooltipFadeAnim->start();
 }
 
 } // namespace bw
