@@ -4,6 +4,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QImageReader>
 #include <QPalette>
 #include <QRegularExpression>
 #include <QScreen>
@@ -14,6 +15,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace bw {
 
@@ -183,9 +187,25 @@ void ThemeEngine::setupConfigWatcher() {
 void ThemeEngine::refreshFromEnvironment() {
     setupConfigWatcher();
     readSystemTheme();
-    readWallpaper();
+    const bool needsWallpaper =
+        m_appearance.themeMode == QLatin1String("wallpaper") ||
+        m_appearance.gradientSource == QLatin1String("wallpaper");
+    if (needsWallpaper) {
+        readWallpaper();
+    } else {
+        // Invalidate stale wallpaper cache when switching/updating environment without decoding an image
+        m_wallpaperPalette = WallpaperPalette{};
+    }
     recomputeResolvedColors();
     emit themeChanged();
+}
+
+void ThemeEngine::ensureWallpaperLoaded() {
+    if (!m_wallpaperPalette.valid) {
+        readWallpaper();
+        recomputeResolvedColors();
+        emit themeChanged();
+    }
 }
 
 void ThemeEngine::readSystemTheme() {
@@ -556,8 +576,42 @@ void ThemeEngine::readWallpaper() {
 
     m_wallpaperPath = path;
     m_wallpaperFileName = QFileInfo(path).fileName();
-    QImage img(path);
+
+    // Pass explicit format from extension when common, avoiding probing dozens of kimageformats plugins
+    // (FFmpeg/HEIF/OpenEXR/PDF) and decode directly at 96x96 to prevent multi-megabyte heap spikes.
+    const QString ext = QFileInfo(path).suffix().toLower();
+    QByteArray fmt;
+    if (ext == QLatin1String("png")) {
+        fmt = QByteArrayLiteral("png");
+    } else if (ext == QLatin1String("jpg") || ext == QLatin1String("jpeg")) {
+        fmt = QByteArrayLiteral("jpeg");
+    } else if (ext == QLatin1String("webp")) {
+        fmt = QByteArrayLiteral("webp");
+    } else if (ext == QLatin1String("bmp")) {
+        fmt = QByteArrayLiteral("bmp");
+    }
+
+    QImage img;
+    {
+        QImageReader reader(path, fmt);
+        reader.setAutoTransform(false);
+        reader.setDecideFormatFromContent(fmt.isEmpty());
+        reader.setScaledSize(QSize(96, 96));
+        img = reader.read();
+    }
+    if (img.isNull() && !fmt.isEmpty()) {
+        QImageReader fallback(path);
+        fallback.setAutoTransform(false);
+        fallback.setDecideFormatFromContent(true);
+        fallback.setScaledSize(QSize(96, 96));
+        img = fallback.read();
+    }
+
     m_wallpaperPalette = extractWallpaperPalette(img);
+    img = QImage();
+#ifdef __GLIBC__
+    ::malloc_trim(0);
+#endif
 }
 
 void ThemeEngine::recomputeResolvedColors() {

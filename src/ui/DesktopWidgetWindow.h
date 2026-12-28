@@ -2,12 +2,13 @@
 
 #include "core/DeviceManager.h"
 #include "core/ThemeEngine.h"
+#include "ui/WidgetCanvasWindow.h"
 
+#include <QElapsedTimer>
 #include <QGraphicsOpacityEffect>
 #include <QLabel>
 #include <QObject>
 #include <QPropertyAnimation>
-#include <QQuickView>
 #include <QSize>
 #include <QString>
 #include <QWidget>
@@ -18,8 +19,6 @@ namespace bw {
 
 class DesktopWidgetWindow : public QObject {
     Q_OBJECT
-    Q_PROPERTY(int cardOffsetX READ cardOffsetX NOTIFY cardOffsetChanged)
-    Q_PROPERTY(int cardOffsetY READ cardOffsetY NOTIFY cardOffsetChanged)
 public:
     explicit DesktopWidgetWindow(DeviceManager *deviceManager,
                                  ThemeEngine *themeEngine,
@@ -29,25 +28,22 @@ public:
     void show();
     void close();
 
-    int cardOffsetX() const { return m_cardOffsetX; }
-    int cardOffsetY() const { return m_cardOffsetY; }
-
-    Q_INVOKABLE void beginDrag(double localX, double localY);
-    Q_INVOKABLE void dragBy(double dx, double dy);
-    Q_INVOKABLE void endDrag();
-    Q_INVOKABLE void updateSurfaceSize(int w, int h);
-    Q_INVOKABLE void updateCardRect(int w, int h);
-    Q_INVOKABLE void showContextMenu(const QString &deviceId, double localX, double localY);
-    Q_INVOKABLE void showHoverTooltip(int index, double localX, double localY);
-    Q_INVOKABLE void hideHoverTooltip();
-    Q_INVOKABLE void openDeviceHub(const QString &deviceId);
+    void beginDrag(double localX, double localY);
+    void dragBy(double dx, double dy);
+    void endDrag();
+    void updateSurfaceSize(int w, int h);
+    void updateCardRect(int w, int h);
+    void showContextMenu(const QString &deviceId, double localX, double localY);
+    void showHoverTooltip(int index, double localX, double localY);
+    void hideHoverTooltip();
+    void openDeviceHub(const QString &deviceId);
 
 signals:
     void addDeviceRequested();
     void appearanceRequested();
-    void cardOffsetChanged();
 
 private:
+    void ensureTooltipCreated();
     void applyTooltipTheme();
     void applyPositionAndMargins();
     void updateBlurAndInputMask(bool force = false);
@@ -59,7 +55,7 @@ private:
 
     DeviceManager *m_deviceManager = nullptr;
     ThemeEngine *m_themeEngine = nullptr;
-    std::unique_ptr<QQuickView> m_view;
+    std::unique_ptr<WidgetCanvasWindow> m_view;
     std::unique_ptr<QWidget> m_tooltipContainer;
     QLabel *m_tooltipLabel = nullptr;
     QGraphicsOpacityEffect *m_tooltipOpacity = nullptr;
@@ -81,6 +77,7 @@ private:
     bool m_layerConfigured = false;
     bool m_awaitingFrameSwap = false;
     bool m_tooltipHiding = false;
+    QElapsedTimer m_dragThrottle;
 };
 
 } // namespace bw

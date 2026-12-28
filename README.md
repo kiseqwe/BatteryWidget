@@ -1,6 +1,6 @@
 # BatteryWidget
 
-Нативний настільний віджет заряду та периферійних девайсів для **Linux / KDE Plasma 6 (Wayland)**, написаний на **C++20 + Qt6/QML + `LayerShellQt` + `KF6WindowSystem`**.
+Нативний настільний віджет заряду та периферійних девайсів для **Linux / KDE Plasma 6 (Wayland)**, написаний на **C++20 + Qt6 (`QPainter` / `QRasterWindow`) + `LayerShellQt` + `KF6WindowSystem`**.
 
 ## Можливості
 
@@ -36,7 +36,7 @@
 ## Залежності (Arch Linux / CachyOS)
 
 ```bash
-sudo pacman -S --needed cmake ninja gcc qt6-base qt6-declarative qt6-svg layer-shell-qt kwindowsystem hwdata
+sudo pacman -S --needed cmake ninja gcc qt6-base qt6-svg layer-shell-qt kwindowsystem hwdata
 ```
 
 ---

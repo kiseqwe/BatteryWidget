@@ -1282,6 +1282,9 @@ void AddDeviceDialog::switchTab(int index) {
     if (m_addDeviceTabBtn) m_addDeviceTabBtn->setChecked(clamped == 1);
     if (m_appearanceTabBtn) m_appearanceTabBtn->setChecked(clamped == 2);
     if (clamped == 2) {
+        if (m_themeEngine) {
+            m_themeEngine->ensureWallpaperLoaded();
+        }
         syncAppearanceControls();
     }
 }

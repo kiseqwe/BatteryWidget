@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(BatteryWidget VERSION 0.1.0 LANGUAGES CXX)
+project(BatteryWidget VERSION 1.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,7 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Quick Qml DBus Network Svg OPTIONAL_COMPONENTS Test)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets DBus Svg OPTIONAL_COMPONENTS Test)
 find_package(LayerShellQt REQUIRED)
 find_package(KF6WindowSystem REQUIRED)
 
@@ -98,7 +98,8 @@ add_executable(battery-widget
     src/main.cpp
     src/ui/DesktopWidgetWindow.h
     src/ui/DesktopWidgetWindow.cpp
-    src/ui/TintedSvgImageProvider.h
+    src/ui/WidgetCanvasWindow.h
+    src/ui/WidgetCanvasWindow.cpp
     src/ui/TrayController.h
     src/ui/TrayController.cpp
     src/ui/AddDeviceDialog.h
@@ -109,9 +110,6 @@ target_link_libraries(battery-widget PRIVATE
     battery_core
     Qt6::Gui
     Qt6::Widgets
-    Qt6::Quick
-    Qt6::Qml
-    Qt6::Network
     Qt6::Svg
     LayerShellQt::Interface
     KF6::WindowSystem

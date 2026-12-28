@@ -19,19 +19,25 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFile>
 #include <QFont>
 #include <QIcon>
-#include <QLocalServer>
-#include <QLocalSocket>
+#include <QPointer>
 #include <QSocketNotifier>
+#include <QTimer>
 
 #include <csignal>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <memory>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 
 namespace {
 
@@ -64,20 +70,42 @@ void installSignalHandlers(QCoreApplication &app) {
     ::sigaction(SIGTERM, &sa, nullptr);
 }
 
-bool acquireSingleInstance(QLocalServer &server) {
-    const QString user = qEnvironmentVariable("USER", QStringLiteral("default"));
-    const QString serverName = QStringLiteral("battery-widget-") + user;
-
-    QLocalSocket probe;
-    probe.connectToServer(serverName);
-    if (probe.waitForConnected(200)) {
-        probe.disconnectFromServer();
-        return false; // Already running
+class InstanceLock {
+public:
+    ~InstanceLock() {
+        release();
     }
 
-    QLocalServer::removeServer(serverName);
-    return server.listen(serverName);
-}
+    bool tryAcquire() {
+        const QString runtimeDir = qEnvironmentVariable("XDG_RUNTIME_DIR");
+        const QString user = qEnvironmentVariable("USER", QStringLiteral("default"));
+        const QString lockPath = !runtimeDir.isEmpty()
+                                     ? (runtimeDir + QStringLiteral("/battery-widget.lock"))
+                                     : (QStringLiteral("/tmp/battery-widget-") + user + QStringLiteral(".lock"));
+        const QByteArray nativePath = QFile::encodeName(lockPath);
+        m_fd = ::open(nativePath.constData(), O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+        if (m_fd < 0) {
+            return true; // Fail-open if filesystem is read-only
+        }
+        if (::flock(m_fd, LOCK_EX | LOCK_NB) != 0) {
+            ::close(m_fd);
+            m_fd = -1;
+            return false;
+        }
+        return true;
+    }
+
+    void release() {
+        if (m_fd >= 0) {
+            ::flock(m_fd, LOCK_UN);
+            ::close(m_fd);
+            m_fd = -1;
+        }
+    }
+
+private:
+    int m_fd = -1;
+};
 
 QString stateToCliString(bw::DeviceState state) {
     switch (state) {
@@ -256,8 +284,8 @@ int main(int argc, char *argv[]) {
     app.setFont(appFont);
     app.setQuitOnLastWindowClosed(false);
 
-    QLocalServer instanceServer;
-    if (!acquireSingleInstance(instanceServer)) {
+    InstanceLock instanceLock;
+    if (!instanceLock.tryAcquire()) {
         qInfo("BatteryWidget is already running.");
         return 0;
     }
@@ -301,10 +329,18 @@ int main(int argc, char *argv[]) {
     bw::DesktopWidgetWindow desktopWindow(&deviceManager, &themeEngine);
     bw::TrayController tray(&deviceManager);
 
-    std::unique_ptr<bw::AddDeviceDialog> dialog;
+    QPointer<bw::AddDeviceDialog> dialog;
     auto openSettingsTab = [&](int tabIndex) {
         if (!dialog) {
-            dialog = std::make_unique<bw::AddDeviceDialog>(&deviceManager, &themeEngine);
+            dialog = new bw::AddDeviceDialog(&deviceManager, &themeEngine);
+            dialog->setAttribute(Qt::WA_DeleteOnClose, true);
+            QObject::connect(dialog, &QObject::destroyed, &app, [&app]() {
+#ifdef __GLIBC__
+                QTimer::singleShot(150, &app, []() { ::malloc_trim(0); });
+#else
+                Q_UNUSED(app);
+#endif
+            });
         }
         dialog->refreshLists();
         dialog->openTab(tabIndex);

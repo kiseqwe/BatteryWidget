@@ -1,7 +1,6 @@
 #include "ui/DesktopWidgetWindow.h"
 
 #include "core/WebHubLauncher.h"
-#include "ui/TintedSvgImageProvider.h"
 
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
@@ -14,11 +13,8 @@
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QPainterPath>
-#include <QQmlContext>
-#include <QQmlEngine>
 #include <QRegion>
 #include <QScreen>
-#include <QSurfaceFormat>
 #include <QTimer>
 #include <algorithm>
 #include <cmath>
@@ -31,14 +27,7 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
     : QObject(parent),
       m_deviceManager(deviceManager),
       m_themeEngine(themeEngine),
-      m_view(std::make_unique<QQuickView>()) {
-    QSurfaceFormat fmt = m_view->format();
-    fmt.setAlphaBufferSize(8);
-    m_view->setFormat(fmt);
-    m_view->setColor(Qt::transparent);
-    m_view->setFlags(Qt::FramelessWindowHint);
-    m_view->setResizeMode(QQuickView::SizeViewToRootObject);
-
+      m_view(std::make_unique<WidgetCanvasWindow>(deviceManager, themeEngine)) {
     const AppConfig cfg = m_deviceManager->currentConfig();
     m_screenName = cfg.screenName;
     if (cfg.windowX >= 0 && cfg.windowY >= 0) {
@@ -49,15 +38,36 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
 
     if (m_themeEngine) {
         m_themeEngine->setScreenName(m_screenName);
+        connect(m_themeEngine, &ThemeEngine::themeChanged, this, &DesktopWidgetWindow::applyTooltipTheme);
     }
 
-    m_view->engine()->addImageProvider(QStringLiteral("tinted"), new TintedSvgImageProvider());
-    m_view->rootContext()->setContextProperty(QStringLiteral("deviceManager"), m_deviceManager);
-    m_view->rootContext()->setContextProperty(QStringLiteral("themeEngine"), m_themeEngine);
-    m_view->rootContext()->setContextProperty(QStringLiteral("windowController"), this);
-    m_view->setSource(QUrl(QStringLiteral("qrc:/qml/MainWidget.qml")));
+    m_surfaceWidth = m_view->surfaceWidth();
+    m_surfaceHeight = m_view->surfaceHeight();
+    m_cardWidth = m_view->targetWidth();
+    m_cardHeight = m_view->targetHeight();
 
-    // Prepare rich hover tooltip container with smooth opacity fade (Wayland LayerOverlay)
+    connect(m_view.get(), &WidgetCanvasWindow::surfaceSizeChanged, this, &DesktopWidgetWindow::updateSurfaceSize);
+    connect(m_view.get(), &WidgetCanvasWindow::cardRectChanged, this, &DesktopWidgetWindow::updateCardRect);
+    connect(m_view.get(), &WidgetCanvasWindow::framePainted, this, [this]() {
+        m_awaitingFrameSwap = false;
+    });
+    connect(m_view.get(), &WidgetCanvasWindow::dragStarted, this, &DesktopWidgetWindow::beginDrag);
+    connect(m_view.get(), &WidgetCanvasWindow::dragMoved, this, &DesktopWidgetWindow::dragBy);
+    connect(m_view.get(), &WidgetCanvasWindow::dragEnded, this, &DesktopWidgetWindow::endDrag);
+    connect(m_view.get(), &WidgetCanvasWindow::contextMenuRequested, this, &DesktopWidgetWindow::showContextMenu);
+    connect(m_view.get(), &WidgetCanvasWindow::hoverTooltipRequested, this, &DesktopWidgetWindow::showHoverTooltip);
+    connect(m_view.get(), &WidgetCanvasWindow::hoverTooltipHideRequested, this, &DesktopWidgetWindow::hideHoverTooltip);
+    connect(m_view.get(), &WidgetCanvasWindow::deviceHubRequested, this, &DesktopWidgetWindow::openDeviceHub);
+}
+
+DesktopWidgetWindow::~DesktopWidgetWindow() {
+    close();
+}
+
+void DesktopWidgetWindow::ensureTooltipCreated() {
+    if (m_tooltipContainer) {
+        return;
+    }
     m_tooltipContainer = std::make_unique<QWidget>();
     m_tooltipContainer->setWindowFlags(
         Qt::Window | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
@@ -71,10 +81,6 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
     applyTooltipTheme();
     tipLayout->addWidget(m_tooltipLabel);
 
-    if (m_themeEngine) {
-        connect(m_themeEngine, &ThemeEngine::themeChanged, this, &DesktopWidgetWindow::applyTooltipTheme);
-    }
-
     m_tooltipOpacity = new QGraphicsOpacityEffect(m_tooltipLabel);
     m_tooltipOpacity->setOpacity(0.0);
     m_tooltipLabel->setGraphicsEffect(m_tooltipOpacity);
@@ -87,16 +93,6 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
             m_tooltipHiding = false;
         }
     });
-
-    connect(m_view.get(), &QQuickWindow::frameSwapped, this, [this]() {
-        m_awaitingFrameSwap = false;
-    });
-    connect(m_view.get(), &QQuickWindow::sceneGraphInitialized,
-            this, [this]() { updateBlurAndInputMask(true); }, Qt::QueuedConnection);
-}
-
-DesktopWidgetWindow::~DesktopWidgetWindow() {
-    close();
 }
 
 void DesktopWidgetWindow::applyTooltipTheme() {
@@ -219,10 +215,10 @@ void DesktopWidgetWindow::show() {
             layerWin->setLayer(LayerShellQt::Window::LayerBottom);
             layerWin->setAnchors(LayerShellQt::Window::Anchors(
                 LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
-            // exclusiveZone=0 respects panels/taskbars (top/left/bottom/right) without reserving space
             layerWin->setExclusiveZone(0);
             layerWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             layerWin->setActivateOnShow(false);
+            layerWin->setDesiredSize(QSize(m_surfaceWidth, m_surfaceHeight));
             layerWin->setScope(QStringLiteral("battery-widget"));
             if (QScreen *s = resolveTargetScreen()) {
                 layerWin->setScreen(s);
@@ -233,8 +229,10 @@ void DesktopWidgetWindow::show() {
 
     applyPositionAndMargins();
     m_view->show();
+    m_view->startAppearAnimation();
     updateBlurAndInputMask(true);
     QTimer::singleShot(0, this, [this]() { updateBlurAndInputMask(true); });
+    QTimer::singleShot(120, this, [this]() { updateBlurAndInputMask(true); });
 }
 
 void DesktopWidgetWindow::close() {
@@ -250,11 +248,12 @@ void DesktopWidgetWindow::close() {
 void DesktopWidgetWindow::beginDrag(double, double) {
     hideHoverTooltip();
     m_awaitingFrameSwap = false;
+    m_dragThrottle.restart();
 }
 
 void DesktopWidgetWindow::dragBy(double dx, double dy) {
     // Gate Wayland setMargins updates to once per compositor frame to prevent 1K-4K Hz mouse oscillation
-    if (m_awaitingFrameSwap) {
+    if (m_awaitingFrameSwap && m_dragThrottle.isValid() && m_dragThrottle.elapsed() < 16) {
         return;
     }
     const int idx = static_cast<int>(std::lround(dx));
@@ -266,6 +265,7 @@ void DesktopWidgetWindow::dragBy(double dx, double dy) {
     m_y += idy;
     m_hasSavedPos = true;
     m_awaitingFrameSwap = true;
+    m_dragThrottle.restart();
     applyPositionAndMargins();
 }
 
@@ -317,15 +317,11 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
     const int cw = std::clamp(m_cardWidth, 1, m_surfaceWidth);
     const int ch = std::clamp(m_cardHeight, 1, m_surfaceHeight);
 
-    // Clamp true visual card position strictly within usable desktop workarea (excluding taskbars)
     const int maxCardX = std::max(0, area.width() - cw);
     const int maxCardY = std::max(0, area.height() - ch);
     m_x = std::clamp(m_x, 0, maxCardX);
     m_y = std::clamp(m_y, 0, maxCardY);
 
-    // Keep the underlying Wayland surface inside the workarea; when the compact Minimal card
-    // is dragged near the right/bottom edge, shift cardOffset inside the fixed surface envelope
-    // so the surface itself never needs to resize on mode switches.
     const int maxSurfX = std::max(0, area.width() - m_surfaceWidth);
     const int maxSurfY = std::max(0, area.height() - m_surfaceHeight);
     const int surfX = std::clamp(m_x, 0, maxSurfX);
@@ -341,10 +337,10 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
         layerWin->setMargins(QMargins(surfX, surfY, 0, 0));
     }
     if (offsetChanged) {
-        emit cardOffsetChanged();
+        m_view->setCardOffset(m_cardOffsetX, m_cardOffsetY);
         updateBlurAndInputMask();
     }
-    m_view->requestUpdate();
+    m_view->update();
 }
 
 void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {
@@ -359,14 +355,11 @@ void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {
     }
     m_appliedCardRect = cardRect;
 
-    // Input mask ensures the transparent remainder of the fixed Wayland surface passes clicks/hover through
     m_view->setMask(QRegion(cardRect));
 
     QPainterPath path;
     path.addRoundedRect(QRectF(cardRect), 14.0, 14.0);
     const QRegion region(path.toFillPolygon().toPolygon());
-    // Call unconditionally: on KWin Wayland, ext_background_effect_manager_v1 binds
-    // asynchronously and KF6WindowSystem attaches/re-applies blur once the surface is ready.
     KWindowEffects::enableBlurBehind(m_view.get(), true, region);
 }
 
@@ -451,6 +444,8 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
         return;
     }
 
+    ensureTooltipCreated();
+
     const QString name = d.value(QStringLiteral("name")).toString().toHtmlEscaped();
     const QString stateLabel = d.value(QStringLiteral("stateLabel")).toString().toHtmlEscaped();
     const bool isWiredOnly = d.value(QStringLiteral("isWiredOnly")).toBool();
@@ -508,7 +503,7 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
     m_tooltipLabel->setText(html);
     m_tooltipLabel->adjustSize();
     m_tooltipContainer->adjustSize();
-    m_tooltipContainer->winId(); // Ensure QWindow exists for LayerShellQt
+    m_tooltipContainer->winId();
 
     const QSize area = targetWorkareaSize();
     const int tipW = m_tooltipContainer->width();

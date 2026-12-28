@@ -64,6 +64,7 @@ public:
 
     void setScreenName(const QString &screenName);
     Q_INVOKABLE void refreshFromEnvironment();
+    void ensureWallpaperLoaded();
 
     bool isLight() const { return m_isLight; }
     QColor surfaceColor() const { return m_surfaceColor; }

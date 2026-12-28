@@ -16,10 +16,6 @@
         <file alias="app-icon-256.png">icons/app/battery-widget-256.png</file>
         <file alias="chevron-down.svg">icons/chevron-down.svg</file>
     </qresource>
-    <qresource prefix="/qml">
-        <file alias="DeviceRing.qml">qml/DeviceRing.qml</file>
-        <file alias="MainWidget.qml">qml/MainWidget.qml</file>
-    </qresource>
     <qresource prefix="/profiles">
         <file alias="vgn-dragonfly.json">../profiles/vgn-dragonfly.json</file>
     </qresource>
