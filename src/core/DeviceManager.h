@@ -1,0 +1,108 @@
+#pragma once
+
+#include "core/ConfigStore.h"
+#include "core/DeviceTypes.h"
+#include "core/DischargeCycleTracker.h"
+#include "providers/IDeviceProvider.h"
+
+#include <QAbstractListModel>
+#include <QThread>
+#include <QTimer>
+#include <memory>
+#include <vector>
+
+namespace bw {
+
+class PollWorker;
+
+class DeviceManager : public QAbstractListModel {
+    Q_OBJECT
+    Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
+    Q_PROPERTY(QString traySummary READ traySummary NOTIFY traySummaryChanged)
+
+public:
+    enum Roles {
+        IdRole = Qt::UserRole + 1,
+        NameRole,
+        IconRole,
+        StateRole,
+        StateLabelRole,
+        BatteryPercentRole,
+        HasBatteryRole,
+        VoltageTextRole,
+        PollingTextRole,
+        DpiTextRole,
+        ActiveTimeCompactRole,
+        ActiveTimeDetailedRole,
+        CalendarTimeDetailedRole,
+        CycleStartDateRole,
+        CycleDeltaTextRole,
+        IsChargingRole,
+        IsSleepingRole,
+        IsDisconnectedRole,
+    };
+    Q_ENUM(Roles)
+
+    DeviceManager(std::shared_ptr<ConfigStore> configStore,
+                  std::shared_ptr<DischargeCycleTracker> cycleTracker,
+                  std::vector<std::shared_ptr<IDeviceProvider>> providers,
+                  QObject *parent = nullptr);
+    ~DeviceManager() override;
+
+    int rowCount(const QModelIndex &parent = QModelIndex()) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    void initialize();
+    void shutdown();
+
+    QList<DiscoveredDevice> discoverAll();
+    bool addDevice(const DeviceConfig &cfg);
+    bool removeDevice(const QString &deviceId);
+    bool updateDeviceMeta(const QString &deviceId, const QString &displayName, IconType icon);
+    Q_INVOKABLE void resetDeviceCycle(const QString &deviceId);
+    Q_INVOKABLE void triggerPollNow(bool forceSettings = false);
+
+    QList<DeviceConfig> trackedDevices() const;
+    AppConfig currentConfig() const;
+    void saveWindowGeometry(int x, int y, const QString &screenName);
+    QString traySummary() const;
+
+    // Convenience for Tooltip HTML / C++ callers
+    QVariantMap deviceTooltipData(int row) const;
+
+signals:
+    void countChanged();
+    void traySummaryChanged();
+
+private slots:
+    void onReadingArrived(const QString &deviceId, const bw::DeviceReading &reading);
+    void onUPowerDeviceUpdated(const QString &sourceId, const bw::DeviceReading &reading);
+    void onPeriodicSave();
+
+private:
+    struct TrackedItem {
+        DeviceConfig config;
+        DeviceState state = DeviceState::Disconnected;
+    };
+
+    int indexOfDeviceId(const QString &deviceId) const;
+    void emitRowChanged(int row);
+    void syncWorkerTargets();
+    void persistConfig();
+
+    std::shared_ptr<ConfigStore> m_configStore;
+    std::shared_ptr<DischargeCycleTracker> m_cycleTracker;
+    std::vector<std::shared_ptr<IDeviceProvider>> m_providers;
+
+    AppConfig m_config;
+    QList<TrackedItem> m_items;
+
+    QThread m_workerThread;
+    PollWorker *m_worker = nullptr;
+    QTimer m_saveTimer;
+    bool m_initialized = false;
+    bool m_shutDown = false;
+};
+
+} // namespace bw

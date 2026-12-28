@@ -1,0 +1,508 @@
+#include "core/DeviceManager.h"
+
+#include "providers/UPowerProvider.h"
+
+#include <QLocale>
+#include <QMetaObject>
+#include <QMutex>
+#include <QMutexLocker>
+
+namespace bw {
+
+namespace {
+
+QString formatPollingHz(int hz) {
+    if (hz >= 1000 && (hz % 1000) == 0) {
+        return QStringLiteral("%1K Hz").arg(hz / 1000);
+    }
+    return QStringLiteral("%1 Hz").arg(hz);
+}
+
+QString formatDpi(int x, int y) {
+    if (x == y || y <= 0) {
+        return QStringLiteral("%1 DPI").arg(x);
+    }
+    return QStringLiteral("%1×%2 DPI").arg(x).arg(y);
+}
+
+QString formatVoltage(int mv) {
+    return QStringLiteral("%1 В").arg(QString::number(mv / 1000.0, 'f', 2));
+}
+
+QString formatUkrainianDate(const QDateTime &utc) {
+    if (!utc.isValid()) {
+        return {};
+    }
+    static const char *kMonths[12] = {
+        "січ", "лют", "бер", "кві", "тра", "чер",
+        "лип", "сер", "вер", "жов", "лис", "гру"
+    };
+    const QDateTime local = utc.toLocalTime();
+    const int m = local.date().month();
+    const QString monthStr = (m >= 1 && m <= 12) ? QString::fromUtf8(kMonths[m - 1]) : QString();
+    return QStringLiteral("%1 %2, %3")
+        .arg(local.date().day())
+        .arg(monthStr)
+        .arg(local.time().toString(QStringLiteral("HH:mm")));
+}
+
+} // namespace
+
+class PollWorker : public QObject {
+    Q_OBJECT
+public:
+    explicit PollWorker(std::vector<std::shared_ptr<IDeviceProvider>> providers)
+        : m_providers(std::move(providers)) {}
+
+public slots:
+    void start() {
+        m_timer = new QTimer(this);
+        m_timer->setInterval(5000);
+        connect(m_timer, &QTimer::timeout, this, [this]() { pollAll(false); });
+        m_timer->start();
+        pollAll(true);
+    }
+
+    void stop() {
+        if (m_timer) {
+            m_timer->stop();
+        }
+    }
+
+    void setTargets(const QList<DeviceConfig> &targets) {
+        QMutexLocker lock(&m_mu);
+        m_targets = targets;
+    }
+
+    void pollAll(bool forceSettings) {
+        QList<DeviceConfig> snapshot;
+        {
+            QMutexLocker lock(&m_mu);
+            snapshot = m_targets;
+        }
+        for (const DeviceConfig &cfg : snapshot) {
+            for (const auto &prov : m_providers) {
+                if (prov->providerType() == cfg.provider) {
+                    if (auto reading = prov->pollDevice(cfg.sourceId, forceSettings)) {
+                        emit readingReady(cfg.id, *reading);
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+signals:
+    void readingReady(const QString &deviceId, const bw::DeviceReading &reading);
+
+private:
+    std::vector<std::shared_ptr<IDeviceProvider>> m_providers;
+    QMutex m_mu;
+    QList<DeviceConfig> m_targets;
+    QTimer *m_timer = nullptr;
+};
+
+DeviceManager::DeviceManager(std::shared_ptr<ConfigStore> configStore,
+                             std::shared_ptr<DischargeCycleTracker> cycleTracker,
+                             std::vector<std::shared_ptr<IDeviceProvider>> providers,
+                             QObject *parent)
+    : QAbstractListModel(parent),
+      m_configStore(std::move(configStore)),
+      m_cycleTracker(std::move(cycleTracker)),
+      m_providers(std::move(providers)) {
+    qRegisterMetaType<bw::DeviceReading>("bw::DeviceReading");
+}
+
+DeviceManager::~DeviceManager() {
+    shutdown();
+}
+
+int DeviceManager::rowCount(const QModelIndex &parent) const {
+    if (parent.isValid()) {
+        return 0;
+    }
+    return static_cast<int>(m_items.size());
+}
+
+QHash<int, QByteArray> DeviceManager::roleNames() const {
+    return {
+        {IdRole, "deviceId"},
+        {NameRole, "name"},
+        {IconRole, "icon"},
+        {StateRole, "state"},
+        {StateLabelRole, "stateLabel"},
+        {BatteryPercentRole, "batteryPercent"},
+        {HasBatteryRole, "hasBattery"},
+        {VoltageTextRole, "voltageText"},
+        {PollingTextRole, "pollingText"},
+        {DpiTextRole, "dpiText"},
+        {ActiveTimeCompactRole, "activeTimeCompact"},
+        {ActiveTimeDetailedRole, "activeTimeDetailed"},
+        {CalendarTimeDetailedRole, "calendarTimeDetailed"},
+        {CycleStartDateRole, "cycleStartDate"},
+        {CycleDeltaTextRole, "cycleDeltaText"},
+        {IsChargingRole, "isCharging"},
+        {IsSleepingRole, "isSleeping"},
+        {IsDisconnectedRole, "isDisconnected"},
+    };
+}
+
+QVariant DeviceManager::data(const QModelIndex &index, int role) const {
+    if (!index.isValid() || index.row() < 0 || index.row() >= m_items.size()) {
+        return {};
+    }
+    const TrackedItem &item = m_items[index.row()];
+    const auto snap = m_cycleTracker ? m_cycleTracker->snapshot(item.config.id) : std::nullopt;
+    const QDateTime nowUtc = QDateTime::currentDateTimeUtc();
+
+    switch (role) {
+    case IdRole:
+        return item.config.id;
+    case NameRole:
+        return item.config.displayName;
+    case IconRole:
+        return iconTypeToString(item.config.icon);
+    case StateRole:
+        return static_cast<int>(item.state);
+    case StateLabelRole:
+        return deviceStateToLabel(item.state);
+    case BatteryPercentRole:
+        return (snap && snap->lastKnownLevel.has_value()) ? *snap->lastKnownLevel : 0;
+    case HasBatteryRole:
+        return snap.has_value() && snap->lastKnownLevel.has_value();
+    case VoltageTextRole:
+        return (snap && snap->lastKnownVoltageMv.has_value() && *snap->lastKnownVoltageMv > 0)
+                   ? formatVoltage(*snap->lastKnownVoltageMv)
+                   : QString();
+    case PollingTextRole:
+        return (snap && snap->lastKnownPollingHz.has_value() && *snap->lastKnownPollingHz > 0)
+                   ? formatPollingHz(*snap->lastKnownPollingHz)
+                   : QString();
+    case DpiTextRole:
+        if (snap && snap->lastKnownDpiX.has_value() && *snap->lastKnownDpiX > 0) {
+            return formatDpi(*snap->lastKnownDpiX, snap->lastKnownDpiY.value_or(*snap->lastKnownDpiX));
+        }
+        return QString();
+    case ActiveTimeCompactRole:
+        return snap ? DischargeCycleTracker::formatCompactDuration(snap->activeSeconds)
+                    : QStringLiteral("0 хв");
+    case ActiveTimeDetailedRole:
+        return snap ? DischargeCycleTracker::formatDetailedDuration(snap->activeSeconds)
+                    : QStringLiteral("0 хв");
+    case CalendarTimeDetailedRole:
+        if (snap && snap->cycleStartedAt.isValid()) {
+            const qint64 secs = std::max<qint64>(0, snap->cycleStartedAt.secsTo(nowUtc));
+            return DischargeCycleTracker::formatDetailedDuration(static_cast<uint64_t>(secs));
+        }
+        return QStringLiteral("0 хв");
+    case CycleStartDateRole:
+        return (snap && snap->cycleStartedAt.isValid()) ? formatUkrainianDate(snap->cycleStartedAt) : QString();
+    case CycleDeltaTextRole:
+        if (snap && snap->cycleStartLevel >= 0 && snap->lastKnownLevel.has_value()) {
+            const int diff = *snap->lastKnownLevel - snap->cycleStartLevel;
+            if (diff < 0) {
+                return QStringLiteral("−%1%").arg(-diff);
+            }
+            if (diff > 0) {
+                return QStringLiteral("+%1%").arg(diff);
+            }
+            return QStringLiteral("0%");
+        }
+        return QString();
+    case IsChargingRole:
+        return item.state == DeviceState::Charging;
+    case IsSleepingRole:
+        return item.state == DeviceState::Sleeping;
+    case IsDisconnectedRole:
+        return item.state == DeviceState::Disconnected;
+    default:
+        return {};
+    }
+}
+
+void DeviceManager::initialize() {
+    if (m_initialized) {
+        return;
+    }
+    m_initialized = true;
+    m_shutDown = false;
+
+    if (m_cycleTracker) {
+        m_cycleTracker->load();
+    }
+
+    const bool hadConfig = m_configStore && m_configStore->exists();
+    if (hadConfig) {
+        m_config = m_configStore->load();
+    } else {
+        // First run: auto-discover and add supported compx_17b devices (e.g. VGN Dragonfly)
+        for (const auto &prov : m_providers) {
+            if (prov->providerType() == QLatin1String("compx_17b")) {
+                for (const DiscoveredDevice &d : prov->discover()) {
+                    m_config.devices.append({d.id, d.provider, d.sourceId, d.defaultName, d.icon});
+                }
+            }
+        }
+        if (m_configStore) {
+            m_configStore->saveAtomic(m_config);
+        }
+    }
+
+    beginResetModel();
+    m_items.clear();
+    for (const DeviceConfig &dc : m_config.devices) {
+        m_items.append({dc, DeviceState::Disconnected});
+    }
+    endResetModel();
+    emit countChanged();
+    emit traySummaryChanged();
+
+    // Wire event-driven UPower signals if present
+    for (const auto &prov : m_providers) {
+        if (auto *up = dynamic_cast<UPowerProvider *>(prov.get())) {
+            connect(up, &UPowerProvider::deviceUpdated,
+                    this, &DeviceManager::onUPowerDeviceUpdated, Qt::QueuedConnection);
+            up->startWatching();
+        }
+    }
+
+    // Start background worker thread for HID polling
+    m_worker = new PollWorker(m_providers);
+    m_worker->moveToThread(&m_workerThread);
+    connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
+    connect(m_worker, &PollWorker::readingReady,
+            this, &DeviceManager::onReadingArrived, Qt::QueuedConnection);
+    syncWorkerTargets();
+    m_workerThread.start();
+    QMetaObject::invokeMethod(m_worker, "start", Qt::QueuedConnection);
+
+    // Periodic atomic state persistence (every 60s)
+    m_saveTimer.setInterval(60000);
+    connect(&m_saveTimer, &QTimer::timeout, this, &DeviceManager::onPeriodicSave);
+    m_saveTimer.start();
+}
+
+void DeviceManager::shutdown() {
+    if (m_shutDown) {
+        return;
+    }
+    m_shutDown = true;
+    m_saveTimer.stop();
+
+    if (m_workerThread.isRunning()) {
+        if (m_worker) {
+            QMetaObject::invokeMethod(m_worker, "stop", Qt::QueuedConnection);
+        }
+        m_workerThread.quit();
+        m_workerThread.wait(3000);
+        m_worker = nullptr;
+    }
+
+    if (m_cycleTracker) {
+        m_cycleTracker->saveAtomic();
+    }
+    persistConfig();
+}
+
+QList<DiscoveredDevice> DeviceManager::discoverAll() {
+    QList<DiscoveredDevice> out;
+    for (const auto &prov : m_providers) {
+        out.append(prov->discover());
+    }
+    return out;
+}
+
+bool DeviceManager::addDevice(const DeviceConfig &cfg) {
+    if (cfg.id.isEmpty() || cfg.provider.isEmpty() || cfg.sourceId.isEmpty()) {
+        return false;
+    }
+    if (indexOfDeviceId(cfg.id) >= 0) {
+        return false;
+    }
+    const int row = static_cast<int>(m_items.size());
+    beginInsertRows(QModelIndex(), row, row);
+    m_items.append({cfg, DeviceState::Disconnected});
+    m_config.devices.append(cfg);
+    endInsertRows();
+
+    persistConfig();
+    syncWorkerTargets();
+    emit countChanged();
+    emit traySummaryChanged();
+    triggerPollNow(true);
+    return true;
+}
+
+bool DeviceManager::removeDevice(const QString &deviceId) {
+    const int row = indexOfDeviceId(deviceId);
+    if (row < 0) {
+        return false;
+    }
+    beginRemoveRows(QModelIndex(), row, row);
+    m_items.removeAt(row);
+    m_config.devices.removeAt(row);
+    endRemoveRows();
+
+    if (m_cycleTracker) {
+        m_cycleTracker->removeDevice(deviceId);
+        m_cycleTracker->saveAtomic();
+    }
+    persistConfig();
+    syncWorkerTargets();
+    emit countChanged();
+    emit traySummaryChanged();
+    return true;
+}
+
+bool DeviceManager::updateDeviceMeta(const QString &deviceId, const QString &displayName, IconType icon) {
+    const int row = indexOfDeviceId(deviceId);
+    if (row < 0 || displayName.trimmed().isEmpty()) {
+        return false;
+    }
+    m_items[row].config.displayName = displayName.trimmed();
+    m_items[row].config.icon = icon;
+    m_config.devices[row] = m_items[row].config;
+    persistConfig();
+    emitRowChanged(row);
+    emit traySummaryChanged();
+    return true;
+}
+
+void DeviceManager::resetDeviceCycle(const QString &deviceId) {
+    const int row = indexOfDeviceId(deviceId);
+    if (row < 0 || !m_cycleTracker) {
+        return;
+    }
+    m_cycleTracker->resetCycle(deviceId, QDateTime::currentDateTimeUtc());
+    m_cycleTracker->saveAtomic();
+    emitRowChanged(row);
+}
+
+void DeviceManager::triggerPollNow(bool forceSettings) {
+    if (m_worker && m_workerThread.isRunning()) {
+        QMetaObject::invokeMethod(m_worker, "pollAll", Qt::QueuedConnection,
+                                  Q_ARG(bool, forceSettings));
+    }
+}
+
+QList<DeviceConfig> DeviceManager::trackedDevices() const {
+    return m_config.devices;
+}
+
+AppConfig DeviceManager::currentConfig() const {
+    return m_config;
+}
+
+void DeviceManager::saveWindowGeometry(int x, int y, const QString &screenName) {
+    m_config.windowX = x;
+    m_config.windowY = y;
+    m_config.screenName = screenName;
+    persistConfig();
+}
+
+QString DeviceManager::traySummary() const {
+    if (m_items.isEmpty()) {
+        return QStringLiteral("BatteryWidget — немає доданих девайсів");
+    }
+    QStringList parts;
+    for (int i = 0; i < m_items.size(); ++i) {
+        const auto &item = m_items[i];
+        const auto snap = m_cycleTracker ? m_cycleTracker->snapshot(item.config.id) : std::nullopt;
+        if (snap && snap->lastKnownLevel.has_value()) {
+            parts.append(QStringLiteral("%1: %2% (%3)")
+                             .arg(item.config.displayName)
+                             .arg(*snap->lastKnownLevel)
+                             .arg(deviceStateToLabel(item.state)));
+        } else {
+            parts.append(QStringLiteral("%1: %2")
+                             .arg(item.config.displayName)
+                             .arg(deviceStateToLabel(item.state)));
+        }
+    }
+    return parts.join(QLatin1Char('\n'));
+}
+
+QVariantMap DeviceManager::deviceTooltipData(int row) const {
+    QVariantMap m;
+    if (row < 0 || row >= m_items.size()) {
+        return m;
+    }
+    const QModelIndex idx = index(row);
+    m.insert(QStringLiteral("name"), data(idx, NameRole));
+    m.insert(QStringLiteral("stateLabel"), data(idx, StateLabelRole));
+    m.insert(QStringLiteral("batteryPercent"), data(idx, BatteryPercentRole));
+    m.insert(QStringLiteral("hasBattery"), data(idx, HasBatteryRole));
+    m.insert(QStringLiteral("voltageText"), data(idx, VoltageTextRole));
+    m.insert(QStringLiteral("pollingText"), data(idx, PollingTextRole));
+    m.insert(QStringLiteral("dpiText"), data(idx, DpiTextRole));
+    m.insert(QStringLiteral("activeTimeDetailed"), data(idx, ActiveTimeDetailedRole));
+    m.insert(QStringLiteral("calendarTimeDetailed"), data(idx, CalendarTimeDetailedRole));
+    m.insert(QStringLiteral("cycleStartDate"), data(idx, CycleStartDateRole));
+    m.insert(QStringLiteral("cycleDeltaText"), data(idx, CycleDeltaTextRole));
+    return m;
+}
+
+void DeviceManager::onReadingArrived(const QString &deviceId, const DeviceReading &reading) {
+    const int row = indexOfDeviceId(deviceId);
+    if (row < 0) {
+        return;
+    }
+    const auto prevSnap = m_cycleTracker ? m_cycleTracker->snapshot(deviceId) : std::nullopt;
+    const std::optional<int> prevLevel = prevSnap ? prevSnap->lastKnownLevel : std::nullopt;
+
+    m_items[row].state = reading.state;
+    if (m_cycleTracker) {
+        m_cycleTracker->updateReading(deviceId, reading, QDateTime::currentDateTimeUtc());
+        const auto newSnap = m_cycleTracker->snapshot(deviceId);
+        const std::optional<int> newLevel = newSnap ? newSnap->lastKnownLevel : std::nullopt;
+        if (newLevel != prevLevel) {
+            m_cycleTracker->saveAtomic();
+        }
+    }
+    emitRowChanged(row);
+    emit traySummaryChanged();
+}
+
+void DeviceManager::onUPowerDeviceUpdated(const QString &sourceId, const DeviceReading &reading) {
+    for (const TrackedItem &item : m_items) {
+        if (item.config.provider == QLatin1String("upower") && item.config.sourceId == sourceId) {
+            onReadingArrived(item.config.id, reading);
+        }
+    }
+}
+
+void DeviceManager::onPeriodicSave() {
+    if (m_cycleTracker) {
+        m_cycleTracker->saveAtomic();
+    }
+}
+
+int DeviceManager::indexOfDeviceId(const QString &deviceId) const {
+    for (int i = 0; i < m_items.size(); ++i) {
+        if (m_items[i].config.id == deviceId) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void DeviceManager::emitRowChanged(int row) {
+    const QModelIndex idx = index(row);
+    emit dataChanged(idx, idx);
+}
+
+void DeviceManager::syncWorkerTargets() {
+    if (m_worker) {
+        m_worker->setTargets(m_config.devices);
+    }
+}
+
+void DeviceManager::persistConfig() {
+    if (m_configStore) {
+        m_configStore->saveAtomic(m_config);
+    }
+}
+
+} // namespace bw
+
+#include "DeviceManager.moc"

@@ -7,12 +7,14 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Test)
+find_package(Qt6 REQUIRED COMPONENTS Core DBus Test)
 
 add_library(battery_core STATIC
     src/core/DeviceTypes.h
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
+    src/core/DeviceManager.h
+    src/core/DeviceManager.cpp
     src/core/DischargeCycleTracker.h
     src/core/DischargeCycleTracker.cpp
     src/core/ProfileRegistry.h
@@ -27,9 +29,11 @@ add_library(battery_core STATIC
     src/providers/CompxHidProvider.cpp
     src/providers/HidTemplateProvider.h
     src/providers/HidTemplateProvider.cpp
+    src/providers/UPowerProvider.h
+    src/providers/UPowerProvider.cpp
 )
 target_include_directories(battery_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_link_libraries(battery_core PUBLIC Qt6::Core)
+target_link_libraries(battery_core PUBLIC Qt6::Core Qt6::DBus)
 target_compile_options(battery_core PRIVATE -Wall -Wextra -Wpedantic)
 
 enable_testing()
@@ -46,3 +50,4 @@ bw_add_test(test_compx_protocol tests/test_compx_protocol.cpp)
 bw_add_test(test_profile_registry tests/test_profile_registry.cpp)
 bw_add_test(test_cycle_tracker tests/test_cycle_tracker.cpp)
 bw_add_test(test_hid_providers tests/test_hid_providers.cpp)
+bw_add_test(test_device_manager tests/test_device_manager.cpp)

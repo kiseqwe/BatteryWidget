@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QList>
 #include <QMap>
+#include <QMetaType>
 #include <QString>
 #include <QStringList>
 #include <cstdint>
@@ -148,3 +149,5 @@ struct CycleSnapshot {
 };
 
 } // namespace bw
+
+Q_DECLARE_METATYPE(bw::DeviceReading)
