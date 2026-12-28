@@ -263,6 +263,10 @@ private slots:
                             QStringLiteral("ef"), QString(), QString(),
                             {{QStringLiteral("01"), QStringLiteral("00")},
                              {QStringLiteral("0e"), QStringLiteral("00")}});
+        // USB condenser microphone (USB audio)
+        createFakeUsbDevice(usbRoot, QStringLiteral("3-3"), QStringLiteral("0951"), QStringLiteral("171f"),
+                            QStringLiteral("00"), QStringLiteral("HyperX"), QStringLiteral("QuadCast S"),
+                            {{QStringLiteral("01"), QStringLiteral("00")}});
 
         // hidraw0 for Magger68 (merges into 19f5:fe24)
         writeTextFile(hidRoot + QStringLiteral("/hidraw0/device/uevent"),
@@ -275,8 +279,8 @@ private slots:
         bw::UsbWiredProvider provider(profiles, usbRoot, hidRoot, usbIds);
         const QList<bw::SystemHardwareDevice> all = provider.enumerateAllUsbAndHid();
 
-        // Expect 3 entries: DualSense (HID BT), Magger 68HE (USB + HID), Webcam C210 (USB)
-        QCOMPARE(all.size(), 3);
+        // Expect 4 entries: DualSense (HID BT), Magger 68HE (USB + HID), Webcam C210 (USB), QuadCast S (USB)
+        QCOMPARE(all.size(), 4);
 
         // Sorted with HID devices first, then VID:PID
         QCOMPARE(all[0].vidPid, QStringLiteral("054c:0ce6"));
@@ -295,7 +299,22 @@ private slots:
         QCOMPARE(all[2].vidPid, QStringLiteral("046d:0819"));
         QCOMPARE(all[2].busLabel, QStringLiteral("USB"));
         QCOMPARE(all[2].displayName, QStringLiteral("Logitech, Inc. Webcam C210"));
+        QCOMPARE(all[2].suggestedIcon, bw::IconType::Webcam);
         QVERIFY(!all[2].hasHid);
+
+        QCOMPARE(all[3].vidPid, QStringLiteral("0951:171f"));
+        QCOMPARE(all[3].busLabel, QStringLiteral("USB"));
+        QCOMPARE(all[3].displayName, QStringLiteral("HyperX QuadCast S"));
+        QCOMPARE(all[3].suggestedIcon, bw::IconType::Microphone);
+        QVERIFY(!all[3].hasHid);
+
+        // Icon serialization round-trip for Microphone and Webcam
+        QCOMPARE(bw::iconTypeToString(bw::IconType::Microphone), QStringLiteral("microphone"));
+        QCOMPARE(bw::iconTypeToString(bw::IconType::Webcam), QStringLiteral("webcam"));
+        QCOMPARE(bw::iconTypeFromString(QStringLiteral("microphone")), bw::IconType::Microphone);
+        QCOMPARE(bw::iconTypeFromString(QStringLiteral("mic")), bw::IconType::Microphone);
+        QCOMPARE(bw::iconTypeFromString(QStringLiteral("webcam")), bw::IconType::Webcam);
+        QCOMPARE(bw::iconTypeFromString(QStringLiteral("camera")), bw::IconType::Webcam);
 
         // Live polling works for Bluetooth HID-only devices too
         auto btActive = provider.pollDevice(QStringLiteral("054c:0ce6"));

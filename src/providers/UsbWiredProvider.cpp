@@ -80,7 +80,8 @@ const KnownWiredPreset *findKnownPreset(uint16_t vid, uint16_t pid) {
 IconType inferHardwareIcon(const QString &nameLower,
                            bool hasKeyboardProto,
                            bool hasMouseProto,
-                           bool hasAudioClass) {
+                           bool hasAudioClass,
+                           bool hasVideoClass) {
     if (nameLower.contains(QLatin1String("keyboard")) ||
         nameLower.contains(QLatin1String("keyb")) ||
         nameLower.contains(QLatin1String("magger")) ||
@@ -100,12 +101,33 @@ IconType inferHardwareIcon(const QString &nameLower,
         nameLower.contains(QLatin1String("deathadder"))) {
         return IconType::Mouse;
     }
+    if (hasVideoClass ||
+        nameLower.contains(QLatin1String("webcam")) ||
+        nameLower.contains(QLatin1String("camera")) ||
+        nameLower.contains(QLatin1String("facecam")) ||
+        nameLower.contains(QLatin1String("brio")) ||
+        nameLower.contains(QLatin1String("kiyo"))) {
+        return IconType::Webcam;
+    }
+    if (nameLower.contains(QLatin1String("microphone")) ||
+        nameLower.contains(QLatin1String("quadcast")) ||
+        nameLower.contains(QLatin1String("solocast")) ||
+        nameLower.contains(QLatin1String("fifine")) ||
+        nameLower.contains(QLatin1String("yeti")) ||
+        nameLower.contains(QLatin1String("podmic")) ||
+        nameLower.contains(QLatin1String("at2020")) ||
+        nameLower.contains(QLatin1String("shure")) ||
+        nameLower.contains(QLatin1String("rode")) ||
+        nameLower.contains(QLatin1String("wave:")) ||
+        nameLower.contains(QLatin1String(" mic")) ||
+        nameLower.endsWith(QLatin1String("mic"))) {
+        return IconType::Microphone;
+    }
     if (nameLower.contains(QLatin1String("headset")) ||
         nameLower.contains(QLatin1String("headphone")) ||
         nameLower.contains(QLatin1String("audio")) ||
         nameLower.contains(QLatin1String("earbud")) ||
-        nameLower.contains(QLatin1String("dac")) ||
-        nameLower.contains(QLatin1String("microphone"))) {
+        nameLower.contains(QLatin1String("dac"))) {
         return IconType::Headphones;
     }
     if (nameLower.contains(QLatin1String("gamepad")) ||
@@ -120,8 +142,7 @@ IconType inferHardwareIcon(const QString &nameLower,
     if (hasKeyboardProto) {
         return IconType::Keyboard;
     }
-    if (hasAudioClass && !nameLower.contains(QLatin1String("webcam")) &&
-        !nameLower.contains(QLatin1String("camera"))) {
+    if (hasAudioClass) {
         return IconType::Headphones;
     }
     return IconType::Generic;
@@ -285,6 +306,7 @@ QList<SystemHardwareDevice> UsbWiredProvider::enumerateAllUsbAndHid() const {
         bool hasKeyboardProto = false;
         bool hasMouseProto = false;
         bool hasAudioClass = false;
+        bool hasVideoClass = false;
         bool isBluetoothHid = false;
     };
 
@@ -336,6 +358,8 @@ QList<SystemHardwareDevice> UsbWiredProvider::enumerateAllUsbAndHid() const {
                 }
                 if (ifaceClass == QLatin1String("01")) {
                     acc.hasAudioClass = true;
+                } else if (ifaceClass == QLatin1String("0e")) {
+                    acc.hasVideoClass = true;
                 } else if (ifaceClass == QLatin1String("03")) {
                     acc.hasHid = true;
                     const QString proto = readTrimmedFile(ifaceDir + QStringLiteral("/bInterfaceProtocol")).toLower();
@@ -457,7 +481,8 @@ QList<SystemHardwareDevice> UsbWiredProvider::enumerateAllUsbAndHid() const {
             dev.suggestedIcon = inferHardwareIcon(combinedLower,
                                                   acc.hasKeyboardProto,
                                                   acc.hasMouseProto,
-                                                  acc.hasAudioClass);
+                                                  acc.hasAudioClass,
+                                                  acc.hasVideoClass);
         }
 
         out.append(dev);

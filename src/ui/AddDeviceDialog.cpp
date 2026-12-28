@@ -49,6 +49,8 @@ QComboBox *createIconCombo(IconType selected, QWidget *parent) {
     cb->addItem(iconForType(IconType::Mouse), QStringLiteral("Миша"), static_cast<int>(IconType::Mouse));
     cb->addItem(iconForType(IconType::Keyboard), QStringLiteral("Клавіатура"), static_cast<int>(IconType::Keyboard));
     cb->addItem(iconForType(IconType::Headphones), QStringLiteral("Навушники"), static_cast<int>(IconType::Headphones));
+    cb->addItem(iconForType(IconType::Microphone), QStringLiteral("Мікрофон"), static_cast<int>(IconType::Microphone));
+    cb->addItem(iconForType(IconType::Webcam), QStringLiteral("Вебкамера"), static_cast<int>(IconType::Webcam));
     cb->addItem(iconForType(IconType::Gamepad), QStringLiteral("Геймпад"), static_cast<int>(IconType::Gamepad));
     cb->addItem(iconForType(IconType::Laptop), QStringLiteral("Ноутбук"), static_cast<int>(IconType::Laptop));
     cb->addItem(iconForType(IconType::Generic), QStringLiteral("Інше"), static_cast<int>(IconType::Generic));

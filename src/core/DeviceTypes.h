@@ -23,6 +23,8 @@ enum class IconType {
     Mouse,
     Headphones,
     Keyboard,
+    Microphone,
+    Webcam,
     Gamepad,
     Laptop,
     Generic,
@@ -44,6 +46,8 @@ inline QString iconTypeToString(IconType type) {
     case IconType::Mouse:      return QStringLiteral("mouse");
     case IconType::Headphones: return QStringLiteral("headphones");
     case IconType::Keyboard:   return QStringLiteral("keyboard");
+    case IconType::Microphone: return QStringLiteral("microphone");
+    case IconType::Webcam:     return QStringLiteral("webcam");
     case IconType::Gamepad:    return QStringLiteral("gamepad");
     case IconType::Laptop:     return QStringLiteral("laptop");
     case IconType::Generic:    return QStringLiteral("generic");
@@ -56,6 +60,10 @@ inline IconType iconTypeFromString(const QString &str) {
     if (lower == QLatin1String("mouse"))      return IconType::Mouse;
     if (lower == QLatin1String("headphones")) return IconType::Headphones;
     if (lower == QLatin1String("keyboard"))   return IconType::Keyboard;
+    if (lower == QLatin1String("microphone") || lower == QLatin1String("mic"))
+        return IconType::Microphone;
+    if (lower == QLatin1String("webcam") || lower == QLatin1String("camera"))
+        return IconType::Webcam;
     if (lower == QLatin1String("gamepad"))    return IconType::Gamepad;
     if (lower == QLatin1String("laptop"))     return IconType::Laptop;
     return IconType::Generic;
