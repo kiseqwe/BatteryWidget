@@ -78,7 +78,12 @@ int main(int argc, char *argv[]) {
     app.setApplicationName(QStringLiteral("BatteryWidget"));
     app.setOrganizationName(QStringLiteral("BatteryWidget"));
     app.setDesktopFileName(QStringLiteral("battery-widget"));
-    app.setWindowIcon(QIcon(QStringLiteral(":/icons/tray.svg")));
+    QIcon appIcon;
+    appIcon.addFile(QStringLiteral(":/icons/app-icon-32.png"), QSize(32, 32));
+    appIcon.addFile(QStringLiteral(":/icons/app-icon-64.png"), QSize(64, 64));
+    appIcon.addFile(QStringLiteral(":/icons/app-icon-128.png"), QSize(128, 128));
+    appIcon.addFile(QStringLiteral(":/icons/app-icon-256.png"), QSize(256, 256));
+    app.setWindowIcon(appIcon);
     QFont appFont = app.font();
     appFont.setFamilies({
         QStringLiteral("JetBrainsMono Nerd Font"),

@@ -115,7 +115,7 @@ struct AvailableItem {
 AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     : QDialog(parent), m_deviceManager(deviceManager) {
     setWindowTitle(QStringLiteral("Керування девайсами — BatteryWidget"));
-    setWindowIcon(QIcon(QStringLiteral(":/icons/tray.svg")));
+    setWindowIcon(QIcon(QStringLiteral(":/icons/app-icon-128.png")));
     setMinimumSize(660, 520);
     resize(740, 610);
     applyThemeStyle();

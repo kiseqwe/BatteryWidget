@@ -10,7 +10,11 @@ TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
       m_deviceManager(deviceManager),
       m_tray(std::make_unique<QSystemTrayIcon>(this)),
       m_menu(std::make_unique<QMenu>()) {
-    m_tray->setIcon(QIcon(QStringLiteral(":/icons/tray.svg")));
+    QIcon trayIcon;
+    trayIcon.addFile(QStringLiteral(":/icons/app-icon-32.png"), QSize(32, 32));
+    trayIcon.addFile(QStringLiteral(":/icons/app-icon-64.png"), QSize(64, 64));
+    trayIcon.addFile(QStringLiteral(":/icons/app-icon-128.png"), QSize(128, 128));
+    m_tray->setIcon(trayIcon);
 
     QMenu *modeMenu = m_menu->addMenu(QStringLiteral("Вигляд"));
     auto *modeGroup = new QActionGroup(modeMenu);
