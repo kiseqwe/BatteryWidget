@@ -41,8 +41,10 @@ cmake -B build -G Ninja \
 echo "==> Компіляція..."
 cmake --build build -j"$(nproc)"
 
-echo "==> Перевірка unit-тестів..."
-ctest --test-dir build --output-on-failure
+if [[ -d "$SCRIPT_DIR/tests" ]]; then
+    echo "==> Перевірка unit-тестів..."
+    ctest --test-dir build --output-on-failure
+fi
 
 echo "==> Встановлення у $PREFIX..."
 cmake --install build

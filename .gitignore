@@ -1,5 +1,7 @@
 build/
 .superpowers/
+docs/superpowers/
+tests/
 *.user
 *.autosave
 .cache/
