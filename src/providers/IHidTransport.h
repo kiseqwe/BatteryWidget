@@ -100,7 +100,7 @@ public:
     }
 
     static QString formatUdevHint(uint16_t vid, uint16_t pid) {
-        return QStringLiteral("SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"%1\", ATTRS{idProduct}==\"%2\", TAG+=\"uaccess\"")
+        return QStringLiteral("SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"%1\", ATTRS{idProduct}==\"%2\", TAG+=\"uaccess\", MODE=\"0666\"")
             .arg(vid, 4, 16, QLatin1Char('0'))
             .arg(pid, 4, 16, QLatin1Char('0'));
     }

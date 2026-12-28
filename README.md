@@ -75,8 +75,8 @@ cmake --install build
 Щоб віджет міг читати заряд та статус зарядки з `/dev/hidraw*` без `root` (Logitech G435/HID++, Razer, HyperX, VGN/VXE/ATK, WLmouse, Lamzu, Pulsar, Attack Shark тощо), встановіть готове правило з репозиторію:
 
 ```bash
-sudo cp packaging/99-battery-widget.rules /etc/udev/rules.d/
-sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw
+sudo cp packaging/70-battery-widget.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger --action=change --subsystem-match=hidraw
 ```
 
 Або запустіть `./install.sh --udev`. Після цього достатньо перепідключити донгл (або перезапустити віджет).

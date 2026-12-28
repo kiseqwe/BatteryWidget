@@ -66,13 +66,13 @@ fi
 
 if [[ "$INSTALL_UDEV" -eq 1 ]]; then
     echo "==> Встановлення udev-правил для HID-донглів (потрібен sudo)..."
-    sudo cp "$SCRIPT_DIR/packaging/99-battery-widget.rules" /etc/udev/rules.d/99-battery-widget.rules
+    sudo cp "$SCRIPT_DIR/packaging/70-battery-widget.rules" /etc/udev/rules.d/70-battery-widget.rules
     sudo udevadm control --reload-rules
-    sudo udevadm trigger --subsystem-match=hidraw
+    sudo udevadm trigger --action=change --subsystem-match=hidraw
 else
     echo "Підказка: для бездротових донглів (Logitech/Razer/HyperX/ATK/WLmouse/Lamzu) встановіть udev-правила:"
     echo "  ./install.sh --udev"
-    echo "  або: sudo cp packaging/99-battery-widget.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger"
+    echo "  або: sudo cp packaging/70-battery-widget.rules /etc/udev/rules.d/ && sudo udevadm control --reload-rules && sudo udevadm trigger --action=change --subsystem-match=hidraw"
 fi
 
 if [[ "$START_AFTER" -eq 1 ]]; then
