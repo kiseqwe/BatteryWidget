@@ -7,8 +7,71 @@
 #include <QRectF>
 #include <QSize>
 #include <QSizeF>
+#include <cstdint>
+#include <vector>
 
 namespace bw {
+
+// Reusable position-independent optical lens field & pre-softened backdrop cache.
+// Built once per card shape/settings; moving the card during dragging skips all SDF,
+// transcendental math (pow/exp/hypot), and 5-tap blur work for <0.25 ms/frame rendering.
+struct LiquidLensField {
+    struct Pixel {
+        float offGx = 0.0f;
+        float offGy = 0.0f;
+        float offRx = 0.0f;
+        float offRy = 0.0f;
+        float offBx = 0.0f;
+        float offBy = 0.0f;
+        float satBoost = 1.0f;
+        float colorGain = 1.0f;
+        float addR = 0.0f;
+        float addG = 0.0f;
+        float addB = 0.0f;
+        uint8_t cov = 0;
+        uint8_t hasChroma = 0;
+    };
+
+    bool valid = false;
+    int pw = 0;
+    int ph = 0;
+    int dprQ = 0;
+    int scrW = 0;
+    int scrH = 0;
+    int fillMode = 2;
+    int srcW = 0;
+    int srcH = 0;
+    int refrQ = 0;
+    int opQ = 0;
+    QRgb surfaceRgba = 0;
+    bool isLight = false;
+    int hoverQ = 0;
+    int tiltXQ = 0;
+    int tiltYQ = 0;
+    int rippleQ = -1;
+    int rippleOxQ = 0;
+    int rippleOyQ = 0;
+    int radiusQ = 0;
+
+    double scaleX = 1.0;
+    double scaleY = 1.0;
+    double offX = 0.0;
+    double offY = 0.0;
+    std::vector<Pixel> pixels;
+
+    qint64 softBackdropKey = 0;
+    int softRadiusQ = 0;
+    QImage softBackdrop;
+
+    void clear() {
+        valid = false;
+        pixels.clear();
+        pixels.shrink_to_fit();
+        softBackdrop = QImage();
+        softBackdropKey = 0;
+        softRadiusQ = 0;
+    }
+};
 
 struct LiquidGlassParams {
     QSize pixelSize;
@@ -50,6 +113,16 @@ public:
     // convex magnification, cursor tilt parallax, and optional liquid click ripple.
     // Returns a null image if backdrop is null/empty or pixelSize is invalid.
     static QImage renderRefractedBody(const LiquidGlassParams &params);
+
+    // Same as renderRefractedBody(), but reuses `target` memory when size and format match
+    // to eliminate per-frame heap allocations during interactive dragging.
+    static bool renderRefractedBodyInto(const LiquidGlassParams &params, QImage &target);
+
+    // High-speed cached renderer for live interactive widgets: reuses a position-independent
+    // LiquidLensField LUT and pre-softened backdrop so dragging only samples pixels (~0.15 ms/frame).
+    static bool renderRefractedBodyWithCache(const LiquidGlassParams &params,
+                                             LiquidLensField &cache,
+                                             QImage &target);
 
     // Paints the full Liquid Glass surface onto `p` at `cardRect`.
     // If `preRenderedBody` is non-null and matches, uses it as the refracted backdrop layer;

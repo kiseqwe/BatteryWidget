@@ -34,12 +34,14 @@ public:
 
     void setCardOffset(int x, int y);
     void setScreenBackdropGeometry(const QRect &screenCardRect, const QSize &screenSize);
+    void requestCompositorSync();
     void startAppearAnimation();
 
 signals:
     void surfaceSizeChanged(int width, int height);
     void cardRectChanged(int width, int height);
     void framePainted();
+    void compositorFramePresented();
 
     void dragStarted(double localX, double localY);
     void dragMoved(double dx, double dy);
@@ -200,10 +202,38 @@ private:
     qint64 m_rippleStartMs = 0;
 
     // Screen backdrop geometry & refracted body cache
+    struct LiquidCacheKey {
+        bool valid = false;
+        int pw = 0;
+        int ph = 0;
+        int dprQ = 0;
+        int cardX = 0;
+        int cardY = 0;
+        int cardW = 0;
+        int cardH = 0;
+        int scrW = 0;
+        int scrH = 0;
+        quint64 wpRev = 0;
+        int refrQ = 0;
+        int opQ = 0;
+        QRgb surfaceRgba = 0;
+        bool isLight = false;
+        int tiltXQ = 0;
+        int tiltYQ = 0;
+        int rippleQ = -1;
+        int hoverQ = 0;
+        int radiusQ = 0;
+
+        bool operator==(const LiquidCacheKey &o) const = default;
+    };
+
     QRect m_screenCardRect;
     QSize m_screenSize;
     QImage m_cachedGlassBody;
-    QString m_cachedGlassKey;
+    LiquidCacheKey m_cachedGlassKey;
+    LiquidLensField m_lensField;
+    bool m_compositorSyncPending = false;
+    bool m_hasDirtyPaint = false;
 
     // Pointer interaction state
     bool m_isHovered = false;

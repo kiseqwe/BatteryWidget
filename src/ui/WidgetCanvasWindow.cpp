@@ -215,6 +215,7 @@ void WidgetCanvasWindow::setCardOffset(int x, int y) {
     }
     m_cardOffsetX = x;
     m_cardOffsetY = y;
+    m_hasDirtyPaint = true;
     update();
 }
 
@@ -224,8 +225,14 @@ void WidgetCanvasWindow::setScreenBackdropGeometry(const QRect &screenCardRect, 
     }
     m_screenCardRect = screenCardRect;
     m_screenSize = screenSize;
-    m_cachedGlassKey.clear();
+    m_cachedGlassKey.valid = false;
+    m_hasDirtyPaint = true;
     update();
+}
+
+void WidgetCanvasWindow::requestCompositorSync() {
+    m_compositorSyncPending = true;
+    requestUpdate();
 }
 
 double WidgetCanvasWindow::currentCardRadius() const {
@@ -239,6 +246,7 @@ void WidgetCanvasWindow::startAppearAnimation() {
     m_appearOpacity.animateTo(1.0, now, 220);
     m_appearScale.animateTo(1.0, now, 240);
     ensureAnimating();
+    m_hasDirtyPaint = true;
     update();
 }
 
@@ -297,9 +305,10 @@ void WidgetCanvasWindow::syncFromTheme(bool animate) {
         m_refraction.snap(refrTarget);
         m_cornerRadius.snap(radiusTarget);
     }
-    m_cachedGlassKey.clear();
+    m_cachedGlassKey.valid = false;
     if (!isLiquid) {
         m_cachedGlassBody = QImage();
+        m_lensField.clear();
     }
 
     const QString tint = m_themeEngine ? m_themeEngine->iconTintHex() : QStringLiteral("ffffff");
@@ -321,6 +330,7 @@ void WidgetCanvasWindow::syncFromTheme(bool animate) {
     if (animate) {
         ensureAnimating();
     }
+    m_hasDirtyPaint = true;
     update();
 }
 
@@ -455,6 +465,7 @@ void WidgetCanvasWindow::syncFromModel(bool animate) {
         }
     }
 
+    m_hasDirtyPaint = true;
     update();
 }
 
@@ -498,7 +509,7 @@ void WidgetCanvasWindow::onAnimTick() {
     if (m_rippleActive) {
         if (now - m_rippleStartMs >= kRippleDurationMs) {
             m_rippleActive = false;
-            m_cachedGlassKey.clear();
+            m_cachedGlassKey.valid = false;
         } else {
             anyActive = true;
         }
@@ -530,6 +541,7 @@ void WidgetCanvasWindow::onAnimTick() {
     if (!anyActive && !anyChargingVisual) {
         m_animTimer.stop();
     }
+    m_hasDirtyPaint = true;
     update();
 }
 
@@ -647,6 +659,7 @@ QPixmap WidgetCanvasWindow::getBoltPixmap(int logicalSize) {
 }
 
 void WidgetCanvasWindow::paintEvent(QPaintEvent *) {
+    m_hasDirtyPaint = false;
     QPainter p(this);
     p.setCompositionMode(QPainter::CompositionMode_Source);
     p.fillRect(0, 0, width(), height(), Qt::transparent);
@@ -696,7 +709,7 @@ void WidgetCanvasWindow::ensureLiquidBackdropCache(const QRectF &card, const Liq
     if (!params.backdrop || params.backdrop->isNull() || params.refraction <= 0.005 ||
         !params.screenCardRect.isValid() || !params.screenSize.isValid()) {
         m_cachedGlassBody = QImage();
-        m_cachedGlassKey.clear();
+        m_cachedGlassKey.valid = false;
         return;
     }
 
@@ -705,37 +718,41 @@ void WidgetCanvasWindow::ensureLiquidBackdropCache(const QRectF &card, const Liq
     const int pw = std::max(2, static_cast<int>(std::lround(card.width() * dpr)));
     const int ph = std::max(2, static_cast<int>(std::lround(card.height() * dpr)));
 
-    // Quantize smooth animations slightly to avoid redundant rebuilds once settled
-    const QString key = QStringLiteral("%1x%2|%3|%4,%5,%6,%7|%8x%9|%10|%11|%12|%13|%14|%15,%16|%17")
-                            .arg(pw).arg(ph)
-                            .arg(static_cast<int>(std::lround(dpr * 100)))
-                            .arg(static_cast<int>(std::lround(params.screenCardRect.x())))
-                            .arg(static_cast<int>(std::lround(params.screenCardRect.y())))
-                            .arg(static_cast<int>(std::lround(params.screenCardRect.width())))
-                            .arg(static_cast<int>(std::lround(params.screenCardRect.height())))
-                            .arg(static_cast<int>(std::lround(params.screenSize.width())))
-                            .arg(static_cast<int>(std::lround(params.screenSize.height())))
-                            .arg(wpRev)
-                            .arg(static_cast<int>(std::lround(params.refraction * 1000)))
-                            .arg(static_cast<int>(std::lround(params.glassOpacity * 1000)))
-                            .arg(params.surfaceColor.rgba())
-                            .arg(params.isLight ? 1 : 0)
-                            .arg(static_cast<int>(std::lround(params.tiltNorm.x() * 40)))
-                            .arg(static_cast<int>(std::lround(params.tiltNorm.y() * 40)))
-                            .arg(params.hasRipple ? static_cast<int>(std::lround(params.rippleProgress * 60)) : -1)
-                        + QStringLiteral("|%1|%2")
-                              .arg(static_cast<int>(std::lround(params.hoverLevel * 40)))
-                              .arg(static_cast<int>(std::lround(params.cornerRadius * 10)));
+    LiquidCacheKey key;
+    key.valid = true;
+    key.pw = pw;
+    key.ph = ph;
+    key.dprQ = static_cast<int>(std::lround(dpr * 100));
+    key.cardX = static_cast<int>(std::lround(params.screenCardRect.x()));
+    key.cardY = static_cast<int>(std::lround(params.screenCardRect.y()));
+    key.cardW = static_cast<int>(std::lround(params.screenCardRect.width()));
+    key.cardH = static_cast<int>(std::lround(params.screenCardRect.height()));
+    key.scrW = static_cast<int>(std::lround(params.screenSize.width()));
+    key.scrH = static_cast<int>(std::lround(params.screenSize.height()));
+    key.wpRev = wpRev;
+    key.refrQ = static_cast<int>(std::lround(params.refraction * 1000));
+    key.opQ = static_cast<int>(std::lround(params.glassOpacity * 1000));
+    key.surfaceRgba = params.surfaceColor.rgba();
+    key.isLight = params.isLight;
+    key.tiltXQ = static_cast<int>(std::lround(params.tiltNorm.x() * 40));
+    key.tiltYQ = static_cast<int>(std::lround(params.tiltNorm.y() * 40));
+    key.rippleQ = params.hasRipple ? static_cast<int>(std::lround(params.rippleProgress * 60)) : -1;
+    key.hoverQ = static_cast<int>(std::lround(params.hoverLevel * 40));
+    key.radiusQ = static_cast<int>(std::lround(params.cornerRadius * 10));
 
-    if (key == m_cachedGlassKey && !m_cachedGlassBody.isNull()) {
+    if (m_cachedGlassKey == key && !m_cachedGlassBody.isNull()) {
         return;
     }
 
     LiquidGlassParams renderParams = params;
     renderParams.pixelSize = QSize(pw, ph);
     renderParams.dpr = dpr;
-    m_cachedGlassBody = LiquidGlassRenderer::renderRefractedBody(renderParams);
-    m_cachedGlassKey = key;
+    if (LiquidGlassRenderer::renderRefractedBodyWithCache(renderParams, m_lensField, m_cachedGlassBody)) {
+        m_cachedGlassKey = key;
+    } else {
+        m_cachedGlassBody = QImage();
+        m_cachedGlassKey.valid = false;
+    }
 }
 
 void WidgetCanvasWindow::paintGlassAndBorder(QPainter &p, const QRectF &card) {
@@ -1407,7 +1424,14 @@ void WidgetCanvasWindow::mousePressEvent(QMouseEvent *event) {
         m_pressedIndex = idx;
         m_pressScale.animateTo(0.985, now, 130);
 
-        if (!m_themeEngine || m_themeEngine->isLiquidGlass()) {
+        if (idx < 0) {
+            // Empty background drag starts immediately — skip ripple & freeze tilt so LUT stays hot
+            m_dragging = true;
+            m_rippleActive = false;
+            m_tiltX.snap(m_tiltX.current);
+            m_tiltY.snap(m_tiltY.current);
+            emit dragStarted(pos.x(), pos.y());
+        } else if (!m_themeEngine || m_themeEngine->isLiquidGlass()) {
             const QRectF card = cardRectF();
             m_rippleOriginNorm = QPointF(
                 std::clamp((pos.x() - card.x()) / std::max(1.0, card.width()), 0.0, 1.0),
@@ -1416,11 +1440,6 @@ void WidgetCanvasWindow::mousePressEvent(QMouseEvent *event) {
             m_rippleActive = true;
         }
         ensureAnimating();
-        if (idx < 0) {
-            // Empty background drag starts immediately
-            m_dragging = true;
-            emit dragStarted(pos.x(), pos.y());
-        }
     }
 }
 
@@ -1436,6 +1455,10 @@ void WidgetCanvasWindow::mouseMoveEvent(QMouseEvent *event) {
     if (!m_dragging) {
         if (dx * dx + dy * dy >= 25.0) {
             m_dragging = true;
+            m_rippleActive = false;
+            m_tiltX.snap(m_tiltX.current);
+            m_tiltY.snap(m_tiltY.current);
+            m_cachedGlassKey.valid = false;
             m_hoverTimer.stop();
             emit hoverTooltipHideRequested();
             emit dragStarted(m_pressPos.x(), m_pressPos.y());
@@ -1468,6 +1491,13 @@ void WidgetCanvasWindow::mouseReleaseEvent(QMouseEvent *event) {
 }
 
 bool WidgetCanvasWindow::event(QEvent *ev) {
+    if (ev->type() == QEvent::UpdateRequest && m_compositorSyncPending) {
+        m_compositorSyncPending = false;
+        emit compositorFramePresented();
+        if (!m_hasDirtyPaint) {
+            return true;
+        }
+    }
     if (ev->type() == QEvent::Leave) {
         m_hoverTimer.stop();
         emit hoverTooltipHideRequested();

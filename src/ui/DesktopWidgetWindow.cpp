@@ -54,6 +54,17 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
     connect(m_view.get(), &WidgetCanvasWindow::surfaceSizeChanged, this, &DesktopWidgetWindow::updateSurfaceSize);
     connect(m_view.get(), &WidgetCanvasWindow::cardRectChanged, this, &DesktopWidgetWindow::updateCardRect);
     connect(m_view.get(), &WidgetCanvasWindow::framePainted, this, [this]() {
+        if (m_isDragging && m_awaitingFrameSwap) {
+            // Queue compositor sync AFTER QBackingStore::flush() commits wl_surface + setMargins,
+            // so QtWayland holds the next UpdateRequest until KWin actually presents the moved frame.
+            QMetaObject::invokeMethod(this, [this]() {
+                if (m_isDragging && m_awaitingFrameSwap && m_view) {
+                    m_view->requestCompositorSync();
+                }
+            }, Qt::QueuedConnection);
+        }
+    });
+    connect(m_view.get(), &WidgetCanvasWindow::compositorFramePresented, this, [this]() {
         m_awaitingFrameSwap = false;
     });
     connect(m_view.get(), &WidgetCanvasWindow::dragStarted, this, &DesktopWidgetWindow::beginDrag);
@@ -277,13 +288,19 @@ void DesktopWidgetWindow::close() {
 
 void DesktopWidgetWindow::beginDrag(double, double) {
     hideHoverTooltip();
+    m_isDragging = true;
     m_awaitingFrameSwap = false;
     m_dragThrottle.restart();
 }
 
 void DesktopWidgetWindow::dragBy(double dx, double dy) {
-    // Gate Wayland setMargins updates to once per compositor frame to prevent 1K-4K Hz mouse oscillation
-    if (m_awaitingFrameSwap && m_dragThrottle.isValid() && m_dragThrottle.elapsed() < 16) {
+    // Wait until KWin presents the previous setMargins commit (via compositorFramePresented)
+    // so stale pre-move 1K-4K Hz pointer events can never double-count and oscillate the window.
+    const QScreen *scr = resolveTargetScreen();
+    const double hz = (scr && scr->refreshRate() >= 24.0) ? scr->refreshRate() : 60.0;
+    const int frameMs = std::clamp(static_cast<int>(std::ceil(1000.0 / hz)), 4, 17);
+    const int fallbackMs = std::max(frameMs * 4, 24);
+    if (m_awaitingFrameSwap && m_dragThrottle.isValid() && m_dragThrottle.elapsed() < fallbackMs) {
         return;
     }
     const int idx = static_cast<int>(std::lround(dx));
@@ -291,15 +308,22 @@ void DesktopWidgetWindow::dragBy(double dx, double dy) {
     if (idx == 0 && idy == 0) {
         return;
     }
+    const int prevX = m_x;
+    const int prevY = m_y;
     m_x += idx;
     m_y += idy;
     m_hasSavedPos = true;
     m_awaitingFrameSwap = true;
     m_dragThrottle.restart();
     applyPositionAndMargins();
+    if (m_x == prevX && m_y == prevY) {
+        // Clamped at workarea boundary — no surface move occurred
+        m_awaitingFrameSwap = false;
+    }
 }
 
 void DesktopWidgetWindow::endDrag() {
+    m_isDragging = false;
     m_awaitingFrameSwap = false;
     QScreen *s = resolveTargetScreen();
     m_screenName = s ? s->name() : QString();
@@ -382,8 +406,6 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
     }
     const QRect screenCardRect(m_x + panelOffset.x(), m_y + panelOffset.y(), cw, ch);
     m_view->setScreenBackdropGeometry(screenCardRect, scrGeom.size());
-
-    m_view->update();
 }
 
 void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {

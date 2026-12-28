@@ -94,21 +94,19 @@ struct ScreenToImgMap {
     }
 };
 
-// Fast bilinear sampler over RGB32/ARGB32 QImage with clamped mirror-free edges
-inline RgbF sampleBilinear(const QImage &img, double fx, double fy) {
-    const int w = img.width();
-    const int h = img.height();
+// Fast bilinear sampler over RGB32/ARGB32 raw pixel buffer with clamped mirror-free edges
+inline RgbF sampleBilinearRaw(const uint8_t *bits, int bpl, int w, int h, double fx, double fy) {
     const double cx = std::clamp(fx, 0.0, static_cast<double>(w - 1));
     const double cy = std::clamp(fy, 0.0, static_cast<double>(h - 1));
     const int x0 = static_cast<int>(cx);
     const int y0 = static_cast<int>(cy);
-    const int x1 = std::min(x0 + 1, w - 1);
-    const int y1 = std::min(y0 + 1, h - 1);
+    const int x1 = (x0 + 1 < w) ? (x0 + 1) : x0;
+    const int y1 = (y0 + 1 < h) ? (y0 + 1) : y0;
     const double tx = cx - x0;
     const double ty = cy - y0;
 
-    const QRgb *row0 = reinterpret_cast<const QRgb *>(img.constScanLine(y0));
-    const QRgb *row1 = reinterpret_cast<const QRgb *>(img.constScanLine(y1));
+    const QRgb *row0 = reinterpret_cast<const QRgb *>(bits + static_cast<size_t>(y0) * static_cast<size_t>(bpl));
+    const QRgb *row1 = reinterpret_cast<const QRgb *>(bits + static_cast<size_t>(y1) * static_cast<size_t>(bpl));
     const QRgb c00 = row0[x0];
     const QRgb c10 = row0[x1];
     const QRgb c01 = row1[x0];
@@ -127,21 +125,55 @@ inline RgbF sampleBilinear(const QImage &img, double fx, double fy) {
     };
 }
 
+inline double sampleBilinearChannelRaw(const uint8_t *bits, int bpl, int w, int h, double fx, double fy, int shift) {
+    const double cx = std::clamp(fx, 0.0, static_cast<double>(w - 1));
+    const double cy = std::clamp(fy, 0.0, static_cast<double>(h - 1));
+    const int x0 = static_cast<int>(cx);
+    const int y0 = static_cast<int>(cy);
+    const int x1 = (x0 + 1 < w) ? (x0 + 1) : x0;
+    const int y1 = (y0 + 1 < h) ? (y0 + 1) : y0;
+    const double tx = cx - x0;
+    const double ty = cy - y0;
+
+    const QRgb *row0 = reinterpret_cast<const QRgb *>(bits + static_cast<size_t>(y0) * static_cast<size_t>(bpl));
+    const QRgb *row1 = reinterpret_cast<const QRgb *>(bits + static_cast<size_t>(y1) * static_cast<size_t>(bpl));
+    const double v00 = static_cast<double>((row0[x0] >> shift) & 0xffu);
+    const double v10 = static_cast<double>((row0[x1] >> shift) & 0xffu);
+    const double v01 = static_cast<double>((row1[x0] >> shift) & 0xffu);
+    const double v11 = static_cast<double>((row1[x1] >> shift) & 0xffu);
+
+    const double top = v00 + (v10 - v00) * tx;
+    const double bot = v01 + (v11 - v01) * tx;
+    return (top + (bot - top) * ty) * (1.0 / 255.0);
+}
+
 // Lightweight 5-tap optical micro-softening so refracted glass stays smooth and artifact-free
-inline RgbF sampleSoft(const QImage &img, double fx, double fy, double radiusImg) {
+inline RgbF sampleSoftRaw(const uint8_t *bits, int bpl, int w, int h, double fx, double fy, double radiusImg) {
     if (radiusImg < 0.25) {
-        return sampleBilinear(img, fx, fy);
+        return sampleBilinearRaw(bits, bpl, w, h, fx, fy);
     }
-    const RgbF c = sampleBilinear(img, fx, fy);
-    const RgbF l = sampleBilinear(img, fx - radiusImg, fy);
-    const RgbF r = sampleBilinear(img, fx + radiusImg, fy);
-    const RgbF t = sampleBilinear(img, fx, fy - radiusImg);
-    const RgbF b = sampleBilinear(img, fx, fy + radiusImg);
+    const RgbF c = sampleBilinearRaw(bits, bpl, w, h, fx, fy);
+    const RgbF l = sampleBilinearRaw(bits, bpl, w, h, fx - radiusImg, fy);
+    const RgbF r = sampleBilinearRaw(bits, bpl, w, h, fx + radiusImg, fy);
+    const RgbF t = sampleBilinearRaw(bits, bpl, w, h, fx, fy - radiusImg);
+    const RgbF b = sampleBilinearRaw(bits, bpl, w, h, fx, fy + radiusImg);
     return {
         c.r * 0.44 + (l.r + r.r + t.r + b.r) * 0.14,
         c.g * 0.44 + (l.g + r.g + t.g + b.g) * 0.14,
         c.b * 0.44 + (l.b + r.b + t.b + b.b) * 0.14,
     };
+}
+
+inline double sampleSoftChannelRaw(const uint8_t *bits, int bpl, int w, int h, double fx, double fy, double radiusImg, int shift) {
+    if (radiusImg < 0.25) {
+        return sampleBilinearChannelRaw(bits, bpl, w, h, fx, fy, shift);
+    }
+    const double c = sampleBilinearChannelRaw(bits, bpl, w, h, fx, fy, shift);
+    const double l = sampleBilinearChannelRaw(bits, bpl, w, h, fx - radiusImg, fy, shift);
+    const double r = sampleBilinearChannelRaw(bits, bpl, w, h, fx + radiusImg, fy, shift);
+    const double t = sampleBilinearChannelRaw(bits, bpl, w, h, fx, fy - radiusImg, shift);
+    const double b = sampleBilinearChannelRaw(bits, bpl, w, h, fx, fy + radiusImg, shift);
+    return c * 0.44 + (l + r + t + b) * 0.14;
 }
 
 // Analytical rounded-rectangle SDF and smooth outward unit normal
@@ -202,9 +234,17 @@ inline QPointF computeLightDirection(const QPointF &tiltNorm, double hoverLevel)
 } // namespace
 
 QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params) {
+    QImage out;
+    if (!renderRefractedBodyInto(params, out)) {
+        return {};
+    }
+    return out;
+}
+
+bool LiquidGlassRenderer::renderRefractedBodyInto(const LiquidGlassParams &params, QImage &out) {
     if (!params.backdrop || params.backdrop->isNull() ||
         params.pixelSize.width() < 2 || params.pixelSize.height() < 2) {
-        return {};
+        return false;
     }
 
     const QImage src = (params.backdrop->format() == QImage::Format_RGB32 ||
@@ -215,22 +255,31 @@ QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params)
 
     const ScreenToImgMap mapper = ScreenToImgMap::create(src, params.screenSize, params.fillMode);
     if (!mapper.valid) {
-        return {};
+        return false;
     }
+
+    const uint8_t *srcBits = src.constBits();
+    const int srcBpl = src.bytesPerLine();
+    const int srcW = src.width();
+    const int srcH = src.height();
 
     const int pw = params.pixelSize.width();
     const int ph = params.pixelSize.height();
     const double dpr = std::max(1.0, params.dpr);
-    const double lw = static_cast<double>(pw) / dpr;
-    const double lh = static_cast<double>(ph) / dpr;
+    const double invDpr = 1.0 / dpr;
+    const double lw = static_cast<double>(pw) * invDpr;
+    const double lh = static_cast<double>(ph) * invDpr;
     const double hx = lw * 0.5;
     const double hy = lh * 0.5;
     const double radius = std::min({params.cornerRadius, hx, hy});
     const double bevelW = std::clamp(std::min(lw, lh) * 0.23, 11.0, 18.0);
+    const double invBevelW = 1.0 / bevelW;
 
     const double refr = clamp01(params.refraction);
     const double hover = clamp01(params.hoverLevel);
     const QPointF lightDir = computeLightDirection(params.tiltNorm, hover);
+    const double lightX = lightDir.x();
+    const double lightY = lightDir.y();
 
     // Subtle cursor-parallax optical tilt across the lens
     const double tiltShiftX = params.tiltNorm.x() * (3.6 * refr * hover);
@@ -255,6 +304,7 @@ QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params)
     const double ripR = params.rippleProgress * std::hypot(lw, lh) * 0.85;
     const double ripEnv = rippleActive ? std::pow(1.0 - params.rippleProgress, 1.85) : 0.0;
     constexpr double ripWidth = 13.0;
+    constexpr double invRipWidth = 1.0 / ripWidth;
 
     // Screen card center for gentle convex lens magnification
     const double cardLeft = params.screenCardRect.x();
@@ -263,19 +313,52 @@ QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params)
     const double cardCenterY = cardTop + hy;
     const double magFactor = 1.0 - 0.048 * refr; // ~1.05x subtle crystal magnification
 
-    QImage out(pw, ph, QImage::Format_ARGB32_Premultiplied);
+    const double interiorReadability = params.isLight ? 0.14 : 0.10;
+    const double interiorEffTint = clamp01(tintAlpha + interiorReadability);
+    const double interiorInvTint = 1.0 - interiorEffTint;
+    const double interiorSurfR = surfR * interiorEffTint;
+    const double interiorSurfG = surfG * interiorEffTint;
+    const double interiorSurfB = surfB * interiorEffTint;
+    const double interiorSatBoost = 1.0 + 0.14 * refr * 0.35;
+    const double causticStrength = (params.isLight ? 0.30 : 0.24) * (0.45 + 0.55 * refr);
+    const double keyScale = causticStrength * (1.0 + 0.25 * hover);
+    const double oppScale = causticStrength * 0.70;
+    const double prismScale = refr * (params.isLight ? 0.020 : 0.024);
+    const double grooveScale = (params.isLight ? 0.065 : 0.17) * (0.4 + 0.6 * refr);
+    const double minDispBlur = 0.75 * avgScale;
+    const double innerMagConstX = cardCenterX + (cardLeft - cardCenterX) * magFactor + tiltShiftX;
+    const double innerMagConstY = cardCenterY + (cardTop - cardCenterY) * magFactor + tiltShiftY;
+
+    if (out.size() != QSize(pw, ph) || out.format() != QImage::Format_ARGB32_Premultiplied) {
+        out = QImage(pw, ph, QImage::Format_ARGB32_Premultiplied);
+    }
     out.setDevicePixelRatio(dpr);
 
     for (int y = 0; y < ph; ++y) {
         QRgb *dstRow = reinterpret_cast<QRgb *>(out.scanLine(y));
-        const double ly = (static_cast<double>(y) + 0.5) / dpr;
+        const double ly = (static_cast<double>(y) + 0.5) * invDpr;
         const double py = ly - hy;
-        const double screenBaseY = cardTop + ly;
+        const double sampleBaseY = innerMagConstY + ly * magFactor;
+        const bool yInFlatBand = !rippleActive && (ly > bevelW + 0.5) && (ly < lh - bevelW - 0.5);
 
         for (int x = 0; x < pw; ++x) {
-            const double lx = (static_cast<double>(x) + 0.5) / dpr;
-            const double px = lx - hx;
+            const double lx = (static_cast<double>(x) + 0.5) * invDpr;
 
+            // Ultra-fast flat interior path: zero SDF/pow/exp/chromatic dispersion work
+            if (yInFlatBand && (lx > bevelW + 0.5) && (lx < lw - bevelW - 0.5)) {
+                const double sampleBaseX = innerMagConstX + lx * magFactor;
+                double ix = 0.0, iy = 0.0;
+                mapper.map(sampleBaseX, sampleBaseY, ix, iy);
+                const RgbF c = sampleSoftRaw(srcBits, srcBpl, srcW, srcH, ix, iy, interiorBlurImg);
+                const double luma = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+                const double rVal = clamp01(luma + (c.r - luma) * interiorSatBoost) * interiorInvTint + interiorSurfR;
+                const double gVal = clamp01(luma + (c.g - luma) * interiorSatBoost) * interiorInvTint + interiorSurfG;
+                const double bVal = clamp01(luma + (c.b - luma) * interiorSatBoost) * interiorInvTint + interiorSurfB;
+                dstRow[x] = qRgba(toByte(rVal), toByte(gVal), toByte(bVal), 255);
+                continue;
+            }
+
+            const double px = lx - hx;
             double dist = 0.0, nx = 0.0, ny = 0.0;
             roundedRectSdf(px, py, hx, hy, radius, dist, nx, ny);
 
@@ -285,15 +368,14 @@ QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params)
                 continue;
             }
 
-            const double depth = std::max(0.0, -dist);
-            const double u = clamp01(depth / bevelW);
+            const double depth = (dist < 0.0) ? -dist : 0.0;
+            const double u = clamp01(depth * invBevelW);
+            const bool inBevel = (u < 1.0);
             // Thick rounded-bevel optical slope profile: steep at edge, flat inside
-            const double rimCurve = std::pow(1.0 - u, 2.05);
+            const double rimCurve = inBevel ? std::pow(1.0 - u, 2.05) : 0.0;
 
-            // Base screen coordinates with subtle convex interior magnification + tilt parallax
-            const double screenBaseX = cardLeft + lx;
-            double sampleScreenX = cardCenterX + (screenBaseX - cardCenterX) * magFactor + tiltShiftX;
-            double sampleScreenY = cardCenterY + (screenBaseY - cardCenterY) * magFactor + tiltShiftY;
+            const double sampleScreenX = innerMagConstX + lx * magFactor;
+            const double sampleScreenY = sampleBaseY;
 
             // Snell's-law thick bevel refraction pulls backdrop strongly around the curved glass rim
             const double edgeDisp = refr * 16.5 * rimCurve;
@@ -307,14 +389,17 @@ QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params)
                 const double rdx = lx - ripOx;
                 const double rdy = ly - ripOy;
                 const double rdist = std::hypot(rdx, rdy);
-                const double delta = (rdist - ripR) / ripWidth;
-                const double gauss = std::exp(-delta * delta * 1.75);
-                if (gauss > 0.004 && rdist > 0.5) {
-                    const double waveAmp = -delta * gauss * ripEnv * (9.5 * (0.35 + 0.65 * refr));
-                    dispX += (rdx / rdist) * waveAmp;
-                    dispY += (rdy / rdist) * waveAmp;
-                    rippleCaustic = gauss * ripEnv * 0.24;
-                    rippleChroma = gauss * ripEnv * 0.16;
+                const double delta = (rdist - ripR) * invRipWidth;
+                if (std::abs(delta) < 2.2) {
+                    const double gauss = std::exp(-delta * delta * 1.75);
+                    if (gauss > 0.004 && rdist > 0.5) {
+                        const double invRdist = 1.0 / rdist;
+                        const double waveAmp = -delta * gauss * ripEnv * (9.5 * (0.35 + 0.65 * refr));
+                        dispX += rdx * invRdist * waveAmp;
+                        dispY += rdy * invRdist * waveAmp;
+                        rippleCaustic = gauss * ripEnv * 0.24;
+                        rippleChroma = gauss * ripEnv * 0.16;
+                    }
                 }
             }
 
@@ -324,30 +409,30 @@ QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params)
 
             double rVal = 0.0, gVal = 0.0, bVal = 0.0;
             if (chroma > 0.012) {
-                double ixR = 0.0, iyR = 0.0;
                 double ixG = 0.0, iyG = 0.0;
+                mapper.map(sampleScreenX + dispX, sampleScreenY + dispY, ixG, iyG);
+                const RgbF cG = sampleSoftRaw(srcBits, srcBpl, srcW, srcH, ixG, iyG, blurImg);
+                const double localSat = std::max({cG.r, cG.g, cG.b}) - std::min({cG.r, cG.g, cG.b});
+                const double satGate = 0.22 + 0.78 * clamp01(localSat * 3.5);
+                const double dispBlur = std::max(blurImg * 1.25, minDispBlur);
+
+                double ixR = 0.0, iyR = 0.0;
                 double ixB = 0.0, iyB = 0.0;
                 mapper.map(sampleScreenX + dispX * (1.0 - chroma),
                            sampleScreenY + dispY * (1.0 - chroma), ixR, iyR);
-                mapper.map(sampleScreenX + dispX,
-                           sampleScreenY + dispY, ixG, iyG);
                 mapper.map(sampleScreenX + dispX * (1.0 + chroma),
                            sampleScreenY + dispY * (1.0 + chroma), ixB, iyB);
 
-                // Slightly softer sampling on dispersed R/B prevents moire on monochrome fine patterns
-                const double dispBlur = std::max(blurImg * 1.25, 0.75 * avgScale);
-                const RgbF cG = sampleSoft(src, ixG, iyG, blurImg);
-                const double localSat = std::max({cG.r, cG.g, cG.b}) - std::min({cG.r, cG.g, cG.b});
-                const double satGate = 0.22 + 0.78 * clamp01(localSat * 3.5);
-                const double rawR = sampleSoft(src, ixR, iyR, dispBlur).r;
-                const double rawB = sampleSoft(src, ixB, iyB, dispBlur).b;
+                // Single-channel R/B reads cut 2/3 of dispersion sampling cost while preventing moire
+                const double rawR = sampleSoftChannelRaw(srcBits, srcBpl, srcW, srcH, ixR, iyR, dispBlur, 16);
+                const double rawB = sampleSoftChannelRaw(srcBits, srcBpl, srcW, srcH, ixB, iyB, dispBlur, 0);
                 rVal = cG.r + (rawR - cG.r) * satGate;
                 gVal = cG.g;
                 bVal = cG.b + (rawB - cG.b) * satGate;
             } else {
                 double ix = 0.0, iy = 0.0;
                 mapper.map(sampleScreenX + dispX, sampleScreenY + dispY, ix, iy);
-                const RgbF c = sampleSoft(src, ix, iy, blurImg);
+                const RgbF c = sampleSoftRaw(srcBits, srcBpl, srcW, srcH, ix, iy, blurImg);
                 rVal = c.r;
                 gVal = c.g;
                 bVal = c.b;
@@ -361,37 +446,43 @@ QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params)
             bVal = clamp01(luma + (bVal - luma) * satBoost);
 
             // Blend adaptive glass tint + center readability protection (>= 4.5:1 contrast)
-            const double centerReadability = u * (params.isLight ? 0.14 : 0.10);
-            const double effTint = clamp01(tintAlpha + centerReadability);
-            rVal = rVal * (1.0 - effTint) + surfR * effTint;
-            gVal = gVal * (1.0 - effTint) + surfG * effTint;
-            bVal = bVal * (1.0 - effTint) + surfB * effTint;
+            const double effTint = clamp01(tintAlpha + u * interiorReadability);
+            const double invTint = 1.0 - effTint;
+            rVal = rVal * invTint + surfR * effTint;
+            gVal = gVal * invTint + surfG * effTint;
+            bVal = bVal * invTint + surfB * effTint;
 
-            // Directional internal bevel caustics (light-facing highlight + opposing transmitted bounce)
-            const double nDotL = nx * lightDir.x() + ny * lightDir.y();
-            const double keySpec = std::pow(std::max(0.0, nDotL), 1.75) * rimCurve;
-            const double oppCaustic = std::pow(std::max(0.0, -nDotL), 2.15) * rimCurve;
+            if (inBevel || rippleCaustic > 0.0) {
+                if (inBevel) {
+                    const double nDotL = nx * lightX + ny * lightY;
+                    const double keySpec = (nDotL > 0.0) ? std::pow(nDotL, 1.75) * rimCurve : 0.0;
+                    const double oppCaustic = (nDotL < 0.0) ? std::pow(-nDotL, 2.15) * rimCurve : 0.0;
 
-            const double causticStrength = (params.isLight ? 0.30 : 0.24) * (0.45 + 0.55 * refr);
-            const double keyBoost = keySpec * causticStrength * (1.0 + 0.25 * hover);
-            const double oppBoost = oppCaustic * causticStrength * 0.70;
+                    const double keyBoost = keySpec * keyScale;
+                    const double oppBoost = oppCaustic * oppScale;
+                    const double prismStrength = rimCurve * prismScale;
+                    const double coolArc = (nDotL > 0.0) ? nDotL * prismStrength : 0.0;
+                    const double warmArc = (nDotL < 0.0) ? -nDotL * prismStrength : 0.0;
 
-            // Whisper-subtle cool/warm crystal edge glint (keeps monochrome wallpapers crisp silver)
-            const double prismStrength = rimCurve * refr * (params.isLight ? 0.020 : 0.024);
-            const double coolArc = std::max(0.0, nDotL) * prismStrength;
-            const double warmArc = std::max(0.0, -nDotL) * prismStrength;
+                    rVal += keyBoost * 0.97 + oppBoost * 1.02 + warmArc * 0.85 + rippleCaustic;
+                    gVal += keyBoost * 0.99 + oppBoost * 0.99 + coolArc * 0.35 + warmArc * 0.35 + rippleCaustic;
+                    bVal += keyBoost * 1.04 + oppBoost * 0.97 + coolArc * 1.10 + rippleCaustic;
 
-            rVal += keyBoost * 0.97 + oppBoost * 1.02 + warmArc * 0.85 + rippleCaustic;
-            gVal += keyBoost * 0.99 + oppBoost * 0.99 + coolArc * 0.35 + warmArc * 0.35 + rippleCaustic;
-            bVal += keyBoost * 1.04 + oppBoost * 0.97 + coolArc * 1.10 + rippleCaustic;
-
-            // Delicate inner total-internal-reflection (TIR) bevel groove (~2.4px inside perimeter)
-            const double grooveDelta = (depth - 2.4) / 1.4;
-            const double groove = std::exp(-grooveDelta * grooveDelta);
-            const double grooveDarken = groove * (params.isLight ? 0.065 : 0.17) * (0.4 + 0.6 * refr);
-            rVal = clamp01(rVal * (1.0 - grooveDarken));
-            gVal = clamp01(gVal * (1.0 - grooveDarken));
-            bVal = clamp01(bVal * (1.0 - grooveDarken));
+                    // Delicate inner total-internal-reflection (TIR) bevel groove (~2.4px inside perimeter)
+                    const double grooveDelta = (depth - 2.4) * (1.0 / 1.4);
+                    if (std::abs(grooveDelta) < 3.2) {
+                        const double grooveDarken = std::exp(-grooveDelta * grooveDelta) * grooveScale;
+                        const double keep = 1.0 - grooveDarken;
+                        rVal = clamp01(rVal * keep);
+                        gVal = clamp01(gVal * keep);
+                        bVal = clamp01(bVal * keep);
+                    }
+                } else {
+                    rVal = clamp01(rVal + rippleCaustic);
+                    gVal = clamp01(gVal + rippleCaustic);
+                    bVal = clamp01(bVal + rippleCaustic);
+                }
+            }
 
             // Premultiply by anti-aliased edge coverage
             const uint8_t a8 = toByte(cov);
@@ -402,7 +493,401 @@ QImage LiquidGlassRenderer::renderRefractedBody(const LiquidGlassParams &params)
         }
     }
 
-    return out;
+    return true;
+}
+
+namespace {
+
+struct RgbF32 {
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+};
+
+inline uint8_t toByteF32(float v) {
+    const int iv = static_cast<int>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+    return static_cast<uint8_t>(iv);
+}
+
+inline RgbF32 sampleBilinearF32(const uint8_t *bits, int bpl, int w, int h, float fx, float fy) {
+    const float maxX = static_cast<float>(w - 1);
+    const float maxY = static_cast<float>(h - 1);
+    const float cx = (fx < 0.0f) ? 0.0f : ((fx > maxX) ? maxX : fx);
+    const float cy = (fy < 0.0f) ? 0.0f : ((fy > maxY) ? maxY : fy);
+    const int x0 = static_cast<int>(cx);
+    const int y0 = static_cast<int>(cy);
+    const int x1 = (x0 + 1 < w) ? (x0 + 1) : x0;
+    const int y1 = (y0 + 1 < h) ? (y0 + 1) : y0;
+    const float tx = cx - static_cast<float>(x0);
+    const float ty = cy - static_cast<float>(y0);
+
+    const QRgb *row0 = reinterpret_cast<const QRgb *>(bits + static_cast<size_t>(y0) * static_cast<size_t>(bpl));
+    const QRgb *row1 = reinterpret_cast<const QRgb *>(bits + static_cast<size_t>(y1) * static_cast<size_t>(bpl));
+    const QRgb c00 = row0[x0];
+    const QRgb c10 = row0[x1];
+    const QRgb c01 = row1[x0];
+    const QRgb c11 = row1[x1];
+
+    const float itx = 1.0f - tx;
+    const float ity = 1.0f - ty;
+    const float w00 = itx * ity;
+    const float w10 = tx * ity;
+    const float w01 = itx * ty;
+    const float w11 = tx * ty;
+
+    constexpr float inv255 = 1.0f / 255.0f;
+    return {
+        (qRed(c00) * w00 + qRed(c10) * w10 + qRed(c01) * w01 + qRed(c11) * w11) * inv255,
+        (qGreen(c00) * w00 + qGreen(c10) * w10 + qGreen(c01) * w01 + qGreen(c11) * w11) * inv255,
+        (qBlue(c00) * w00 + qBlue(c10) * w10 + qBlue(c01) * w01 + qBlue(c11) * w11) * inv255,
+    };
+}
+
+inline float sampleBilinearChannelF32(const uint8_t *bits, int bpl, int w, int h, float fx, float fy, int shift) {
+    const float maxX = static_cast<float>(w - 1);
+    const float maxY = static_cast<float>(h - 1);
+    const float cx = (fx < 0.0f) ? 0.0f : ((fx > maxX) ? maxX : fx);
+    const float cy = (fy < 0.0f) ? 0.0f : ((fy > maxY) ? maxY : fy);
+    const int x0 = static_cast<int>(cx);
+    const int y0 = static_cast<int>(cy);
+    const int x1 = (x0 + 1 < w) ? (x0 + 1) : x0;
+    const int y1 = (y0 + 1 < h) ? (y0 + 1) : y0;
+    const float tx = cx - static_cast<float>(x0);
+    const float ty = cy - static_cast<float>(y0);
+
+    const QRgb *row0 = reinterpret_cast<const QRgb *>(bits + static_cast<size_t>(y0) * static_cast<size_t>(bpl));
+    const QRgb *row1 = reinterpret_cast<const QRgb *>(bits + static_cast<size_t>(y1) * static_cast<size_t>(bpl));
+    const float v00 = static_cast<float>((row0[x0] >> shift) & 0xffu);
+    const float v10 = static_cast<float>((row0[x1] >> shift) & 0xffu);
+    const float v01 = static_cast<float>((row1[x0] >> shift) & 0xffu);
+    const float v11 = static_cast<float>((row1[x1] >> shift) & 0xffu);
+
+    const float top = v00 + (v10 - v00) * tx;
+    const float bot = v01 + (v11 - v01) * tx;
+    return (top + (bot - top) * ty) * (1.0f / 255.0f);
+}
+
+QImage buildSoftBackdrop(const QImage &src, double radiusImg) {
+    if (radiusImg < 0.25 || src.isNull() || src.width() < 2 || src.height() < 2) {
+        return src;
+    }
+    const int w = src.width();
+    const int h = src.height();
+    const uint8_t *bits = src.constBits();
+    const int bpl = src.bytesPerLine();
+    QImage dst(w, h, QImage::Format_RGB32);
+    const float r = static_cast<float>(radiusImg);
+
+    for (int y = 0; y < h; ++y) {
+        QRgb *outRow = reinterpret_cast<QRgb *>(dst.scanLine(y));
+        const float fy = static_cast<float>(y);
+        for (int x = 0; x < w; ++x) {
+            const float fx = static_cast<float>(x);
+            const RgbF32 c = sampleBilinearF32(bits, bpl, w, h, fx, fy);
+            const RgbF32 l = sampleBilinearF32(bits, bpl, w, h, fx - r, fy);
+            const RgbF32 ri = sampleBilinearF32(bits, bpl, w, h, fx + r, fy);
+            const RgbF32 t = sampleBilinearF32(bits, bpl, w, h, fx, fy - r);
+            const RgbF32 b = sampleBilinearF32(bits, bpl, w, h, fx, fy + r);
+            const float rv = c.r * 0.44f + (l.r + ri.r + t.r + b.r) * 0.14f;
+            const float gv = c.g * 0.44f + (l.g + ri.g + t.g + b.g) * 0.14f;
+            const float bv = c.b * 0.44f + (l.b + ri.b + t.b + b.b) * 0.14f;
+            outRow[x] = qRgb(toByteF32(rv), toByteF32(gv), toByteF32(bv));
+        }
+    }
+    return dst;
+}
+
+} // namespace
+
+bool LiquidGlassRenderer::renderRefractedBodyWithCache(const LiquidGlassParams &params,
+                                                       LiquidLensField &cache,
+                                                       QImage &out) {
+    if (!params.backdrop || params.backdrop->isNull() ||
+        params.pixelSize.width() < 2 || params.pixelSize.height() < 2) {
+        return false;
+    }
+
+    const QImage srcRaw = (params.backdrop->format() == QImage::Format_RGB32 ||
+                           params.backdrop->format() == QImage::Format_ARGB32 ||
+                           params.backdrop->format() == QImage::Format_ARGB32_Premultiplied)
+                              ? *params.backdrop
+                              : params.backdrop->convertToFormat(QImage::Format_RGB32);
+
+    const ScreenToImgMap mapper = ScreenToImgMap::create(srcRaw, params.screenSize, params.fillMode);
+    if (!mapper.valid) {
+        return false;
+    }
+
+    const int pw = params.pixelSize.width();
+    const int ph = params.pixelSize.height();
+    const double dpr = std::max(1.0, params.dpr);
+    const double refr = clamp01(params.refraction);
+    const double hover = clamp01(params.hoverLevel);
+    const double avgScale = 0.5 * (mapper.scaleX + mapper.scaleY);
+    const double softRadius = std::clamp((0.95 + (1.0 - refr) * 1.15) * avgScale, 0.35, 1.9);
+    const int softRadiusQ = static_cast<int>(std::lround(softRadius * 20.0));
+
+    // Pre-soften the compact <=768px wallpaper once per wallpaper/refraction change
+    if (cache.softBackdrop.isNull() ||
+        cache.softBackdropKey != params.backdrop->cacheKey() ||
+        cache.softRadiusQ != softRadiusQ) {
+        cache.softBackdrop = buildSoftBackdrop(srcRaw, softRadius);
+        cache.softBackdropKey = params.backdrop->cacheKey();
+        cache.softRadiusQ = softRadiusQ;
+    }
+
+    const int dprQ = static_cast<int>(std::lround(dpr * 100.0));
+    const int scrW = static_cast<int>(std::lround(params.screenSize.width()));
+    const int scrH = static_cast<int>(std::lround(params.screenSize.height()));
+    const int refrQ = static_cast<int>(std::lround(refr * 1000.0));
+    const int opQ = static_cast<int>(std::lround(std::clamp(params.glassOpacity, 0.15, 0.90) * 1000.0));
+    const QRgb surfaceRgba = params.surfaceColor.rgba();
+    const int hoverQ = static_cast<int>(std::lround(hover * 40.0));
+    const int tiltXQ = static_cast<int>(std::lround(params.tiltNorm.x() * 40.0));
+    const int tiltYQ = static_cast<int>(std::lround(params.tiltNorm.y() * 40.0));
+    const bool rippleActive = params.hasRipple && params.rippleProgress > 0.001 && params.rippleProgress < 0.999;
+    const int rippleQ = rippleActive ? static_cast<int>(std::lround(params.rippleProgress * 60.0)) : -1;
+    const int rippleOxQ = rippleActive ? static_cast<int>(std::lround(params.rippleOriginNorm.x() * 100.0)) : 0;
+    const int rippleOyQ = rippleActive ? static_cast<int>(std::lround(params.rippleOriginNorm.y() * 100.0)) : 0;
+    const int radiusQ = static_cast<int>(std::lround(params.cornerRadius * 10.0));
+
+    const bool lutMatch = cache.valid &&
+                          cache.pw == pw && cache.ph == ph && cache.dprQ == dprQ &&
+                          cache.scrW == scrW && cache.scrH == scrH && cache.fillMode == params.fillMode &&
+                          cache.srcW == srcRaw.width() && cache.srcH == srcRaw.height() &&
+                          cache.refrQ == refrQ && cache.opQ == opQ && cache.surfaceRgba == surfaceRgba &&
+                          cache.isLight == params.isLight && cache.hoverQ == hoverQ &&
+                          cache.tiltXQ == tiltXQ && cache.tiltYQ == tiltYQ &&
+                          cache.rippleQ == rippleQ && cache.rippleOxQ == rippleOxQ && cache.rippleOyQ == rippleOyQ &&
+                          cache.radiusQ == radiusQ &&
+                          cache.pixels.size() == static_cast<size_t>(pw) * static_cast<size_t>(ph);
+
+    if (!lutMatch) {
+        cache.pixels.resize(static_cast<size_t>(pw) * static_cast<size_t>(ph));
+
+        const double invDpr = 1.0 / dpr;
+        const double lw = static_cast<double>(pw) * invDpr;
+        const double lh = static_cast<double>(ph) * invDpr;
+        const double hx = lw * 0.5;
+        const double hy = lh * 0.5;
+        const double radius = std::min({params.cornerRadius, hx, hy});
+        const double bevelW = std::clamp(std::min(lw, lh) * 0.23, 11.0, 18.0);
+        const double invBevelW = 1.0 / bevelW;
+
+        const QPointF lightDir = computeLightDirection(params.tiltNorm, hover);
+        const double lightX = lightDir.x();
+        const double lightY = lightDir.y();
+        const double tiltShiftX = params.tiltNorm.x() * (3.6 * refr * hover);
+        const double tiltShiftY = params.tiltNorm.y() * (3.2 * refr * hover);
+
+        const double rawOp = std::clamp(params.glassOpacity, 0.15, 0.90);
+        const double tintAlpha = clamp01(rawOp * (params.isLight ? 0.72 : 0.62) + 0.04 * hover);
+        const double surfR = params.surfaceColor.redF();
+        const double surfG = params.surfaceColor.greenF();
+        const double surfB = params.surfaceColor.blueF();
+
+        const double ripOx = params.rippleOriginNorm.x() * lw;
+        const double ripOy = params.rippleOriginNorm.y() * lh;
+        const double ripR = params.rippleProgress * std::hypot(lw, lh) * 0.85;
+        const double ripEnv = rippleActive ? std::pow(1.0 - params.rippleProgress, 1.85) : 0.0;
+        constexpr double invRipWidth = 1.0 / 13.0;
+
+        const double magFactor = 1.0 - 0.048 * refr;
+        const double interiorReadability = params.isLight ? 0.14 : 0.10;
+        const double causticStrength = (params.isLight ? 0.30 : 0.24) * (0.45 + 0.55 * refr);
+        const double keyScale = causticStrength * (1.0 + 0.25 * hover);
+        const double oppScale = causticStrength * 0.70;
+        const double prismScale = refr * (params.isLight ? 0.020 : 0.024);
+        const double grooveScale = (params.isLight ? 0.065 : 0.17) * (0.4 + 0.6 * refr);
+
+        for (int y = 0; y < ph; ++y) {
+            const double ly = (static_cast<double>(y) + 0.5) * invDpr;
+            const double py = ly - hy;
+            const double relScreenY = hy + py * magFactor + tiltShiftY;
+            LiquidLensField::Pixel *lutRow = cache.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(pw);
+
+            for (int x = 0; x < pw; ++x) {
+                const double lx = (static_cast<double>(x) + 0.5) * invDpr;
+                const double px = lx - hx;
+
+                double dist = 0.0, nx = 0.0, ny = 0.0;
+                roundedRectSdf(px, py, hx, hy, radius, dist, nx, ny);
+
+                const double cov = clamp01(0.5 - dist * dpr);
+                LiquidLensField::Pixel &lp = lutRow[x];
+                if (cov <= 0.001) {
+                    lp.cov = 0;
+                    lp.hasChroma = 0;
+                    continue;
+                }
+                lp.cov = toByte(cov);
+
+                const double depth = (dist < 0.0) ? -dist : 0.0;
+                const double u = clamp01(depth * invBevelW);
+                const bool inBevel = (u < 1.0);
+                const double rimCurve = inBevel ? std::pow(1.0 - u, 2.05) : 0.0;
+
+                const double relScreenX = hx + px * magFactor + tiltShiftX;
+                const double edgeDisp = refr * 16.5 * rimCurve;
+                double dispX = -nx * edgeDisp;
+                double dispY = -ny * edgeDisp;
+
+                double rippleCaustic = 0.0;
+                double rippleChroma = 0.0;
+                if (rippleActive) {
+                    const double rdx = lx - ripOx;
+                    const double rdy = ly - ripOy;
+                    const double rdist = std::hypot(rdx, rdy);
+                    const double delta = (rdist - ripR) * invRipWidth;
+                    if (std::abs(delta) < 2.2) {
+                        const double gauss = std::exp(-delta * delta * 1.75);
+                        if (gauss > 0.004 && rdist > 0.5) {
+                            const double invRdist = 1.0 / rdist;
+                            const double waveAmp = -delta * gauss * ripEnv * (9.5 * (0.35 + 0.65 * refr));
+                            dispX += rdx * invRdist * waveAmp;
+                            dispY += rdy * invRdist * waveAmp;
+                            rippleCaustic = gauss * ripEnv * 0.24;
+                            rippleChroma = gauss * ripEnv * 0.16;
+                        }
+                    }
+                }
+
+                const double chroma = (0.115 * rimCurve + rippleChroma * 0.85) * refr;
+                lp.offGx = static_cast<float>((relScreenX + dispX) * mapper.scaleX);
+                lp.offGy = static_cast<float>((relScreenY + dispY) * mapper.scaleY);
+                if (chroma > 0.012) {
+                    lp.hasChroma = 1;
+                    lp.offRx = static_cast<float>((relScreenX + dispX * (1.0 - chroma)) * mapper.scaleX);
+                    lp.offRy = static_cast<float>((relScreenY + dispY * (1.0 - chroma)) * mapper.scaleY);
+                    lp.offBx = static_cast<float>((relScreenX + dispX * (1.0 + chroma)) * mapper.scaleX);
+                    lp.offBy = static_cast<float>((relScreenY + dispY * (1.0 + chroma)) * mapper.scaleY);
+                } else {
+                    lp.hasChroma = 0;
+                }
+
+                lp.satBoost = static_cast<float>(1.0 + 0.14 * refr * (0.35 + 0.65 * rimCurve));
+
+                const double effTint = clamp01(tintAlpha + u * interiorReadability);
+                const double invTint = 1.0 - effTint;
+                double addR = surfR * effTint + rippleCaustic;
+                double addG = surfG * effTint + rippleCaustic;
+                double addB = surfB * effTint + rippleCaustic;
+                double keep = 1.0;
+
+                if (inBevel) {
+                    const double nDotL = nx * lightX + ny * lightY;
+                    const double keySpec = (nDotL > 0.0) ? std::pow(nDotL, 1.75) * rimCurve : 0.0;
+                    const double oppCaustic = (nDotL < 0.0) ? std::pow(-nDotL, 2.15) * rimCurve : 0.0;
+                    const double keyBoost = keySpec * keyScale;
+                    const double oppBoost = oppCaustic * oppScale;
+                    const double prismStrength = rimCurve * prismScale;
+                    const double coolArc = (nDotL > 0.0) ? nDotL * prismStrength : 0.0;
+                    const double warmArc = (nDotL < 0.0) ? -nDotL * prismStrength : 0.0;
+
+                    addR += keyBoost * 0.97 + oppBoost * 1.02 + warmArc * 0.85;
+                    addG += keyBoost * 0.99 + oppBoost * 0.99 + coolArc * 0.35 + warmArc * 0.35;
+                    addB += keyBoost * 1.04 + oppBoost * 0.97 + coolArc * 1.10;
+
+                    const double grooveDelta = (depth - 2.4) * (1.0 / 1.4);
+                    if (std::abs(grooveDelta) < 3.2) {
+                        keep = 1.0 - std::exp(-grooveDelta * grooveDelta) * grooveScale;
+                    }
+                }
+
+                lp.colorGain = static_cast<float>(invTint * keep);
+                lp.addR = static_cast<float>(addR * keep);
+                lp.addG = static_cast<float>(addG * keep);
+                lp.addB = static_cast<float>(addB * keep);
+            }
+        }
+
+        cache.valid = true;
+        cache.pw = pw;
+        cache.ph = ph;
+        cache.dprQ = dprQ;
+        cache.scrW = scrW;
+        cache.scrH = scrH;
+        cache.fillMode = params.fillMode;
+        cache.srcW = srcRaw.width();
+        cache.srcH = srcRaw.height();
+        cache.refrQ = refrQ;
+        cache.opQ = opQ;
+        cache.surfaceRgba = surfaceRgba;
+        cache.isLight = params.isLight;
+        cache.hoverQ = hoverQ;
+        cache.tiltXQ = tiltXQ;
+        cache.tiltYQ = tiltYQ;
+        cache.rippleQ = rippleQ;
+        cache.rippleOxQ = rippleOxQ;
+        cache.rippleOyQ = rippleOyQ;
+        cache.radiusQ = radiusQ;
+        cache.scaleX = mapper.scaleX;
+        cache.scaleY = mapper.scaleY;
+        cache.offX = mapper.offX;
+        cache.offY = mapper.offY;
+    }
+
+    const QImage &src = cache.softBackdrop.isNull() ? srcRaw : cache.softBackdrop;
+    const uint8_t *srcBits = src.constBits();
+    const int srcBpl = src.bytesPerLine();
+    const int srcW = src.width();
+    const int srcH = src.height();
+
+    if (out.size() != QSize(pw, ph) || out.format() != QImage::Format_ARGB32_Premultiplied) {
+        out = QImage(pw, ph, QImage::Format_ARGB32_Premultiplied);
+    }
+    out.setDevicePixelRatio(dpr);
+
+    const float baseImgX = static_cast<float>((params.screenCardRect.x() - cache.offX) * cache.scaleX);
+    const float baseImgY = static_cast<float>((params.screenCardRect.y() - cache.offY) * cache.scaleY);
+
+    for (int y = 0; y < ph; ++y) {
+        QRgb *dstRow = reinterpret_cast<QRgb *>(out.scanLine(y));
+        const LiquidLensField::Pixel *lutRow = cache.pixels.data() + static_cast<size_t>(y) * static_cast<size_t>(pw);
+
+        for (int x = 0; x < pw; ++x) {
+            const LiquidLensField::Pixel &lp = lutRow[x];
+            if (lp.cov == 0) {
+                dstRow[x] = 0;
+                continue;
+            }
+
+            const RgbF32 cG = sampleBilinearF32(srcBits, srcBpl, srcW, srcH, baseImgX + lp.offGx, baseImgY + lp.offGy);
+            float rVal = cG.r;
+            float gVal = cG.g;
+            float bVal = cG.b;
+
+            if (lp.hasChroma) {
+                const float maxC = std::max({cG.r, cG.g, cG.b});
+                const float minC = std::min({cG.r, cG.g, cG.b});
+                const float satGate = 0.22f + 0.78f * std::clamp((maxC - minC) * 3.5f, 0.0f, 1.0f);
+                const float rawR = sampleBilinearChannelF32(srcBits, srcBpl, srcW, srcH,
+                                                            baseImgX + lp.offRx, baseImgY + lp.offRy, 16);
+                const float rawB = sampleBilinearChannelF32(srcBits, srcBpl, srcW, srcH,
+                                                            baseImgX + lp.offBx, baseImgY + lp.offBy, 0);
+                rVal = cG.r + (rawR - cG.r) * satGate;
+                bVal = cG.b + (rawB - cG.b) * satGate;
+            }
+
+            const float luma = 0.2126f * rVal + 0.7152f * gVal + 0.0722f * bVal;
+            rVal = std::clamp(luma + (rVal - luma) * lp.satBoost, 0.0f, 1.0f);
+            gVal = std::clamp(luma + (gVal - luma) * lp.satBoost, 0.0f, 1.0f);
+            bVal = std::clamp(luma + (bVal - luma) * lp.satBoost, 0.0f, 1.0f);
+
+            rVal = std::clamp(rVal * lp.colorGain + lp.addR, 0.0f, 1.0f);
+            gVal = std::clamp(gVal * lp.colorGain + lp.addG, 0.0f, 1.0f);
+            bVal = std::clamp(bVal * lp.colorGain + lp.addB, 0.0f, 1.0f);
+
+            if (lp.cov == 255) {
+                dstRow[x] = qRgba(toByteF32(rVal), toByteF32(gVal), toByteF32(bVal), 255);
+            } else {
+                const float covF = static_cast<float>(lp.cov) * (1.0f / 255.0f);
+                dstRow[x] = qRgba(toByteF32(rVal * covF), toByteF32(gVal * covF), toByteF32(bVal * covF), lp.cov);
+            }
+        }
+    }
+
+    return true;
 }
 
 void LiquidGlassRenderer::paintGlassSurface(QPainter &p,
