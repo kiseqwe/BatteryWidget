@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AppUpdater.h"
 #include "core/DeviceManager.h"
 #include "core/ThemeEngine.h"
 
@@ -99,6 +100,11 @@ private:
     QLabel *m_wallpaperMetaLabel = nullptr;
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityValueLabel = nullptr;
+
+    // Footer auto-updater
+    AppUpdater *m_updater = nullptr;
+    QPushButton *m_updateBtn = nullptr;
+    QLabel *m_updateStatusLabel = nullptr;
 };
 
 } // namespace bw

@@ -12,6 +12,8 @@ find_package(LayerShellQt REQUIRED)
 find_package(KF6WindowSystem REQUIRED)
 
 add_library(battery_core STATIC
+    src/core/AppUpdater.h
+    src/core/AppUpdater.cpp
     src/core/DeviceTypes.h
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
@@ -48,7 +50,23 @@ add_library(battery_core STATIC
     src/providers/UsbWiredProvider.h
     src/providers/UsbWiredProvider.cpp
 )
+execute_process(
+    COMMAND git rev-parse --short HEAD
+    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+    OUTPUT_VARIABLE BW_GIT_COMMIT
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+)
+if(NOT BW_GIT_COMMIT)
+    set(BW_GIT_COMMIT "dev")
+endif()
+
 target_include_directories(battery_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_definitions(battery_core PRIVATE
+    BW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    BW_GIT_COMMIT="${BW_GIT_COMMIT}"
+    BW_REPO_URL="https://github.com/kiseqwe/BatteryWidget.git"
+)
 target_link_libraries(battery_core PUBLIC Qt6::Core Qt6::Gui Qt6::DBus)
 target_compile_options(battery_core PRIVATE -Wall -Wextra -Wpedantic)
 
@@ -70,6 +88,7 @@ bw_add_test(test_brand_providers tests/test_brand_providers.cpp)
 bw_add_test(test_device_manager tests/test_device_manager.cpp)
 bw_add_test(test_web_hub_and_wired tests/test_web_hub_and_wired.cpp)
 bw_add_test(test_theme_engine tests/test_theme_engine.cpp)
+bw_add_test(test_app_updater tests/test_app_updater.cpp)
 
 add_executable(battery-widget
     src/main.cpp

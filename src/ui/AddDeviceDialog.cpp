@@ -20,6 +20,7 @@
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
+#include <QStyle>
 #include <QSvgRenderer>
 #include <QTimer>
 #include <QUrl>
@@ -558,12 +559,49 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
         QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
     });
 
+    m_updater = new AppUpdater(this);
+    m_updateBtn = new QPushButton(QStringLiteral("Оновити програму"), footerBar);
+    m_updateBtn->setObjectName(QStringLiteral("ghostBtn"));
+    m_updateBtn->setCursor(Qt::PointingHandCursor);
+    m_updateBtn->setToolTip(
+        QStringLiteral("Перевірити та встановити оновлення з GitHub (поточна збірка: %1)")
+            .arg(AppUpdater::currentCommit()));
+    connect(m_updateBtn, &QPushButton::clicked, this, [this]() {
+        if (m_updater && !m_updater->isRunning()) {
+            m_updater->startUpdate();
+        }
+    });
+
+    m_updateStatusLabel = new QLabel(footerBar);
+    m_updateStatusLabel->setObjectName(QStringLiteral("dialogSubtitle"));
+    m_updateStatusLabel->setVisible(false);
+    m_updateStatusLabel->setMaximumWidth(280);
+
+    connect(m_updater, &AppUpdater::stateChanged,
+            this, [this](AppUpdater::State state, const QString &message) {
+                const bool busy = m_updater && m_updater->isRunning();
+                m_updateBtn->setEnabled(!busy);
+                m_updateBtn->setText(busy ? QStringLiteral("Оновлення…")
+                                          : QStringLiteral("Оновити програму"));
+                m_updateStatusLabel->setText(message);
+                m_updateStatusLabel->setToolTip(message);
+                m_updateStatusLabel->setObjectName(
+                    state == AppUpdater::State::Failed
+                        ? QStringLiteral("warnText")
+                        : QStringLiteral("dialogSubtitle"));
+                m_updateStatusLabel->style()->unpolish(m_updateStatusLabel);
+                m_updateStatusLabel->style()->polish(m_updateStatusLabel);
+                m_updateStatusLabel->setVisible(!message.isEmpty());
+            });
+
     auto *closeBtn = new QPushButton(QStringLiteral("Закрити"), footerBar);
     closeBtn->setObjectName(QStringLiteral("secondaryBtn"));
     closeBtn->setCursor(Qt::PointingHandCursor);
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
 
     footerLayout->addWidget(profilesBtn);
+    footerLayout->addWidget(m_updateBtn);
+    footerLayout->addWidget(m_updateStatusLabel);
     footerLayout->addStretch();
     footerLayout->addWidget(closeBtn);
     outer->addWidget(footerBar);
