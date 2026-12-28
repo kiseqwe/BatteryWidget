@@ -14,6 +14,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QIcon>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QSocketNotifier>
@@ -75,6 +76,7 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("BatteryWidget"));
     app.setOrganizationName(QStringLiteral("BatteryWidget"));
+    app.setWindowIcon(QIcon(QStringLiteral(":/icons/tray.svg")));
     app.setQuitOnLastWindowClosed(false);
 
     QLocalServer instanceServer;

@@ -8,6 +8,7 @@
         <file alias="generic.svg">icons/generic.svg</file>
         <file alias="bolt.svg">icons/bolt.svg</file>
         <file alias="tray.svg">icons/tray.svg</file>
+        <file alias="chevron-down.svg">icons/chevron-down.svg</file>
     </qresource>
     <qresource prefix="/qml">
         <file alias="DeviceRing.qml">qml/DeviceRing.qml</file>
