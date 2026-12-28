@@ -87,10 +87,66 @@ QRect DesktopWidgetWindow::targetScreenGeometry() const {
     return QRect(0, 0, 1920, 1080);
 }
 
+QSize DesktopWidgetWindow::targetWorkareaSize() const {
+    if (m_workareaSize.isValid() && m_workareaSize.width() > 0 && m_workareaSize.height() > 0) {
+        return m_workareaSize;
+    }
+    if (QScreen *s = resolveTargetScreen()) {
+        const QSize avail = s->availableGeometry().size();
+        if (avail.isValid() && avail.width() > 0 && avail.height() > 0) {
+            return avail;
+        }
+    }
+    return targetScreenGeometry().size();
+}
+
+void DesktopWidgetWindow::setupWorkareaProbe() {
+    if (m_workareaProbe) {
+        return;
+    }
+    // Invisible, input-transparent all-edge layer surface with exclusiveZone=0 so KWin
+    // reports the exact usable desktop workarea (excluding panels/taskbars on every edge).
+    m_workareaProbe = std::make_unique<QWindow>();
+    m_workareaProbe->setFlags(Qt::FramelessWindowHint | Qt::WindowTransparentForInput);
+    m_workareaProbe->setMask(QRegion());
+    if (auto *probeLayer = LayerShellQt::Window::get(m_workareaProbe.get())) {
+        probeLayer->setLayer(LayerShellQt::Window::LayerBottom);
+        probeLayer->setAnchors(LayerShellQt::Window::Anchors(
+            LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorBottom |
+            LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight));
+        probeLayer->setExclusiveZone(0);
+        probeLayer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
+        probeLayer->setActivateOnShow(false);
+        probeLayer->setDesiredSize(QSize(0, 0));
+        probeLayer->setScope(QStringLiteral("battery-widget-workarea"));
+        if (QScreen *s = resolveTargetScreen()) {
+            probeLayer->setScreen(s);
+        }
+    }
+    connect(m_workareaProbe.get(), &QWindow::widthChanged,
+            this, &DesktopWidgetWindow::updateWorkareaFromProbe);
+    connect(m_workareaProbe.get(), &QWindow::heightChanged,
+            this, &DesktopWidgetWindow::updateWorkareaFromProbe);
+    m_workareaProbe->show();
+}
+
+void DesktopWidgetWindow::updateWorkareaFromProbe() {
+    if (!m_workareaProbe) {
+        return;
+    }
+    const QSize sz = m_workareaProbe->size();
+    if (sz.width() > 0 && sz.height() > 0 && sz != m_workareaSize) {
+        m_workareaSize = sz;
+        applyPositionAndMargins();
+    }
+}
+
 void DesktopWidgetWindow::show() {
-    const QRect geom = targetScreenGeometry();
+    setupWorkareaProbe();
+
+    const QSize area = targetWorkareaSize();
     if (!m_hasSavedPos) {
-        m_x = std::max(16, geom.width() - m_width - 24);
+        m_x = std::max(16, area.width() - m_width - 24);
         m_y = 24;
     }
     m_view->setWidth(m_width);
@@ -103,7 +159,8 @@ void DesktopWidgetWindow::show() {
             layerWin->setLayer(LayerShellQt::Window::LayerBottom);
             layerWin->setAnchors(LayerShellQt::Window::Anchors(
                 LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
-            layerWin->setExclusiveZone(-1);
+            // exclusiveZone=0 respects panels/taskbars (top/left/bottom/right) without reserving space
+            layerWin->setExclusiveZone(0);
             layerWin->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             layerWin->setActivateOnShow(false);
             layerWin->setScope(QStringLiteral("battery-widget"));
@@ -122,6 +179,9 @@ void DesktopWidgetWindow::show() {
 
 void DesktopWidgetWindow::close() {
     hideHoverTooltip();
+    if (m_workareaProbe) {
+        m_workareaProbe->close();
+    }
     if (m_view) {
         m_view->close();
     }
@@ -177,9 +237,9 @@ void DesktopWidgetWindow::updateContentSize(int w, int h) {
 }
 
 void DesktopWidgetWindow::applyPositionAndMargins() {
-    const QRect geom = targetScreenGeometry();
-    const int maxX = std::max(0, geom.width() - m_width);
-    const int maxY = std::max(0, geom.height() - m_height);
+    const QSize area = targetWorkareaSize();
+    const int maxX = std::max(0, area.width() - m_width);
+    const int maxY = std::max(0, area.height() - m_height);
     m_x = std::clamp(m_x, 0, maxX);
     m_y = std::clamp(m_y, 0, maxY);
 
@@ -294,13 +354,13 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
     m_tooltip->adjustSize();
     m_tooltip->winId(); // Ensure QWindow exists for LayerShellQt
 
-    const QRect geom = targetScreenGeometry();
+    const QSize area = targetWorkareaSize();
     const int tipW = m_tooltip->width();
     const int tipH = m_tooltip->height();
 
-    int tipX = std::clamp(m_x + (m_width - tipW) / 2, 8, std::max(8, geom.width() - tipW - 8));
+    int tipX = std::clamp(m_x + (m_width - tipW) / 2, 8, std::max(8, area.width() - tipW - 8));
     int tipY = m_y + m_height + 10;
-    if (tipY + tipH + 8 > geom.height()) {
+    if (tipY + tipH + 8 > area.height()) {
         tipY = std::max(8, m_y - tipH - 10);
     }
 
@@ -309,7 +369,7 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
             layerTip->setLayer(LayerShellQt::Window::LayerOverlay);
             layerTip->setAnchors(LayerShellQt::Window::Anchors(
                 LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorLeft));
-            layerTip->setExclusiveZone(-1);
+            layerTip->setExclusiveZone(0);
             layerTip->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             layerTip->setActivateOnShow(false);
             layerTip->setDesiredSize(m_tooltip->size());

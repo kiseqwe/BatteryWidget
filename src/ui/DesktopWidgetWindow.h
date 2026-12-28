@@ -5,7 +5,9 @@
 #include <QLabel>
 #include <QObject>
 #include <QQuickView>
+#include <QSize>
 #include <QString>
+#include <QWindow>
 #include <memory>
 
 namespace bw {
@@ -33,17 +35,22 @@ signals:
 private:
     void applyPositionAndMargins();
     void updateBlurMask();
+    void setupWorkareaProbe();
+    void updateWorkareaFromProbe();
     QScreen *resolveTargetScreen() const;
     QRect targetScreenGeometry() const;
+    QSize targetWorkareaSize() const;
 
     DeviceManager *m_deviceManager = nullptr;
     std::unique_ptr<QQuickView> m_view;
     std::unique_ptr<QLabel> m_tooltip;
+    std::unique_ptr<QWindow> m_workareaProbe;
 
     int m_x = 24;
     int m_y = 24;
     int m_width = 264;
     int m_height = 106;
+    QSize m_workareaSize;
     QString m_screenName;
     bool m_hasSavedPos = false;
     bool m_layerConfigured = false;
