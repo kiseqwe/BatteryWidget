@@ -42,6 +42,7 @@ private:
     void populateAvailable();
     void buildAppearancePage(QWidget *parent);
     void syncAppearanceControls();
+    void syncAutostartButton();
     void updateAppearance(const AppearanceConfig &cfg);
     static void clearLayout(QLayout *layout);
 
@@ -101,7 +102,8 @@ private:
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityValueLabel = nullptr;
 
-    // Footer auto-updater
+    // Footer controls
+    QPushButton *m_autostartBtn = nullptr;
     AppUpdater *m_updater = nullptr;
     QPushButton *m_updateBtn = nullptr;
     QLabel *m_updateStatusLabel = nullptr;

@@ -1,5 +1,7 @@
 #include "core/AppUpdater.h"
 
+#include "core/AutostartManager.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -320,10 +322,10 @@ void AppUpdater::launchConfigure() {
 }
 
 void AppUpdater::finalizeAndRestart() {
-    // Refresh autostart desktop entry atomically if user has autostart enabled
+    // Refresh autostart desktop entry atomically only if autostart is currently enabled
     const QString desktopSrc = m_installPrefix + QStringLiteral("/share/applications/battery-widget.desktop");
-    const QString autostartDst = QDir::homePath() + QStringLiteral("/.config/autostart/battery-widget.desktop");
-    if (QFile::exists(desktopSrc) && QFile::exists(autostartDst)) {
+    const QString autostartDst = AutostartManager::autostartFilePath();
+    if (QFile::exists(desktopSrc) && AutostartManager::isEnabled(autostartDst)) {
         QFile in(desktopSrc);
         if (in.open(QIODevice::ReadOnly)) {
             QSaveFile out(autostartDst);

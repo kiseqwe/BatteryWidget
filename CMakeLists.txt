@@ -14,6 +14,8 @@ find_package(KF6WindowSystem REQUIRED)
 add_library(battery_core STATIC
     src/core/AppUpdater.h
     src/core/AppUpdater.cpp
+    src/core/AutostartManager.h
+    src/core/AutostartManager.cpp
     src/core/DeviceTypes.h
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp

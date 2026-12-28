@@ -1,5 +1,6 @@
 #include "ui/AddDeviceDialog.h"
 
+#include "core/AutostartManager.h"
 #include "core/ProfileRegistry.h"
 #include "core/WebHubLauncher.h"
 #include "providers/UsbWiredProvider.h"
@@ -559,6 +560,23 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
         QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
     });
 
+    m_autostartBtn = new QPushButton(footerBar);
+    m_autostartBtn->setObjectName(QStringLiteral("filterChip"));
+    m_autostartBtn->setCheckable(true);
+    m_autostartBtn->setCursor(Qt::PointingHandCursor);
+    m_autostartBtn->setToolTip(
+        QStringLiteral("Автоматично запускати BatteryWidget при вході в систему (%1)")
+            .arg(AutostartManager::autostartFilePath()));
+    connect(m_autostartBtn, &QPushButton::toggled, this, [this](bool checked) {
+        if (!AutostartManager::setEnabled(checked)) {
+            syncAutostartButton();
+            return;
+        }
+        m_autostartBtn->setText(checked ? QStringLiteral("Автозапуск: Увімк")
+                                        : QStringLiteral("Автозапуск: Вимк"));
+    });
+    syncAutostartButton();
+
     m_updater = new AppUpdater(this);
     m_updateBtn = new QPushButton(QStringLiteral("Оновити програму"), footerBar);
     m_updateBtn->setObjectName(QStringLiteral("ghostBtn"));
@@ -600,6 +618,7 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
     connect(closeBtn, &QPushButton::clicked, this, &QDialog::accept);
 
     footerLayout->addWidget(profilesBtn);
+    footerLayout->addWidget(m_autostartBtn);
     footerLayout->addWidget(m_updateBtn);
     footerLayout->addWidget(m_updateStatusLabel);
     footerLayout->addStretch();
@@ -1284,7 +1303,19 @@ void AddDeviceDialog::clearLayout(QLayout *layout) {
     }
 }
 
+void AddDeviceDialog::syncAutostartButton() {
+    if (!m_autostartBtn) {
+        return;
+    }
+    const bool enabled = AutostartManager::isEnabled();
+    QSignalBlocker blocker(m_autostartBtn);
+    m_autostartBtn->setChecked(enabled);
+    m_autostartBtn->setText(enabled ? QStringLiteral("Автозапуск: Увімк")
+                                    : QStringLiteral("Автозапуск: Вимк"));
+}
+
 void AddDeviceDialog::refreshLists() {
+    syncAutostartButton();
     m_discoveryInFlight = true;
     m_lastHardware = m_deviceManager ? m_deviceManager->enumerateAllUsbAndHid() : QList<SystemHardwareDevice>{};
     updateTabCounters();
