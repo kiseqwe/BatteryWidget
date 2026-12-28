@@ -80,6 +80,8 @@ public:
     QList<DeviceConfig> trackedDevices() const;
     std::optional<DeviceConfig> findTrackedDevice(const QString &deviceId) const;
     AppConfig currentConfig() const;
+    AppearanceConfig appearance() const;
+    void setAppearance(const AppearanceConfig &appearance);
     bool minimalMode() const;
     Q_INVOKABLE void setMinimalMode(bool minimal);
     bool anyCharging() const;
@@ -93,6 +95,7 @@ signals:
     void countChanged();
     void traySummaryChanged();
     void minimalModeChanged();
+    void appearanceChanged();
     void anyChargingChanged();
     void discoveryReady(const QList<bw::DiscoveredDevice> &devices);
     void hubLaunchFailed(const QString &message);

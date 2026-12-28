@@ -4,36 +4,226 @@
 #include "core/WebHubLauncher.h"
 #include "providers/UsbWiredProvider.h"
 
+#include <QColorDialog>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFrame>
 #include <QGridLayout>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
+#include <QLinearGradient>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPointer>
 #include <QRegularExpression>
 #include <QScrollArea>
 #include <QSet>
+#include <QSvgRenderer>
 #include <QTimer>
 #include <QUrl>
+#include <algorithm>
+#include <cmath>
 
 namespace bw {
 
 namespace {
 
-QIcon iconForType(IconType type) {
-    return QIcon(QStringLiteral(":/icons/%1.svg").arg(iconTypeToString(type)));
+QPixmap renderTintedSvg(const QString &iconName, const QColor &tint, int px) {
+    QFile f(QStringLiteral(":/icons/%1.svg").arg(iconName));
+    if (!f.open(QIODevice::ReadOnly)) {
+        f.setFileName(QStringLiteral(":/icons/generic.svg"));
+        if (!f.open(QIODevice::ReadOnly)) {
+            return {};
+        }
+    }
+    QString svg = QString::fromUtf8(f.readAll());
+    svg.replace(QRegularExpression(QStringLiteral("#ffffff"), QRegularExpression::CaseInsensitiveOption),
+                tint.name(QColor::HexRgb));
+    if (tint.lightnessF() < 0.45f) {
+        svg.replace(QRegularExpression(QStringLiteral("#5b6677"), QRegularExpression::CaseInsensitiveOption),
+                    QStringLiteral("#e2e7ee"));
+    }
+    QImage img(px * 2, px * 2, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QSvgRenderer renderer(svg.toUtf8());
+    if (renderer.isValid()) {
+        QPainter p(&img);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        renderer.render(&p, QRectF(0, 0, img.width(), img.height()));
+    }
+    img.setDevicePixelRatio(2.0);
+    return QPixmap::fromImage(img);
 }
 
-QLabel *createDeviceIconBadge(IconType type, QWidget *parent) {
+QIcon iconForType(IconType type, bool darkInk = false) {
+    if (!darkInk) {
+        return QIcon(QStringLiteral(":/icons/%1.svg").arg(iconTypeToString(type)));
+    }
+    return QIcon(renderTintedSvg(iconTypeToString(type), QColor(0x1d, 0x23, 0x2b), 18));
+}
+
+QLabel *createDeviceIconBadge(IconType type, bool darkInk, QWidget *parent) {
     auto *badge = new QLabel(parent);
     badge->setObjectName(QStringLiteral("iconBadge"));
     badge->setFixedSize(36, 36);
     badge->setAlignment(Qt::AlignCenter);
-    badge->setPixmap(iconForType(type).pixmap(18, 18));
+    badge->setPixmap(renderTintedSvg(iconTypeToString(type),
+                                     darkInk ? QColor(0x1d, 0x23, 0x2b) : QColor(0xff, 0xff, 0xff),
+                                     18));
     return badge;
 }
+
+QIcon makeGradientDotIcon(const QColor &c1, const QColor &c2) {
+    QImage img(28, 28, QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    QLinearGradient g(2, 2, 26, 26);
+    g.setColorAt(0.0, c1);
+    g.setColorAt(1.0, c2);
+    p.setBrush(g);
+    p.setPen(QPen(QColor(255, 255, 255, 70), 1.5));
+    p.drawEllipse(QRectF(2.5, 2.5, 23.0, 23.0));
+    p.end();
+    img.setDevicePixelRatio(2.0);
+    return QIcon(QPixmap::fromImage(img));
+}
+
+QIcon makeSolidDotIcon(const QColor &c) {
+    return makeGradientDotIcon(c, c);
+}
+
+class AppearancePreviewWidget : public QWidget {
+public:
+    explicit AppearancePreviewWidget(ThemeEngine *engine, QWidget *parent = nullptr)
+        : QWidget(parent), m_engine(engine) {
+        setFixedHeight(98);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+protected:
+    void paintEvent(QPaintEvent *) override {
+        if (!m_engine) {
+            return;
+        }
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+        const QRectF outerRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
+        QPainterPath outerClip;
+        outerClip.addRoundedRect(outerRect, 10, 10);
+        p.save();
+        p.setClipPath(outerClip);
+
+        // Backdrop simulating dark or light desktop wallpaper
+        QLinearGradient bgGrad(outerRect.topLeft(), outerRect.bottomRight());
+        if (m_engine->isLight()) {
+            bgGrad.setColorAt(0.0, QColor(0xdc, 0xe3, 0xec));
+            bgGrad.setColorAt(1.0, QColor(0xc8, 0xd2, 0xe0));
+        } else {
+            bgGrad.setColorAt(0.0, QColor(0x10, 0x13, 0x17));
+            bgGrad.setColorAt(1.0, QColor(0x1b, 0x20, 0x26));
+        }
+        p.fillRect(outerRect, bgGrad);
+
+        // Subtle wallpaper-inspired dot grid so glass translucency is visible
+        p.setPen(Qt::NoPen);
+        p.setBrush(m_engine->isLight() ? QColor(30, 40, 55, 22) : QColor(255, 255, 255, 22));
+        for (int gx = 14; gx < width(); gx += 16) {
+            for (int gy = 12; gy < height(); gy += 16) {
+                p.drawEllipse(QPointF(gx, gy), 1.1, 1.1);
+            }
+        }
+
+        // Miniature widget capsule centered
+        const QRectF cardRect((width() - 224.0) / 2.0, (height() - 82.0) / 2.0, 224.0, 82.0);
+        QPainterPath cardPath;
+        cardPath.addRoundedRect(cardRect, 14.0, 14.0);
+
+        QColor surf = m_engine->surfaceColor();
+        surf.setAlphaF(static_cast<float>(m_engine->glassOpacity()));
+        p.fillPath(cardPath, surf);
+
+        // Ambient gradient wash
+        if (m_engine->borderGradientEnabled() && m_engine->ambientTintOpacity() > 0.002) {
+            QLinearGradient wash(cardRect.topLeft(), cardRect.topRight());
+            QColor w1 = m_engine->borderColor1();
+            w1.setAlphaF(static_cast<float>(m_engine->ambientTintOpacity()));
+            QColor w2 = m_engine->borderColor2();
+            w2.setAlphaF(static_cast<float>(m_engine->ambientTintOpacity()));
+            wash.setColorAt(0.0, w1);
+            wash.setColorAt(1.0, w2);
+            p.fillPath(cardPath, wash);
+        }
+
+        // Neutral base hairline
+        p.setPen(QPen(m_engine->neutralBorderColor(), 1.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawPath(cardPath);
+
+        // Gradient border stroke
+        if (m_engine->borderGradientEnabled()) {
+            QLinearGradient bGrad(cardRect.topLeft(), cardRect.bottomRight());
+            QColor c1 = m_engine->borderColor1();
+            c1.setAlphaF(static_cast<float>(m_engine->borderOpacity()));
+            QColor c2 = m_engine->borderColor2();
+            c2.setAlphaF(static_cast<float>(m_engine->borderOpacity()));
+            bGrad.setColorAt(0.0, c1);
+            bGrad.setColorAt(1.0, c2);
+            QPen bPen(QBrush(bGrad), m_engine->borderWidth());
+            bPen.setJoinStyle(Qt::RoundJoin);
+            p.setPen(bPen);
+            const double inset = m_engine->borderWidth() * 0.5;
+            p.drawRoundedRect(cardRect.adjusted(inset, inset, -inset, -inset), 13.5, 13.5);
+        }
+
+        const QColor iconTint(QStringLiteral("#") + m_engine->iconTintHex());
+        auto drawMiniSlot = [&](double cx, const QString &icon, const QString &label, bool wired) {
+            const double cy = cardRect.top() + 33.0;
+            const double r = 19.0;
+            p.setPen(QPen(m_engine->ringTrackColor(), 3.2));
+            p.setBrush(Qt::NoBrush);
+            p.drawEllipse(QPointF(cx, cy), r, r);
+
+            if (wired) {
+                QColor wc = m_engine->ringWiredColor();
+                wc.setAlphaF(m_engine->isLight() ? 0.55f : 0.42f);
+                p.setPen(QPen(wc, 3.0));
+                p.drawEllipse(QPointF(cx, cy), r, r);
+            } else {
+                QPen arcPen(m_engine->chargingColor(), 3.2, Qt::SolidLine, Qt::RoundCap);
+                p.setPen(arcPen);
+                p.drawArc(QRectF(cx - r, cy - r, r * 2, r * 2), 90 * 16, -static_cast<int>(0.85 * 360 * 16));
+            }
+
+            const QPixmap pm = renderTintedSvg(icon, iconTint, 16);
+            p.drawPixmap(QPointF(cx - 8.0, cy - 8.0), pm);
+
+            QFont f = font();
+            f.setPixelSize(10);
+            f.setWeight(QFont::Medium);
+            p.setFont(f);
+            p.setPen(wired ? m_engine->fgPrimary() : m_engine->chargingTextColor());
+            p.drawText(QRectF(cx - 26.0, cardRect.top() + 56.0, 52.0, 16.0), Qt::AlignCenter, label);
+        };
+
+        drawMiniSlot(cardRect.left() + 44.0, QStringLiteral("mouse"), QStringLiteral("95%"), false);
+        drawMiniSlot(cardRect.left() + 112.0, QStringLiteral("keyboard"), QStringLiteral("USB"), true);
+        drawMiniSlot(cardRect.left() + 180.0, QStringLiteral("webcam"), QStringLiteral("USB"), true);
+
+        p.restore();
+
+        p.setPen(QPen(m_engine->isLight() ? QColor(0xc8, 0xd0, 0xda) : QColor(0x2f, 0x34, 0x3a), 1.0));
+        p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(outerRect, 10, 10);
+    }
+
+private:
+    ThemeEngine *m_engine = nullptr;
+};
 
 QLabel *createPill(const QString &text, const QString &variant, QWidget *parent) {
     auto *lbl = new QLabel(text, parent);
@@ -43,17 +233,17 @@ QLabel *createPill(const QString &text, const QString &variant, QWidget *parent)
     return lbl;
 }
 
-QComboBox *createIconCombo(IconType selected, QWidget *parent) {
+QComboBox *createIconCombo(IconType selected, bool darkInk, QWidget *parent) {
     auto *cb = new QComboBox(parent);
     cb->setIconSize(QSize(15, 15));
-    cb->addItem(iconForType(IconType::Mouse), QStringLiteral("Миша"), static_cast<int>(IconType::Mouse));
-    cb->addItem(iconForType(IconType::Keyboard), QStringLiteral("Клавіатура"), static_cast<int>(IconType::Keyboard));
-    cb->addItem(iconForType(IconType::Headphones), QStringLiteral("Навушники"), static_cast<int>(IconType::Headphones));
-    cb->addItem(iconForType(IconType::Microphone), QStringLiteral("Мікрофон"), static_cast<int>(IconType::Microphone));
-    cb->addItem(iconForType(IconType::Webcam), QStringLiteral("Вебкамера"), static_cast<int>(IconType::Webcam));
-    cb->addItem(iconForType(IconType::Gamepad), QStringLiteral("Геймпад"), static_cast<int>(IconType::Gamepad));
-    cb->addItem(iconForType(IconType::Laptop), QStringLiteral("Ноутбук"), static_cast<int>(IconType::Laptop));
-    cb->addItem(iconForType(IconType::Generic), QStringLiteral("Інше"), static_cast<int>(IconType::Generic));
+    cb->addItem(iconForType(IconType::Mouse, darkInk), QStringLiteral("Миша"), static_cast<int>(IconType::Mouse));
+    cb->addItem(iconForType(IconType::Keyboard, darkInk), QStringLiteral("Клавіатура"), static_cast<int>(IconType::Keyboard));
+    cb->addItem(iconForType(IconType::Headphones, darkInk), QStringLiteral("Навушники"), static_cast<int>(IconType::Headphones));
+    cb->addItem(iconForType(IconType::Microphone, darkInk), QStringLiteral("Мікрофон"), static_cast<int>(IconType::Microphone));
+    cb->addItem(iconForType(IconType::Webcam, darkInk), QStringLiteral("Вебкамера"), static_cast<int>(IconType::Webcam));
+    cb->addItem(iconForType(IconType::Gamepad, darkInk), QStringLiteral("Геймпад"), static_cast<int>(IconType::Gamepad));
+    cb->addItem(iconForType(IconType::Laptop, darkInk), QStringLiteral("Ноутбук"), static_cast<int>(IconType::Laptop));
+    cb->addItem(iconForType(IconType::Generic, darkInk), QStringLiteral("Інше"), static_cast<int>(IconType::Generic));
     const int idx = cb->findData(static_cast<int>(selected));
     if (idx >= 0) {
         cb->setCurrentIndex(idx);
@@ -112,12 +302,15 @@ struct AvailableItem {
 
 } // namespace
 
-AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
-    : QDialog(parent), m_deviceManager(deviceManager) {
-    setWindowTitle(QStringLiteral("Керування девайсами — BatteryWidget"));
+AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
+                                 ThemeEngine *themeEngine,
+                                 QWidget *parent)
+    : QDialog(parent), m_deviceManager(deviceManager), m_themeEngine(themeEngine) {
+    setWindowTitle(QStringLiteral("Налаштування — BatteryWidget"));
     setWindowIcon(QIcon(QStringLiteral(":/icons/app-icon-128.png")));
-    setMinimumSize(660, 520);
-    resize(740, 610);
+    setMinimumSize(680, 560);
+    resize(760, 660);
+    m_dialogIsLight = m_themeEngine && m_themeEngine->isLight();
     applyThemeStyle();
 
     auto *outer = new QVBoxLayout(this);
@@ -133,9 +326,9 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
 
     auto *titleCol = new QVBoxLayout();
     titleCol->setSpacing(2);
-    auto *titleLbl = new QLabel(QStringLiteral("Керування девайсами"), headerBar);
+    auto *titleLbl = new QLabel(QStringLiteral("Налаштування BatteryWidget"), headerBar);
     titleLbl->setObjectName(QStringLiteral("dialogTitle"));
-    auto *subLbl = new QLabel(QStringLiteral("Пристрої на віджеті та веб-хаби, що відкриваються у Chrome"), headerBar);
+    auto *subLbl = new QLabel(QStringLiteral("Девайси, веб-хаби Chrome та оформлення віджета"), headerBar);
     subLbl->setObjectName(QStringLiteral("dialogSubtitle"));
     titleCol->addWidget(titleLbl);
     titleCol->addWidget(subLbl);
@@ -153,18 +346,25 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     m_myDevicesTabBtn->setCheckable(true);
     m_myDevicesTabBtn->setCursor(Qt::PointingHandCursor);
 
-    m_addDeviceTabBtn = new QPushButton(QStringLiteral("Додати девайс"), tabPill);
+    m_addDeviceTabBtn = new QPushButton(QStringLiteral("Додати"), tabPill);
     m_addDeviceTabBtn->setObjectName(QStringLiteral("segTabBtn"));
     m_addDeviceTabBtn->setCheckable(true);
     m_addDeviceTabBtn->setCursor(Qt::PointingHandCursor);
+
+    m_appearanceTabBtn = new QPushButton(QStringLiteral("Вигляд"), tabPill);
+    m_appearanceTabBtn->setObjectName(QStringLiteral("segTabBtn"));
+    m_appearanceTabBtn->setCheckable(true);
+    m_appearanceTabBtn->setCursor(Qt::PointingHandCursor);
 
     auto *tabGroup = new QButtonGroup(this);
     tabGroup->setExclusive(true);
     tabGroup->addButton(m_myDevicesTabBtn, 0);
     tabGroup->addButton(m_addDeviceTabBtn, 1);
+    tabGroup->addButton(m_appearanceTabBtn, 2);
 
     tabRow->addWidget(m_myDevicesTabBtn);
     tabRow->addWidget(m_addDeviceTabBtn);
+    tabRow->addWidget(m_appearanceTabBtn);
     headerLayout->addWidget(tabPill, 0, Qt::AlignVCenter);
 
     outer->addWidget(headerBar);
@@ -290,7 +490,7 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     mRow1->setSpacing(8);
     m_manualNameEdit = new QLineEdit(m_manualFormContainer);
     m_manualNameEdit->setPlaceholderText(QStringLiteral("Назва (напр. Magger 68HE)"));
-    m_manualIconCombo = createIconCombo(IconType::Keyboard, m_manualFormContainer);
+    m_manualIconCombo = createIconCombo(IconType::Keyboard, m_dialogIsLight, m_manualFormContainer);
     m_manualVidPidEdit = new QLineEdit(m_manualFormContainer);
     m_manualVidPidEdit->setPlaceholderText(QStringLiteral("VID:PID (необов'язково)"));
     m_manualVidPidEdit->setMaximumWidth(175);
@@ -319,6 +519,12 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     addPageLayout->addWidget(manualCard);
 
     m_stack->addWidget(addPage);
+
+    // === PAGE 2: APPEARANCE ===
+    auto *appearPage = new QWidget(m_stack);
+    buildAppearancePage(appearPage);
+    m_stack->addWidget(appearPage);
+
     outer->addWidget(m_stack, 1);
 
     // ── Footer Bar ──────────────────────────────────────────────────────────
@@ -440,12 +646,243 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
                     populateTracked();
                 }
             });
+    if (m_themeEngine) {
+        connect(m_themeEngine, &ThemeEngine::themeChanged, this, [this]() {
+            const bool nowLight = m_themeEngine->isLight();
+            if (nowLight != m_dialogIsLight) {
+                m_dialogIsLight = nowLight;
+                applyThemeStyle();
+                populateTracked();
+                populateAvailable();
+            }
+            syncAppearanceControls();
+            if (m_previewWidget) {
+                m_previewWidget->update();
+            }
+        });
+    }
 
+    syncAppearanceControls();
     switchTab(0);
     refreshLists();
 }
 
+void AddDeviceDialog::openTab(int index) {
+    switchTab(index);
+}
+
 void AddDeviceDialog::applyThemeStyle() {
+    if (m_dialogIsLight) {
+        setStyleSheet(QStringLiteral(R"(
+            QDialog, QWidget {
+                font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+            }
+            QDialog {
+                background-color: #f2f4f7;
+                color: #1b2027;
+                font-size: 12px;
+            }
+            QWidget#headerBar, QWidget#footerBar {
+                background-color: #e9edf2;
+            }
+            QLabel#dialogTitle { color: #1b2027; font-size: 14px; font-weight: 600; }
+            QLabel#dialogSubtitle, QLabel#sectionHint, QLabel#cardSubtitle { color: #57606a; font-size: 11px; }
+            QLabel#fieldLabel { color: #424a53; font-size: 11px; }
+            QLabel#cardTitle { color: #1b2027; font-size: 12px; font-weight: 600; }
+            QLabel#warnText { color: #9a6700; font-size: 11px; }
+            QFrame#hairline { background-color: #d0d7de; border: none; }
+            QFrame#tabContainer {
+                background-color: #dde3ea;
+                border: 1px solid #c9d1da;
+                border-radius: 8px;
+            }
+            QPushButton#segTabBtn {
+                background-color: transparent;
+                color: #4b5563;
+                border: 1px solid transparent;
+                border-radius: 6px;
+                padding: 6px 12px;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            QPushButton#segTabBtn:hover { color: #111827; }
+            QPushButton#segTabBtn:checked {
+                background-color: #ffffff;
+                border: 1px solid #c2cbd5;
+                color: #1b2027;
+                font-weight: 600;
+            }
+            QPushButton#filterChip {
+                background-color: #eef1f5;
+                color: #424a53;
+                border: 1px solid #cfd7e0;
+                border-radius: 6px;
+                padding: 5px 12px;
+                font-size: 11px;
+            }
+            QPushButton#filterChip:hover { color: #1b2027; border-color: #9aa5b1; }
+            QPushButton#filterChip:checked {
+                background-color: #252a30;
+                border-color: #252a30;
+                color: #fcfcfc;
+                font-weight: 600;
+            }
+            QScrollArea#cleanScroll, QWidget#scrollContent {
+                background-color: transparent;
+                border: none;
+            }
+            QFrame#deviceCard, QFrame#manualCard {
+                background-color: #ffffff;
+                border: 1px solid #d5dce4;
+                border-radius: 10px;
+            }
+            QFrame#deviceCard:hover {
+                border-color: #b4beca;
+            }
+            QLabel#iconBadge {
+                background-color: #eef2f6;
+                border: 1px solid #d5dce4;
+                border-radius: 8px;
+            }
+            QLabel#pillBadge {
+                border-radius: 5px;
+                padding: 2px 7px;
+                font-size: 10px;
+                font-weight: 500;
+            }
+            QLabel#pillBadge[pillVariant="ok"] {
+                background-color: #e3f5ea;
+                border: 1px solid #9ad3b0;
+                color: #166534;
+            }
+            QLabel#pillBadge[pillVariant="neutral"] {
+                background-color: #eef1f5;
+                border: 1px solid #d0d7de;
+                color: #424a53;
+            }
+            QLabel#pillBadge[pillVariant="warn"] {
+                background-color: #fef3d6;
+                border: 1px solid #e5c068;
+                color: #8a5a00;
+            }
+            QLabel#pillBadge[pillVariant="muted"] {
+                background-color: #f3f5f8;
+                border: 1px solid #d8dee6;
+                color: #6b7280;
+            }
+            QLineEdit, QComboBox {
+                background-color: #f8fafc;
+                color: #1b2027;
+                border: 1px solid #c9d1da;
+                border-radius: 6px;
+                padding: 6px 9px;
+                font-size: 12px;
+                selection-background-color: #252a30;
+                selection-color: #ffffff;
+            }
+            QLineEdit:focus, QComboBox:focus { border-color: #4b5563; background-color: #ffffff; }
+            QComboBox::drop-down { border: none; width: 22px; }
+            QComboBox::down-arrow { image: url(:/icons/chevron-down.svg); width: 10px; height: 10px; }
+            QComboBox QAbstractItemView {
+                background-color: #ffffff;
+                color: #1b2027;
+                border: 1px solid #c9d1da;
+                selection-background-color: #e6ebf1;
+                selection-color: #1b2027;
+                outline: 0;
+            }
+            QPushButton#primaryBtn {
+                background-color: #252a30;
+                color: #fcfcfc;
+                border: 1px solid #252a30;
+                border-radius: 6px;
+                padding: 6px 14px;
+                font-size: 12px;
+                font-weight: 600;
+            }
+            QPushButton#primaryBtn:hover { background-color: #363c44; }
+            QPushButton#secondaryBtn {
+                background-color: #f3f5f8;
+                color: #1b2027;
+                border: 1px solid #c9d1da;
+                border-radius: 6px;
+                padding: 6px 12px;
+                font-size: 12px;
+            }
+            QPushButton#secondaryBtn:hover { background-color: #e6ebf1; border-color: #aeb8c4; }
+            QPushButton#ghostBtn {
+                background-color: transparent;
+                color: #4b5563;
+                border: 1px solid transparent;
+                border-radius: 6px;
+                padding: 6px 10px;
+                font-size: 12px;
+            }
+            QPushButton#ghostBtn:hover { background-color: #e6ebf1; color: #1b2027; }
+            QPushButton#dangerBtn {
+                background-color: transparent;
+                color: #c83a3a;
+                border: 1px solid #e6b8b8;
+                border-radius: 6px;
+                padding: 6px 12px;
+                font-size: 12px;
+            }
+            QPushButton#dangerBtn:hover { background-color: #fdeaea; border-color: #d97777; }
+            QPushButton#collapseToggleBtn {
+                background-color: transparent;
+                color: #424a53;
+                border: none;
+                text-align: left;
+                padding: 2px 0;
+                font-size: 12px;
+                font-weight: 500;
+            }
+            QPushButton#collapseToggleBtn:hover { color: #1b2027; }
+            QPushButton#presetBtn {
+                background-color: #f6f8fa;
+                color: #24292f;
+                border: 1px solid #d0d7de;
+                border-radius: 7px;
+                padding: 6px 10px;
+                font-size: 11px;
+                text-align: left;
+            }
+            QPushButton#presetBtn:hover { border-color: #8c959f; background-color: #eef2f6; }
+            QPushButton#presetBtn:checked {
+                background-color: #e5ebf2;
+                border: 1.5px solid #252a30;
+                font-weight: 600;
+            }
+            QSlider::groove:horizontal {
+                height: 5px;
+                background: #d5dce4;
+                border-radius: 2px;
+            }
+            QSlider::sub-page:horizontal {
+                background: #4b5563;
+                border-radius: 2px;
+            }
+            QSlider::handle:horizontal {
+                background: #252a30;
+                border: 2px solid #ffffff;
+                width: 12px;
+                height: 12px;
+                margin: -5px 0;
+                border-radius: 6px;
+            }
+            QScrollBar:vertical { background: transparent; width: 7px; margin: 2px 0; }
+            QScrollBar::handle:vertical { background: #c2cbd5; border-radius: 3px; min-height: 28px; }
+            QScrollBar::handle:vertical:hover { background: #9aa5b1; }
+            QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+            QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical { background: transparent; height: 0px; }
+            QScrollBar:horizontal { background: transparent; height: 7px; margin: 0 2px; }
+            QScrollBar::handle:horizontal { background: #c2cbd5; border-radius: 3px; min-width: 28px; }
+            QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal,
+            QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal { background: transparent; width: 0px; }
+        )"));
+        return;
+    }
+
     // Unified with KDE Plasma Breeze Dark monochrome graphite palette (kdeglobals)
     setStyleSheet(QStringLiteral(R"(
         QDialog, QWidget {
@@ -687,6 +1124,44 @@ void AddDeviceDialog::applyThemeStyle() {
         QPushButton#collapseToggleBtn:hover {
             color: #fcfcfc;
         }
+        QPushButton#presetBtn {
+            background-color: #1c1f22;
+            color: #d4dae0;
+            border: 1px solid #32373d;
+            border-radius: 7px;
+            padding: 6px 10px;
+            font-size: 11px;
+            text-align: left;
+        }
+        QPushButton#presetBtn:hover {
+            border-color: #555c66;
+            background-color: #24282d;
+            color: #fcfcfc;
+        }
+        QPushButton#presetBtn:checked {
+            background-color: #2f343a;
+            border: 1.5px solid #8a94a0;
+            color: #fcfcfc;
+            font-weight: 600;
+        }
+        QSlider::groove:horizontal {
+            height: 5px;
+            background: #141618;
+            border: 1px solid #32373d;
+            border-radius: 3px;
+        }
+        QSlider::sub-page:horizontal {
+            background: #62b87e;
+            border-radius: 3px;
+        }
+        QSlider::handle:horizontal {
+            background: #e2e7ee;
+            border: 2px solid #202326;
+            width: 12px;
+            height: 12px;
+            margin: -5px 0;
+            border-radius: 6px;
+        }
         QScrollBar:vertical {
             background: transparent;
             width: 7px;
@@ -730,10 +1205,14 @@ void AddDeviceDialog::switchTab(int index) {
     if (!m_stack) {
         return;
     }
-    const int clamped = (index == 1) ? 1 : 0;
+    const int clamped = std::clamp(index, 0, 2);
     m_stack->setCurrentIndex(clamped);
     if (m_myDevicesTabBtn) m_myDevicesTabBtn->setChecked(clamped == 0);
     if (m_addDeviceTabBtn) m_addDeviceTabBtn->setChecked(clamped == 1);
+    if (m_appearanceTabBtn) m_appearanceTabBtn->setChecked(clamped == 2);
+    if (clamped == 2) {
+        syncAppearanceControls();
+    }
 }
 
 void AddDeviceDialog::updateTabCounters() {
@@ -819,7 +1298,7 @@ void AddDeviceDialog::populateTracked() {
         auto *topRow = new QHBoxLayout();
         topRow->setSpacing(12);
 
-        topRow->addWidget(createDeviceIconBadge(dc.icon, card), 0, Qt::AlignVCenter);
+        topRow->addWidget(createDeviceIconBadge(dc.icon, m_dialogIsLight, card), 0, Qt::AlignVCenter);
 
         auto *infoCol = new QVBoxLayout();
         infoCol->setSpacing(4);
@@ -911,7 +1390,7 @@ void AddDeviceDialog::populateTracked() {
 
             auto *lblIcon = new QLabel(QStringLiteral("Іконка"), card);
             lblIcon->setObjectName(QStringLiteral("fieldLabel"));
-            auto *iconCombo = createIconCombo(dc.icon, card);
+            auto *iconCombo = createIconCombo(dc.icon, m_dialogIsLight, card);
 
             auto *lblHub = new QLabel(QStringLiteral("Веб-хаб (Chrome)"), card);
             lblHub->setObjectName(QStringLiteral("fieldLabel"));
@@ -1147,7 +1626,7 @@ void AddDeviceDialog::populateAvailable() {
 
         auto *topRow = new QHBoxLayout();
         topRow->setSpacing(12);
-        topRow->addWidget(createDeviceIconBadge(item.icon, card), 0, Qt::AlignVCenter);
+        topRow->addWidget(createDeviceIconBadge(item.icon, m_dialogIsLight, card), 0, Qt::AlignVCenter);
 
         auto *infoCol = new QVBoxLayout();
         infoCol->setSpacing(3);
@@ -1219,7 +1698,7 @@ void AddDeviceDialog::populateAvailable() {
 
             auto *lblIcon = new QLabel(QStringLiteral("Іконка"), card);
             lblIcon->setObjectName(QStringLiteral("fieldLabel"));
-            auto *iconCombo = createIconCombo(item.icon, card);
+            auto *iconCombo = createIconCombo(item.icon, m_dialogIsLight, card);
 
             auto *lblHub = new QLabel(QStringLiteral("Веб-хаб (Chrome, необов'язково)"), card);
             lblHub->setObjectName(QStringLiteral("fieldLabel"));
@@ -1290,6 +1769,390 @@ void AddDeviceDialog::populateAvailable() {
             });
         }
     }
+}
+
+void AddDeviceDialog::buildAppearancePage(QWidget *parent) {
+    auto *pageOuter = new QVBoxLayout(parent);
+    pageOuter->setContentsMargins(20, 14, 20, 12);
+    pageOuter->setSpacing(0);
+
+    auto *scroll = new QScrollArea(parent);
+    scroll->setObjectName(QStringLiteral("cleanScroll"));
+    scroll->setWidgetResizable(true);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    scroll->setFrameShape(QFrame::NoFrame);
+
+    auto *container = new QWidget(scroll);
+    container->setObjectName(QStringLiteral("scrollContent"));
+    auto *vbox = new QVBoxLayout(container);
+    vbox->setContentsMargins(0, 2, 4, 4);
+    vbox->setSpacing(10);
+    vbox->setAlignment(Qt::AlignTop);
+
+    // 1. Live preview strip
+    m_previewWidget = new AppearancePreviewWidget(m_themeEngine, container);
+    vbox->addWidget(m_previewWidget);
+
+    // 2. Theme card (System / Wallpaper / Dark / Light)
+    auto *themeCard = new QFrame(container);
+    themeCard->setObjectName(QStringLiteral("deviceCard"));
+    auto *themeLay = new QVBoxLayout(themeCard);
+    themeLay->setContentsMargins(14, 10, 14, 10);
+    themeLay->setSpacing(7);
+
+    auto *themeHdrRow = new QHBoxLayout();
+    auto *themeTitle = new QLabel(QStringLiteral("Тема оформлення"), themeCard);
+    themeTitle->setObjectName(QStringLiteral("cardTitle"));
+    auto *refreshEnvBtn = new QPushButton(QStringLiteral("Оновити зі шпалер / системи"), themeCard);
+    refreshEnvBtn->setObjectName(QStringLiteral("ghostBtn"));
+    refreshEnvBtn->setCursor(Qt::PointingHandCursor);
+    connect(refreshEnvBtn, &QPushButton::clicked, this, [this]() {
+        if (m_themeEngine) {
+            m_themeEngine->refreshFromEnvironment();
+        }
+    });
+    themeHdrRow->addWidget(themeTitle);
+    themeHdrRow->addStretch();
+    themeHdrRow->addWidget(refreshEnvBtn);
+    themeLay->addLayout(themeHdrRow);
+
+    auto *themeBtnRow = new QHBoxLayout();
+    themeBtnRow->setSpacing(6);
+    const QList<QPair<QString, QString>> themeChoices = {
+        {QStringLiteral("system"),    QStringLiteral("Система")},
+        {QStringLiteral("wallpaper"), QStringLiteral("Під шпалери")},
+        {QStringLiteral("dark"),      QStringLiteral("Темна")},
+        {QStringLiteral("light"),     QStringLiteral("Світла")},
+    };
+    for (const auto &[key, label] : themeChoices) {
+        auto *btn = new QPushButton(label, themeCard);
+        btn->setObjectName(QStringLiteral("filterChip"));
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, key]() {
+            AppearanceConfig cfg = m_deviceManager->appearance();
+            cfg.themeMode = key;
+            if (key == QLatin1String("wallpaper") && cfg.gradientSource == QLatin1String("preset")) {
+                cfg.gradientSource = QStringLiteral("wallpaper");
+            }
+            updateAppearance(cfg);
+        });
+        m_themeButtons.insert(key, btn);
+        themeBtnRow->addWidget(btn);
+    }
+    themeBtnRow->addStretch();
+    themeLay->addLayout(themeBtnRow);
+
+    m_themeStatusLabel = new QLabel(themeCard);
+    m_themeStatusLabel->setObjectName(QStringLiteral("cardSubtitle"));
+    m_themeStatusLabel->setWordWrap(true);
+    themeLay->addWidget(m_themeStatusLabel);
+    vbox->addWidget(themeCard);
+
+    // 3. Gradient border card
+    auto *borderCard = new QFrame(container);
+    borderCard->setObjectName(QStringLiteral("deviceCard"));
+    auto *borderLay = new QVBoxLayout(borderCard);
+    borderLay->setContentsMargins(14, 10, 14, 10);
+    borderLay->setSpacing(8);
+
+    auto *borderTitle = new QLabel(QStringLiteral("Градієнтна обводка"), borderCard);
+    borderTitle->setObjectName(QStringLiteral("cardTitle"));
+    borderLay->addWidget(borderTitle);
+
+    // Intensity row
+    auto *styleRow = new QHBoxLayout();
+    styleRow->setSpacing(6);
+    auto *styleLbl = new QLabel(QStringLiteral("Стиль:"), borderCard);
+    styleLbl->setObjectName(QStringLiteral("fieldLabel"));
+    styleLbl->setFixedWidth(68);
+    styleRow->addWidget(styleLbl);
+    const QList<QPair<QString, QString>> borderStyles = {
+        {QStringLiteral("off"),    QStringLiteral("Вимкнено")},
+        {QStringLiteral("subtle"), QStringLiteral("Тонка")},
+        {QStringLiteral("vivid"),  QStringLiteral("Яскрава")},
+    };
+    for (const auto &[key, label] : borderStyles) {
+        auto *btn = new QPushButton(label, borderCard);
+        btn->setObjectName(QStringLiteral("filterChip"));
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, key]() {
+            AppearanceConfig cfg = m_deviceManager->appearance();
+            cfg.borderStyle = key;
+            updateAppearance(cfg);
+        });
+        m_borderStyleButtons.insert(key, btn);
+        styleRow->addWidget(btn);
+    }
+    styleRow->addStretch();
+    borderLay->addLayout(styleRow);
+
+    // Source row
+    auto *srcRow = new QHBoxLayout();
+    srcRow->setSpacing(6);
+    auto *srcLbl = new QLabel(QStringLiteral("Колір:"), borderCard);
+    srcLbl->setObjectName(QStringLiteral("fieldLabel"));
+    srcLbl->setFixedWidth(68);
+    srcRow->addWidget(srcLbl);
+    const QList<QPair<QString, QString>> gradSources = {
+        {QStringLiteral("preset"),    QStringLiteral("Пресет")},
+        {QStringLiteral("wallpaper"), QStringLiteral("Зі шпалер")},
+        {QStringLiteral("system"),    QStringLiteral("Система")},
+        {QStringLiteral("custom"),    QStringLiteral("Свої")},
+    };
+    for (const auto &[key, label] : gradSources) {
+        auto *btn = new QPushButton(label, borderCard);
+        btn->setObjectName(QStringLiteral("filterChip"));
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, key]() {
+            AppearanceConfig cfg = m_deviceManager->appearance();
+            cfg.gradientSource = key;
+            if (cfg.borderStyle == QLatin1String("off")) {
+                cfg.borderStyle = QStringLiteral("subtle");
+            }
+            updateAppearance(cfg);
+        });
+        m_gradientSourceButtons.insert(key, btn);
+        srcRow->addWidget(btn);
+    }
+    srcRow->addStretch();
+    borderLay->addLayout(srcRow);
+
+    // Preset swatches grid
+    m_presetSection = new QWidget(borderCard);
+    auto *presetGrid = new QGridLayout(m_presetSection);
+    presetGrid->setContentsMargins(0, 2, 0, 0);
+    presetGrid->setHorizontalSpacing(8);
+    presetGrid->setVerticalSpacing(8);
+    const QList<GradientPresetInfo> presets = ThemeEngine::presets();
+    for (int i = 0; i < presets.size(); ++i) {
+        const auto &pr = presets[i];
+        auto *btn = new QPushButton(pr.label, m_presetSection);
+        btn->setObjectName(QStringLiteral("presetBtn"));
+        btn->setCheckable(true);
+        btn->setIcon(makeGradientDotIcon(pr.color1, pr.color2));
+        btn->setIconSize(QSize(14, 14));
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, id = pr.id]() {
+            AppearanceConfig cfg = m_deviceManager->appearance();
+            cfg.gradientSource = QStringLiteral("preset");
+            cfg.gradientPreset = id;
+            if (cfg.borderStyle == QLatin1String("off")) {
+                cfg.borderStyle = QStringLiteral("subtle");
+            }
+            updateAppearance(cfg);
+        });
+        m_presetButtons.insert(pr.id, btn);
+        presetGrid->addWidget(btn, i / 4, i % 4);
+    }
+    borderLay->addWidget(m_presetSection);
+
+    // Custom color pickers
+    m_customColorSection = new QWidget(borderCard);
+    auto *customRow = new QHBoxLayout(m_customColorSection);
+    customRow->setContentsMargins(0, 2, 0, 0);
+    customRow->setSpacing(10);
+    m_customColor1Btn = new QPushButton(m_customColorSection);
+    m_customColor1Btn->setObjectName(QStringLiteral("secondaryBtn"));
+    m_customColor1Btn->setIconSize(QSize(14, 14));
+    m_customColor1Btn->setCursor(Qt::PointingHandCursor);
+    connect(m_customColor1Btn, &QPushButton::clicked, this, [this]() {
+        AppearanceConfig cfg = m_deviceManager->appearance();
+        const QColor chosen = QColorDialog::getColor(QColor(cfg.customColor1), this, QStringLiteral("Колір 1 градієнта"));
+        if (chosen.isValid()) {
+            cfg.customColor1 = chosen.name(QColor::HexRgb).toLower();
+            cfg.gradientSource = QStringLiteral("custom");
+            updateAppearance(cfg);
+        }
+    });
+
+    m_customColor2Btn = new QPushButton(m_customColorSection);
+    m_customColor2Btn->setObjectName(QStringLiteral("secondaryBtn"));
+    m_customColor2Btn->setIconSize(QSize(14, 14));
+    m_customColor2Btn->setCursor(Qt::PointingHandCursor);
+    connect(m_customColor2Btn, &QPushButton::clicked, this, [this]() {
+        AppearanceConfig cfg = m_deviceManager->appearance();
+        const QColor chosen = QColorDialog::getColor(QColor(cfg.customColor2), this, QStringLiteral("Колір 2 градієнта"));
+        if (chosen.isValid()) {
+            cfg.customColor2 = chosen.name(QColor::HexRgb).toLower();
+            cfg.gradientSource = QStringLiteral("custom");
+            updateAppearance(cfg);
+        }
+    });
+    customRow->addWidget(m_customColor1Btn);
+    customRow->addWidget(m_customColor2Btn);
+    customRow->addStretch();
+    borderLay->addWidget(m_customColorSection);
+
+    // Wallpaper extracted colors preview row
+    m_wallpaperInfoSection = new QWidget(borderCard);
+    auto *wpRow = new QHBoxLayout(m_wallpaperInfoSection);
+    wpRow->setContentsMargins(0, 2, 0, 0);
+    wpRow->setSpacing(8);
+    m_wallpaperSwatch1 = new QLabel(m_wallpaperInfoSection);
+    m_wallpaperSwatch1->setFixedSize(16, 16);
+    m_wallpaperSwatch2 = new QLabel(m_wallpaperInfoSection);
+    m_wallpaperSwatch2->setFixedSize(16, 16);
+    m_wallpaperMetaLabel = new QLabel(m_wallpaperInfoSection);
+    m_wallpaperMetaLabel->setObjectName(QStringLiteral("cardSubtitle"));
+    m_wallpaperMetaLabel->setWordWrap(true);
+    wpRow->addWidget(m_wallpaperSwatch1);
+    wpRow->addWidget(m_wallpaperSwatch2);
+    wpRow->addWidget(m_wallpaperMetaLabel, 1);
+    borderLay->addWidget(m_wallpaperInfoSection);
+
+    vbox->addWidget(borderCard);
+
+    // 4. Glass translucency card
+    auto *glassCard = new QFrame(container);
+    glassCard->setObjectName(QStringLiteral("deviceCard"));
+    auto *glassLay = new QHBoxLayout(glassCard);
+    glassLay->setContentsMargins(14, 11, 14, 11);
+    glassLay->setSpacing(12);
+
+    auto *opTitle = new QLabel(QStringLiteral("Щільність скла"), glassCard);
+    opTitle->setObjectName(QStringLiteral("cardTitle"));
+    m_opacitySlider = new QSlider(Qt::Horizontal, glassCard);
+    m_opacitySlider->setRange(30, 90);
+    m_opacitySlider->setSingleStep(2);
+    m_opacitySlider->setPageStep(5);
+    m_opacitySlider->setCursor(Qt::PointingHandCursor);
+    m_opacityValueLabel = createPill(QStringLiteral("60%"), QStringLiteral("neutral"), glassCard);
+    m_opacityValueLabel->setMinimumWidth(42);
+    m_opacityValueLabel->setAlignment(Qt::AlignCenter);
+
+    connect(m_opacitySlider, &QSlider::valueChanged, this, [this](int val) {
+        if (m_syncingAppearance) {
+            return;
+        }
+        if (m_opacityValueLabel) {
+            m_opacityValueLabel->setText(QStringLiteral("%1%").arg(val));
+        }
+        AppearanceConfig cfg = m_deviceManager->appearance();
+        cfg.glassOpacity = val / 100.0;
+        updateAppearance(cfg);
+    });
+
+    glassLay->addWidget(opTitle);
+    glassLay->addWidget(m_opacitySlider, 1);
+    glassLay->addWidget(m_opacityValueLabel);
+    vbox->addWidget(glassCard);
+
+    scroll->setWidget(container);
+    pageOuter->addWidget(scroll, 1);
+}
+
+void AddDeviceDialog::updateAppearance(const AppearanceConfig &cfg) {
+    if (!m_deviceManager) {
+        return;
+    }
+    m_deviceManager->setAppearance(cfg);
+    if (m_themeEngine) {
+        m_themeEngine->setAppearance(cfg);
+    }
+    syncAppearanceControls();
+    if (m_previewWidget) {
+        m_previewWidget->update();
+    }
+}
+
+void AddDeviceDialog::syncAppearanceControls() {
+    if (!m_deviceManager) {
+        return;
+    }
+    m_syncingAppearance = true;
+    const AppearanceConfig cfg = m_deviceManager->appearance();
+
+    for (auto it = m_themeButtons.begin(); it != m_themeButtons.end(); ++it) {
+        it.value()->setChecked(it.key() == cfg.themeMode);
+    }
+    for (auto it = m_borderStyleButtons.begin(); it != m_borderStyleButtons.end(); ++it) {
+        it.value()->setChecked(it.key() == cfg.borderStyle);
+    }
+    for (auto it = m_gradientSourceButtons.begin(); it != m_gradientSourceButtons.end(); ++it) {
+        it.value()->setChecked(it.key() == cfg.gradientSource);
+    }
+    for (auto it = m_presetButtons.begin(); it != m_presetButtons.end(); ++it) {
+        it.value()->setChecked(it.key() == cfg.gradientPreset);
+    }
+
+    const bool borderOn = (cfg.borderStyle != QLatin1String("off"));
+    if (m_presetSection) {
+        m_presetSection->setVisible(borderOn && cfg.gradientSource == QLatin1String("preset"));
+    }
+    if (m_customColorSection) {
+        m_customColorSection->setVisible(borderOn && cfg.gradientSource == QLatin1String("custom"));
+    }
+    if (m_wallpaperInfoSection) {
+        const bool showWp = borderOn && (cfg.gradientSource == QLatin1String("wallpaper") ||
+                                         cfg.gradientSource == QLatin1String("system"));
+        m_wallpaperInfoSection->setVisible(showWp);
+    }
+
+    if (m_customColor1Btn) {
+        m_customColor1Btn->setText(QStringLiteral("Колір 1 · %1").arg(cfg.customColor1.toUpper()));
+        m_customColor1Btn->setIcon(makeSolidDotIcon(QColor(cfg.customColor1)));
+    }
+    if (m_customColor2Btn) {
+        m_customColor2Btn->setText(QStringLiteral("Колір 2 · %1").arg(cfg.customColor2.toUpper()));
+        m_customColor2Btn->setIcon(makeSolidDotIcon(QColor(cfg.customColor2)));
+    }
+
+    if (m_themeEngine) {
+        const QString modeText = m_themeEngine->isLight() ? QStringLiteral("Світла") : QStringLiteral("Темна");
+        if (m_themeStatusLabel) {
+            if (cfg.themeMode == QLatin1String("wallpaper")) {
+                if (m_themeEngine->hasWallpaper()) {
+                    m_themeStatusLabel->setText(
+                        QStringLiteral("Шпалери: %1 → підібрано: %2 тема")
+                            .arg(m_themeEngine->wallpaperFileName(), modeText.toLower()));
+                } else {
+                    m_themeStatusLabel->setText(
+                        QStringLiteral("Шпалери не знайдено — використано системну тему (%1)").arg(modeText.toLower()));
+                }
+            } else if (cfg.themeMode == QLatin1String("system")) {
+                m_themeStatusLabel->setText(
+                    QStringLiteral("Автоматично підлаштовується під KDE · зараз: %1").arg(modeText.toLower()));
+            } else {
+                m_themeStatusLabel->setText(
+                    QStringLiteral("Зафіксовано: %1 тема (незалежно від системи й шпалер)").arg(modeText.toLower()));
+            }
+        }
+
+        if (m_wallpaperSwatch1 && m_wallpaperSwatch2 && m_wallpaperMetaLabel) {
+            const bool isSys = (cfg.gradientSource == QLatin1String("system"));
+            const QColor c1 = isSys ? m_themeEngine->systemAccent1() : m_themeEngine->wallpaperColor1();
+            const QColor c2 = isSys ? m_themeEngine->systemAccent2() : m_themeEngine->wallpaperColor2();
+            const QString dotStyle = QStringLiteral("border-radius: 8px; border: 1px solid rgba(128,128,128,90); background-color: %1;");
+            m_wallpaperSwatch1->setStyleSheet(dotStyle.arg(c1.name(QColor::HexRgb)));
+            m_wallpaperSwatch2->setStyleSheet(dotStyle.arg(c2.name(QColor::HexRgb)));
+            if (isSys) {
+                m_wallpaperMetaLabel->setText(
+                    QStringLiteral("Системний акцент KDE: %1 → %2")
+                        .arg(c1.name(QColor::HexRgb).toUpper(), c2.name(QColor::HexRgb).toUpper()));
+            } else if (m_themeEngine->hasWallpaper()) {
+                m_wallpaperMetaLabel->setText(
+                    QStringLiteral("Із шпалер (%1): %2 → %3")
+                        .arg(m_themeEngine->wallpaperFileName(),
+                             c1.name(QColor::HexRgb).toUpper(),
+                             c2.name(QColor::HexRgb).toUpper()));
+            } else {
+                m_wallpaperMetaLabel->setText(QStringLiteral("Не вдалося прочитати фото робочого столу"));
+            }
+        }
+    }
+
+    const int pct = std::clamp(static_cast<int>(std::lround(cfg.glassOpacity * 100.0)), 30, 90);
+    if (m_opacitySlider) {
+        m_opacitySlider->setValue(pct);
+    }
+    if (m_opacityValueLabel) {
+        m_opacityValueLabel->setText(QStringLiteral("%1%").arg(pct));
+    }
+
+    m_syncingAppearance = false;
 }
 
 } // namespace bw

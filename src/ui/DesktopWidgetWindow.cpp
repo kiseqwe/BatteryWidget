@@ -1,6 +1,7 @@
 #include "ui/DesktopWidgetWindow.h"
 
 #include "core/WebHubLauncher.h"
+#include "ui/TintedSvgImageProvider.h"
 
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
@@ -14,6 +15,7 @@
 #include <QMenu>
 #include <QPainterPath>
 #include <QQmlContext>
+#include <QQmlEngine>
 #include <QRegion>
 #include <QScreen>
 #include <QSurfaceFormat>
@@ -23,9 +25,12 @@
 
 namespace bw {
 
-DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *parent)
+DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
+                                         ThemeEngine *themeEngine,
+                                         QObject *parent)
     : QObject(parent),
       m_deviceManager(deviceManager),
+      m_themeEngine(themeEngine),
       m_view(std::make_unique<QQuickView>()) {
     QSurfaceFormat fmt = m_view->format();
     fmt.setAlphaBufferSize(8);
@@ -42,7 +47,13 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
         m_hasSavedPos = true;
     }
 
+    if (m_themeEngine) {
+        m_themeEngine->setScreenName(m_screenName);
+    }
+
+    m_view->engine()->addImageProvider(QStringLiteral("tinted"), new TintedSvgImageProvider());
     m_view->rootContext()->setContextProperty(QStringLiteral("deviceManager"), m_deviceManager);
+    m_view->rootContext()->setContextProperty(QStringLiteral("themeEngine"), m_themeEngine);
     m_view->rootContext()->setContextProperty(QStringLiteral("windowController"), this);
     m_view->setSource(QUrl(QStringLiteral("qrc:/qml/MainWidget.qml")));
 
@@ -57,17 +68,12 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
     tipLayout->setContentsMargins(0, 0, 0, 0);
     m_tooltipLabel = new QLabel(m_tooltipContainer.get());
     m_tooltipLabel->setTextFormat(Qt::RichText);
-    m_tooltipLabel->setStyleSheet(QStringLiteral(
-        "QLabel {"
-        "  background-color: rgba(32, 35, 38, 218);"
-        "  border: 1px solid rgba(255, 255, 255, 24);"
-        "  border-radius: 10px;"
-        "  color: #fcfcfc;"
-        "  padding: 9px 12px;"
-        "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", monospace;"
-        "  font-size: 11px;"
-        "}"));
+    applyTooltipTheme();
     tipLayout->addWidget(m_tooltipLabel);
+
+    if (m_themeEngine) {
+        connect(m_themeEngine, &ThemeEngine::themeChanged, this, &DesktopWidgetWindow::applyTooltipTheme);
+    }
 
     m_tooltipOpacity = new QGraphicsOpacityEffect(m_tooltipLabel);
     m_tooltipOpacity->setOpacity(0.0);
@@ -91,6 +97,36 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
 
 DesktopWidgetWindow::~DesktopWidgetWindow() {
     close();
+}
+
+void DesktopWidgetWindow::applyTooltipTheme() {
+    if (!m_tooltipLabel) {
+        return;
+    }
+    const bool light = m_themeEngine && m_themeEngine->isLight();
+    const QColor bg = m_themeEngine ? m_themeEngine->surfaceColor() : QColor(32, 35, 38);
+    const QColor border = (m_themeEngine && m_themeEngine->borderGradientEnabled())
+                              ? m_themeEngine->borderColor1()
+                              : (light ? QColor(20, 26, 34, 48) : QColor(255, 255, 255, 28));
+    const QString fgHex = light ? QStringLiteral("#1b2027") : QStringLiteral("#fcfcfc");
+    const int bgAlpha = light ? 236 : 222;
+    const int borderAlpha = (m_themeEngine && m_themeEngine->borderGradientEnabled())
+                                ? (light ? 140 : 120)
+                                : border.alpha();
+    m_tooltipLabel->setStyleSheet(
+        QStringLiteral(
+            "QLabel {"
+            "  background-color: rgba(%1, %2, %3, %4);"
+            "  border: 1px solid rgba(%5, %6, %7, %8);"
+            "  border-radius: 10px;"
+            "  color: %9;"
+            "  padding: 9px 12px;"
+            "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", monospace;"
+            "  font-size: 11px;"
+            "}")
+            .arg(bg.red()).arg(bg.green()).arg(bg.blue()).arg(bgAlpha)
+            .arg(border.red()).arg(border.green()).arg(border.blue()).arg(borderAlpha)
+            .arg(fgHex));
 }
 
 QScreen *DesktopWidgetWindow::resolveTargetScreen() const {
@@ -238,6 +274,9 @@ void DesktopWidgetWindow::endDrag() {
     QScreen *s = resolveTargetScreen();
     m_screenName = s ? s->name() : QString();
     m_deviceManager->saveWindowGeometry(m_x, m_y, m_screenName);
+    if (m_themeEngine) {
+        m_themeEngine->setScreenName(m_screenName);
+    }
 }
 
 void DesktopWidgetWindow::updateSurfaceSize(int w, int h) {
@@ -384,8 +423,11 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
         }
     }
 
-    QAction *addAct = menu->addAction(QStringLiteral("Додати девайс…"));
+    QAction *addAct = menu->addAction(QStringLiteral("Девайси…"));
     connect(addAct, &QAction::triggered, this, &DesktopWidgetWindow::addDeviceRequested);
+
+    QAction *appearAct = menu->addAction(QStringLiteral("Вигляд і тема…"));
+    connect(appearAct, &QAction::triggered, this, &DesktopWidgetWindow::appearanceRequested);
 
     menu->winId();
     if (QWindow *menuWin = menu->windowHandle()) {
@@ -416,12 +458,16 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
     const QString startDate = d.value(QStringLiteral("cycleStartDate")).toString().toHtmlEscaped();
     const QString delta = d.value(QStringLiteral("cycleDeltaText")).toString().toHtmlEscaped();
 
+    const QString hintColor = (m_themeEngine && m_themeEngine->isLight())
+                                  ? QStringLiteral("#4b5563")
+                                  : QStringLiteral("#a8b3bd");
+
     QString html = QStringLiteral("<b>%1</b> · %2").arg(name, stateLabel);
     if (isWiredOnly) {
         html += QStringLiteral("<br>Провідний USB-пристрій");
         if (!hubHost.isEmpty()) {
-            html += QStringLiteral("<br><span style=\"color:#a8b3bd;\">Клік — відкрити %1 у Chrome</span>")
-                        .arg(hubHost);
+            html += QStringLiteral("<br><span style=\"color:%2;\">Клік — відкрити %1 у Chrome</span>")
+                        .arg(hubHost, hintColor);
         }
     } else {
         QStringList line2;
@@ -447,8 +493,8 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
             html += QStringLiteral(" (з %1)").arg(startDate);
         }
         if (!hubHost.isEmpty()) {
-            html += QStringLiteral("<br><span style=\"color:#a8b3bd;\">Клік — відкрити %1 у Chrome</span>")
-                        .arg(hubHost);
+            html += QStringLiteral("<br><span style=\"color:%2;\">Клік — відкрити %1 у Chrome</span>")
+                        .arg(hubHost, hintColor);
         }
     }
 

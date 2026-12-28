@@ -19,6 +19,7 @@ public:
 
 signals:
     void addDeviceRequested();
+    void appearanceRequested();
     void quitRequested();
 
 private slots:

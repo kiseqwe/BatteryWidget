@@ -2,6 +2,7 @@
 #include "core/DeviceManager.h"
 #include "core/DischargeCycleTracker.h"
 #include "core/ProfileRegistry.h"
+#include "core/ThemeEngine.h"
 #include "providers/CompxHidProvider.h"
 #include "providers/HidTemplateProvider.h"
 #include "providers/LinuxHidTransport.h"
@@ -124,22 +125,31 @@ int main(int argc, char *argv[]) {
                                     {compxProvider, templateProvider, upowerProvider, usbWiredProvider});
     deviceManager.initialize();
 
-    bw::DesktopWidgetWindow desktopWindow(&deviceManager);
+    bw::ThemeEngine themeEngine;
+    themeEngine.setAppearance(deviceManager.appearance());
+    QObject::connect(&deviceManager, &bw::DeviceManager::appearanceChanged, &themeEngine, [&]() {
+        themeEngine.setAppearance(deviceManager.appearance());
+    });
+
+    bw::DesktopWidgetWindow desktopWindow(&deviceManager, &themeEngine);
     bw::TrayController tray(&deviceManager);
 
     std::unique_ptr<bw::AddDeviceDialog> dialog;
-    auto openAddDialog = [&]() {
+    auto openSettingsTab = [&](int tabIndex) {
         if (!dialog) {
-            dialog = std::make_unique<bw::AddDeviceDialog>(&deviceManager);
+            dialog = std::make_unique<bw::AddDeviceDialog>(&deviceManager, &themeEngine);
         }
         dialog->refreshLists();
+        dialog->openTab(tabIndex);
         dialog->show();
         dialog->raise();
         dialog->activateWindow();
     };
 
-    QObject::connect(&tray, &bw::TrayController::addDeviceRequested, openAddDialog);
-    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::addDeviceRequested, openAddDialog);
+    QObject::connect(&tray, &bw::TrayController::addDeviceRequested, &app, [&]() { openSettingsTab(0); });
+    QObject::connect(&tray, &bw::TrayController::appearanceRequested, &app, [&]() { openSettingsTab(2); });
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::addDeviceRequested, &app, [&]() { openSettingsTab(0); });
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::appearanceRequested, &app, [&]() { openSettingsTab(2); });
     QObject::connect(&tray, &bw::TrayController::quitRequested, &app, &QCoreApplication::quit);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [&]() {
         desktopWindow.close();

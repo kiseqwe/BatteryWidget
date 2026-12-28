@@ -531,6 +531,19 @@ AppConfig DeviceManager::currentConfig() const {
     return m_config;
 }
 
+AppearanceConfig DeviceManager::appearance() const {
+    return m_config.appearance;
+}
+
+void DeviceManager::setAppearance(const AppearanceConfig &appearance) {
+    if (m_config.appearance == appearance) {
+        return;
+    }
+    m_config.appearance = appearance;
+    persistConfig();
+    emit appearanceChanged();
+}
+
 bool DeviceManager::minimalMode() const {
     return m_config.minimalMode;
 }

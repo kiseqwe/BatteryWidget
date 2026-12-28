@@ -12,6 +12,7 @@ struct AppConfig {
     int windowY = -1;
     QString screenName;
     bool minimalMode = false;
+    AppearanceConfig appearance;
     QList<DeviceConfig> devices;
 };
 

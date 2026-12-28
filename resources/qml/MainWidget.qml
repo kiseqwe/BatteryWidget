@@ -1,13 +1,9 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Shapes
 
 Item {
     id: root
-
-    SystemPalette {
-        id: sysPal
-        colorGroup: SystemPalette.Active
-    }
 
     readonly property bool isMinimal: deviceManager.minimalMode
     readonly property bool isEmpty: deviceManager.count === 0
@@ -15,9 +11,39 @@ Item {
     readonly property int cardRadius: 14
     readonly property string uiFont: "JetBrainsMono Nerd Font"
 
-    readonly property color fgPrimary: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.92)
-    readonly property color fgSecondary: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.56)
-    readonly property color fgMuted: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.78)
+    readonly property bool isLightTheme: themeEngine ? themeEngine.isLight : false
+
+    property color animSurface: themeEngine ? themeEngine.surfaceColor : "#202326"
+    Behavior on animSurface {
+        ColorAnimation { duration: 280; easing.type: Easing.OutCubic }
+    }
+
+    property color animBorder1: themeEngine ? themeEngine.borderColor1 : "#62B87E"
+    Behavior on animBorder1 {
+        ColorAnimation { duration: 280; easing.type: Easing.OutCubic }
+    }
+
+    property color animBorder2: themeEngine ? themeEngine.borderColor2 : "#8AD3A2"
+    Behavior on animBorder2 {
+        ColorAnimation { duration: 280; easing.type: Easing.OutCubic }
+    }
+
+    property color fgPrimary: themeEngine ? themeEngine.fgPrimary : Qt.rgba(0.99, 0.99, 0.99, 0.92)
+    Behavior on fgPrimary {
+        ColorAnimation { duration: 240; easing.type: Easing.OutCubic }
+    }
+    property color fgSecondary: themeEngine ? themeEngine.fgSecondary : Qt.rgba(0.99, 0.99, 0.99, 0.56)
+    Behavior on fgSecondary {
+        ColorAnimation { duration: 240; easing.type: Easing.OutCubic }
+    }
+    property color fgMuted: themeEngine ? themeEngine.fgMuted : Qt.rgba(0.99, 0.99, 0.99, 0.78)
+    Behavior on fgMuted {
+        ColorAnimation { duration: 240; easing.type: Easing.OutCubic }
+    }
+    readonly property color chipBg: themeEngine ? themeEngine.chipBg : Qt.rgba(1, 1, 1, 0.06)
+    readonly property color chipBorder: themeEngine ? themeEngine.chipBorder : Qt.rgba(1, 1, 1, 0.09)
+    readonly property color chargingTextColor: themeEngine ? themeEngine.chargingTextColor : "#D8F2E0"
+    readonly property color chargingDotColor: themeEngine ? themeEngine.chargingColor : "#62B87E"
 
     readonly property int targetWidth: {
         if (isEmpty) return 224
@@ -173,14 +199,19 @@ Item {
             }
         }
 
-        // Understated KDE Breeze Dark smoked glass rendered with native GPU SceneGraph
-        // Rectangle layers (zero Canvas texture reallocation / zero flicker on Wayland resize).
+        // Adaptive dark/light smoked glass rendered with native GPU SceneGraph layers
+        // plus CurveRenderer gradient border (zero Canvas texture reallocation on resize).
         Rectangle {
             id: glassBody
             anchors.fill: parent
             radius: root.cardRadius
             antialiasing: true
-            color: Qt.rgba(sysPal.window.r, sysPal.window.g, sysPal.window.b, 0.58 + 0.05 * card.hoverLevel)
+            color: Qt.rgba(
+                root.animSurface.r,
+                root.animSurface.g,
+                root.animSurface.b,
+                Math.min(0.95, (themeEngine ? themeEngine.glassOpacity : 0.60) + 0.05 * card.hoverLevel)
+            )
             clip: true
 
             // Whisper-subtle vertical glass depth
@@ -191,7 +222,9 @@ Item {
                 gradient: Gradient {
                     GradientStop {
                         position: 0.00
-                        color: Qt.rgba(1, 1, 1, 0.045 + 0.025 * card.hoverLevel)
+                        color: root.isLightTheme
+                            ? Qt.rgba(1, 1, 1, 0.36 + 0.08 * card.hoverLevel)
+                            : Qt.rgba(1, 1, 1, 0.05 + 0.025 * card.hoverLevel)
                     }
                     GradientStop {
                         position: 0.45
@@ -199,39 +232,157 @@ Item {
                     }
                     GradientStop {
                         position: 1.00
-                        color: Qt.rgba(0, 0, 0, 0.10)
+                        color: root.isLightTheme ? Qt.rgba(0, 0, 0, 0.04) : Qt.rgba(0, 0, 0, 0.11)
                     }
                 }
             }
 
-            // Restrained ambient sage tint behind the ring while charging
+            // Subtle ambient gradient wash matching the chosen border palette
             Rectangle {
                 anchors.fill: parent
                 radius: root.cardRadius
                 antialiasing: true
-                opacity: card.chargingLevel
-                visible: opacity > 0.005
+                opacity: (themeEngine && themeEngine.borderGradientEnabled)
+                    ? (themeEngine.ambientTintOpacity * (1.0 + 0.35 * card.hoverLevel))
+                    : 0.0
+                visible: opacity > 0.002
+                Behavior on opacity {
+                    NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                }
                 gradient: Gradient {
-                    orientation: root.isMinimal ? Gradient.Vertical : Gradient.Horizontal
-                    GradientStop { position: 0.00; color: Qt.rgba(98 / 255, 184 / 255, 126 / 255, 0.10) }
-                    GradientStop { position: 0.55; color: Qt.rgba(98 / 255, 184 / 255, 126 / 255, 0.025) }
-                    GradientStop { position: 1.00; color: "transparent" }
+                    orientation: Gradient.Horizontal
+                    GradientStop { position: 0.00; color: root.animBorder1 }
+                    GradientStop { position: 0.55; color: Qt.rgba(root.animBorder1.r, root.animBorder1.g, root.animBorder1.b, 0.25) }
+                    GradientStop { position: 1.00; color: root.animBorder2 }
                 }
             }
 
-            // Quiet Breeze-style hairline border (gently brightens on hover / warms slightly on charge)
+            // Quiet neutral hairline border (always present as subtle base; primary when gradient is off)
             Rectangle {
                 anchors.fill: parent
                 radius: root.cardRadius
                 antialiasing: true
                 color: "transparent"
                 border.width: 1
-                border.color: Qt.rgba(
-                    (255 - 125 * card.chargingLevel) / 255,
-                    (255 - 41 * card.chargingLevel) / 255,
-                    (255 - 97 * card.chargingLevel) / 255,
-                    0.11 + 0.06 * card.hoverLevel + 0.07 * card.chargingLevel
-                )
+                border.color: {
+                    var base = themeEngine ? themeEngine.neutralBorderColor : Qt.rgba(1, 1, 1, 0.12)
+                    var extra = 0.06 * card.hoverLevel
+                    return Qt.rgba(base.r, base.g, base.b, Math.min(0.45, base.a + extra))
+                }
+            }
+
+            // Crisp GPU vector gradient border ring (OddEvenFill outer minus inner rounded rect)
+            Shape {
+                id: gradientBorderShape
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                antialiasing: true
+                visible: opacity > 0.005
+                opacity: (themeEngine && themeEngine.borderGradientEnabled)
+                    ? Math.min(1.0, themeEngine.borderOpacity + 0.14 * card.hoverLevel)
+                    : 0.0
+
+                Behavior on opacity {
+                    NumberAnimation { duration: 240; easing.type: Easing.OutCubic }
+                }
+
+                readonly property real bw: themeEngine ? themeEngine.borderWidth : 1.25
+                readonly property real outerR: Math.min(root.cardRadius, width / 2, height / 2)
+                readonly property real innerR: Math.max(0, outerR - bw)
+
+                ShapePath {
+                    strokeWidth: 0
+                    strokeColor: "transparent"
+                    fillRule: ShapePath.OddEvenFill
+                    fillGradient: LinearGradient {
+                        x1: 0
+                        y1: 0
+                        x2: gradientBorderShape.width
+                        y2: gradientBorderShape.height
+                        GradientStop { position: 0.0; color: root.animBorder1 }
+                        GradientStop { position: 1.0; color: root.animBorder2 }
+                    }
+
+                    // Outer rounded rectangle (clockwise)
+                    startX: gradientBorderShape.outerR
+                    startY: 0
+                    PathLine { x: gradientBorderShape.width - gradientBorderShape.outerR; y: 0 }
+                    PathArc {
+                        x: gradientBorderShape.width
+                        y: gradientBorderShape.outerR
+                        radiusX: gradientBorderShape.outerR
+                        radiusY: gradientBorderShape.outerR
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine { x: gradientBorderShape.width; y: gradientBorderShape.height - gradientBorderShape.outerR }
+                    PathArc {
+                        x: gradientBorderShape.width - gradientBorderShape.outerR
+                        y: gradientBorderShape.height
+                        radiusX: gradientBorderShape.outerR
+                        radiusY: gradientBorderShape.outerR
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine { x: gradientBorderShape.outerR; y: gradientBorderShape.height }
+                    PathArc {
+                        x: 0
+                        y: gradientBorderShape.height - gradientBorderShape.outerR
+                        radiusX: gradientBorderShape.outerR
+                        radiusY: gradientBorderShape.outerR
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine { x: 0; y: gradientBorderShape.outerR }
+                    PathArc {
+                        x: gradientBorderShape.outerR
+                        y: 0
+                        radiusX: gradientBorderShape.outerR
+                        radiusY: gradientBorderShape.outerR
+                        direction: PathArc.Clockwise
+                    }
+
+                    // Inner cutout rounded rectangle (inset by bw)
+                    PathMove { x: gradientBorderShape.bw + gradientBorderShape.innerR; y: gradientBorderShape.bw }
+                    PathLine { x: gradientBorderShape.width - gradientBorderShape.bw - gradientBorderShape.innerR; y: gradientBorderShape.bw }
+                    PathArc {
+                        x: gradientBorderShape.width - gradientBorderShape.bw
+                        y: gradientBorderShape.bw + gradientBorderShape.innerR
+                        radiusX: gradientBorderShape.innerR
+                        radiusY: gradientBorderShape.innerR
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine {
+                        x: gradientBorderShape.width - gradientBorderShape.bw
+                        y: gradientBorderShape.height - gradientBorderShape.bw - gradientBorderShape.innerR
+                    }
+                    PathArc {
+                        x: gradientBorderShape.width - gradientBorderShape.bw - gradientBorderShape.innerR
+                        y: gradientBorderShape.height - gradientBorderShape.bw
+                        radiusX: gradientBorderShape.innerR
+                        radiusY: gradientBorderShape.innerR
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine {
+                        x: gradientBorderShape.bw + gradientBorderShape.innerR
+                        y: gradientBorderShape.height - gradientBorderShape.bw
+                    }
+                    PathArc {
+                        x: gradientBorderShape.bw
+                        y: gradientBorderShape.height - gradientBorderShape.bw - gradientBorderShape.innerR
+                        radiusX: gradientBorderShape.innerR
+                        radiusY: gradientBorderShape.innerR
+                        direction: PathArc.Clockwise
+                    }
+                    PathLine {
+                        x: gradientBorderShape.bw
+                        y: gradientBorderShape.bw + gradientBorderShape.innerR
+                    }
+                    PathArc {
+                        x: gradientBorderShape.bw + gradientBorderShape.innerR
+                        y: gradientBorderShape.bw
+                        radiusX: gradientBorderShape.innerR
+                        radiusY: gradientBorderShape.innerR
+                        direction: PathArc.Clockwise
+                    }
+                }
             }
         }
 
@@ -362,7 +513,7 @@ Item {
                                 return model.hasBattery ? (model.batteryPercent + "%") : "—"
                             }
                             color: model.isCharging
-                                ? "#D8F2E0"
+                                ? root.chargingTextColor
                                 : ((model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary)
                             font.family: root.uiFont
                             font.pixelSize: root.isMinimal ? 12 : 11
@@ -413,9 +564,9 @@ Item {
                             Rectangle {
                                 visible: model.isWiredOnly || model.pollingText.length > 0
                                 radius: 5
-                                color: Qt.rgba(1, 1, 1, 0.06)
+                                color: root.chipBg
                                 border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.09)
+                                border.color: root.chipBorder
                                 width: pollingLbl.implicitWidth + 11
                                 height: 19
 
@@ -433,9 +584,9 @@ Item {
                             Rectangle {
                                 visible: model.isWiredOnly ? (model.hubHost.length > 0) : (model.dpiText.length > 0)
                                 radius: 5
-                                color: Qt.rgba(1, 1, 1, 0.06)
+                                color: root.chipBg
                                 border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.09)
+                                border.color: root.chipBorder
                                 width: Math.min(104, dpiLbl.implicitWidth + 11)
                                 height: 19
 
@@ -463,7 +614,7 @@ Item {
                                 width: model.isCharging ? 6 : 0
                                 height: 6
                                 radius: 3
-                                color: "#74CE93"
+                                color: root.chargingDotColor
                                 visible: width > 0
 
                                 Behavior on width {
@@ -481,7 +632,7 @@ Item {
                             Text {
                                 width: parent.width - (chargeDot.visible ? (chargeDot.width + parent.spacing) : 0)
                                 elide: Text.ElideRight
-                                color: model.isCharging ? "#8AD3A2" : root.fgSecondary
+                                color: model.isCharging ? root.chargingTextColor : root.fgSecondary
                                 font.family: root.uiFont
                                 font.pixelSize: 10
                                 text: {
@@ -645,7 +796,7 @@ Item {
                                     return model.hasBattery ? (model.batteryPercent + "%") : "—"
                                 }
                                 color: model.isCharging
-                                    ? "#D8F2E0"
+                                    ? root.chargingTextColor
                                     : ((model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary)
                                 font.family: root.uiFont
                                 font.pixelSize: root.isMinimal ? 12 : 11
@@ -675,7 +826,7 @@ Item {
                                     width: parent.width
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
-                                    color: model.isCharging ? "#8AD3A2" : root.fgSecondary
+                                    color: model.isCharging ? root.chargingTextColor : root.fgSecondary
                                     font.family: root.uiFont
                                     font.pixelSize: 10
                                     text: {

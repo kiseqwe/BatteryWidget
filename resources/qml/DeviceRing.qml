@@ -38,14 +38,14 @@ Item {
         }
     }
 
-    // Restrained, KDE Breeze Dark-harmonized tones: monochrome silver normally,
-    // calm muted tints only for charging or low battery.
+    // Theme-aware tones: monochrome silver on dark glass, crisp slate on light glass,
+    // calm muted tints for charging or low battery.
     readonly property color targetRingColor: {
-        if (!hasBattery) return Qt.rgba(1, 1, 1, 0.24)
-        if (isCharging) return "#62B87E"
-        if (percent > 30) return "#D9DDE3"
-        if (percent > 15) return "#C99F45"
-        return "#CC5A54"
+        if (!hasBattery) return themeEngine ? themeEngine.ringTrackColor : Qt.rgba(1, 1, 1, 0.24)
+        if (isCharging) return themeEngine ? themeEngine.chargingColor : "#62B87E"
+        if (percent > 30) return themeEngine ? themeEngine.ringDefaultColor : "#D9DDE3"
+        if (percent > 15) return (themeEngine && themeEngine.isLight) ? "#B47A16" : "#C99F45"
+        return (themeEngine && themeEngine.isLight) ? "#B83B35" : "#CC5A54"
     }
 
     property color animatedRingColor: targetRingColor
@@ -114,6 +114,13 @@ Item {
     onChargePhaseChanged: if (chargeGlow > 0.01) canvas.requestPaint()
     onChargeBreathChanged: if (chargeGlow > 0.01) canvas.requestPaint()
 
+    Connections {
+        target: themeEngine
+        function onThemeChanged() {
+            canvas.requestPaint()
+        }
+    }
+
     Canvas {
         id: canvas
         anchors.fill: parent
@@ -130,22 +137,26 @@ Item {
             var cg = root.chargeGlow
             var hl = root.hoverLevel
 
+            var isLight = themeEngine ? themeEngine.isLight : false
+            var baseRgb = isLight ? "20, 26, 34" : "255, 255, 255"
+
             // Wired-only peripheral (no battery): calm monochrome full ring with subtle hover highlight
             if (root.isWiredOnly) {
                 var fillAlpha = root.isDisconnected ? 0.02 : (0.04 + 0.055 * hl)
                 ctx.beginPath()
                 ctx.arc(cx, cy, r - strokeW * 0.35, 0, Math.PI * 2, false)
-                ctx.fillStyle = "rgba(255, 255, 255, " + fillAlpha.toFixed(3) + ")"
+                ctx.fillStyle = "rgba(" + baseRgb + ", " + fillAlpha.toFixed(3) + ")"
                 ctx.fill()
 
                 ctx.beginPath()
                 ctx.arc(cx, cy, r, 0, Math.PI * 2, false)
                 ctx.lineWidth = strokeW * 0.88
                 if (root.isDisconnected) {
-                    ctx.strokeStyle = "rgba(255, 255, 255, 0.14)"
+                    ctx.strokeStyle = "rgba(" + baseRgb + ", 0.16)"
                 } else {
-                    var ringAlpha = 0.36 + 0.28 * hl
-                    ctx.strokeStyle = "rgba(217, 221, 227, " + ringAlpha.toFixed(3) + ")"
+                    var wiredCol = themeEngine ? themeEngine.ringWiredColor : Qt.rgba(0.85, 0.87, 0.89, 1)
+                    var ringAlpha = (isLight ? 0.48 : 0.36) + 0.28 * hl
+                    ctx.strokeStyle = Qt.rgba(wiredCol.r, wiredCol.g, wiredCol.b, ringAlpha)
                 }
                 ctx.stroke()
                 return
@@ -155,7 +166,7 @@ Item {
             if (hl > 0.01) {
                 ctx.beginPath()
                 ctx.arc(cx, cy, r - strokeW * 0.4, 0, Math.PI * 2, false)
-                ctx.fillStyle = "rgba(255, 255, 255, " + (0.045 * hl).toFixed(3) + ")"
+                ctx.fillStyle = "rgba(" + baseRgb + ", " + (0.045 * hl).toFixed(3) + ")"
                 ctx.fill()
             }
 
@@ -178,13 +189,13 @@ Item {
             ctx.arc(cx, cy, r, 0, Math.PI * 2, false)
             ctx.lineWidth = strokeW
             if (cg > 0.01) {
-                var tr = Math.round(255 - 139 * cg)
-                var tg = Math.round(255 - 49 * cg)
-                var tb = Math.round(255 - 108 * cg)
-                var ta = 0.10 + 0.07 * cg
+                var tr = isLight ? Math.round(30 + 18 * cg) : Math.round(255 - 139 * cg)
+                var tg = isLight ? Math.round(36 + 108 * cg) : Math.round(255 - 49 * cg)
+                var tb = isLight ? Math.round(44 + 44 * cg) : Math.round(255 - 108 * cg)
+                var ta = (isLight ? 0.14 : 0.10) + 0.08 * cg
                 ctx.strokeStyle = "rgba(" + tr + "," + tg + "," + tb + "," + ta.toFixed(3) + ")"
             } else {
-                ctx.strokeStyle = "rgba(255, 255, 255, 0.10)"
+                ctx.strokeStyle = themeEngine ? themeEngine.ringTrackColor : "rgba(255, 255, 255, 0.10)"
             }
             ctx.stroke()
 
@@ -256,7 +267,7 @@ Item {
         width: Math.round(root.animatedSize * 0.39)
         height: width
         opacity: 0.90
-        source: "qrc:/icons/" + (root.iconName.length > 0 ? root.iconName : "generic") + ".svg"
+        source: "image://tinted/" + (root.iconName.length > 0 ? root.iconName : "generic") + "/" + (themeEngine ? themeEngine.iconTintHex : "ffffff")
         sourceSize.width: width * 2
         sourceSize.height: height * 2
         fillMode: Image.PreserveAspectFit

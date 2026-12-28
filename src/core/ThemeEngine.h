@@ -1,0 +1,158 @@
+#pragma once
+
+#include "core/DeviceTypes.h"
+
+#include <QColor>
+#include <QFileSystemWatcher>
+#include <QImage>
+#include <QList>
+#include <QObject>
+#include <QString>
+#include <QTimer>
+
+namespace bw {
+
+struct GradientPresetInfo {
+    QString id;
+    QString label;
+    QColor color1;
+    QColor color2;
+};
+
+struct WallpaperPalette {
+    bool valid = false;
+    bool isLight = false;
+    double averageLuma = 0.2;
+    QColor surfaceTint;
+    QColor accent1;
+    QColor accent2;
+};
+
+class ThemeEngine : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(bool isLight READ isLight NOTIFY themeChanged)
+    Q_PROPERTY(QColor surfaceColor READ surfaceColor NOTIFY themeChanged)
+    Q_PROPERTY(double glassOpacity READ glassOpacity NOTIFY themeChanged)
+    Q_PROPERTY(QColor fgPrimary READ fgPrimary NOTIFY themeChanged)
+    Q_PROPERTY(QColor fgSecondary READ fgSecondary NOTIFY themeChanged)
+    Q_PROPERTY(QColor fgMuted READ fgMuted NOTIFY themeChanged)
+    Q_PROPERTY(QColor chipBg READ chipBg NOTIFY themeChanged)
+    Q_PROPERTY(QColor chipBorder READ chipBorder NOTIFY themeChanged)
+    Q_PROPERTY(QColor ringTrackColor READ ringTrackColor NOTIFY themeChanged)
+    Q_PROPERTY(QColor ringDefaultColor READ ringDefaultColor NOTIFY themeChanged)
+    Q_PROPERTY(QColor ringWiredColor READ ringWiredColor NOTIFY themeChanged)
+    Q_PROPERTY(QString iconTintHex READ iconTintHex NOTIFY themeChanged)
+    Q_PROPERTY(QColor chargingColor READ chargingColor NOTIFY themeChanged)
+    Q_PROPERTY(QColor chargingTextColor READ chargingTextColor NOTIFY themeChanged)
+    Q_PROPERTY(bool borderGradientEnabled READ borderGradientEnabled NOTIFY themeChanged)
+    Q_PROPERTY(double borderWidth READ borderWidth NOTIFY themeChanged)
+    Q_PROPERTY(double borderOpacity READ borderOpacity NOTIFY themeChanged)
+    Q_PROPERTY(double ambientTintOpacity READ ambientTintOpacity NOTIFY themeChanged)
+    Q_PROPERTY(QColor borderColor1 READ borderColor1 NOTIFY themeChanged)
+    Q_PROPERTY(QColor borderColor2 READ borderColor2 NOTIFY themeChanged)
+    Q_PROPERTY(QColor neutralBorderColor READ neutralBorderColor NOTIFY themeChanged)
+    Q_PROPERTY(QString wallpaperFileName READ wallpaperFileName NOTIFY themeChanged)
+    Q_PROPERTY(QColor wallpaperColor1 READ wallpaperColor1 NOTIFY themeChanged)
+    Q_PROPERTY(QColor wallpaperColor2 READ wallpaperColor2 NOTIFY themeChanged)
+    Q_PROPERTY(bool wallpaperIsLight READ wallpaperIsLight NOTIFY themeChanged)
+
+public:
+    explicit ThemeEngine(QObject *parent = nullptr);
+
+    void setAppearance(const AppearanceConfig &cfg);
+    AppearanceConfig appearance() const { return m_appearance; }
+
+    void setScreenName(const QString &screenName);
+    Q_INVOKABLE void refreshFromEnvironment();
+
+    bool isLight() const { return m_isLight; }
+    QColor surfaceColor() const { return m_surfaceColor; }
+    double glassOpacity() const { return m_appearance.glassOpacity; }
+    QColor fgPrimary() const { return m_fgPrimary; }
+    QColor fgSecondary() const { return m_fgSecondary; }
+    QColor fgMuted() const { return m_fgMuted; }
+    QColor chipBg() const { return m_chipBg; }
+    QColor chipBorder() const { return m_chipBorder; }
+    QColor ringTrackColor() const { return m_ringTrackColor; }
+    QColor ringDefaultColor() const { return m_ringDefaultColor; }
+    QColor ringWiredColor() const { return m_ringWiredColor; }
+    QString iconTintHex() const { return m_iconTintHex; }
+    QColor chargingColor() const { return m_chargingColor; }
+    QColor chargingTextColor() const { return m_chargingTextColor; }
+
+    bool borderGradientEnabled() const { return m_appearance.borderStyle != QLatin1String("off"); }
+    double borderWidth() const { return m_borderWidth; }
+    double borderOpacity() const { return m_borderOpacity; }
+    double ambientTintOpacity() const { return m_ambientTintOpacity; }
+    QColor borderColor1() const { return m_borderColor1; }
+    QColor borderColor2() const { return m_borderColor2; }
+    QColor neutralBorderColor() const { return m_neutralBorderColor; }
+
+    QString wallpaperPath() const { return m_wallpaperPath; }
+    QString wallpaperFileName() const { return m_wallpaperFileName; }
+    QColor wallpaperColor1() const { return m_wallpaperPalette.accent1; }
+    QColor wallpaperColor2() const { return m_wallpaperPalette.accent2; }
+    bool wallpaperIsLight() const { return m_wallpaperPalette.isLight; }
+    bool hasWallpaper() const { return m_wallpaperPalette.valid; }
+
+    QColor systemAccent1() const { return m_systemAccent1; }
+    QColor systemAccent2() const { return m_systemAccent2; }
+    bool systemIsLight() const { return m_systemIsLight; }
+
+    static QList<GradientPresetInfo> presets();
+    static GradientPresetInfo findPreset(const QString &id);
+    static WallpaperPalette extractWallpaperPalette(const QImage &image);
+    static QString parsePlasmaWallpaperFromConfig(const QString &appletsrcPath, int screenIndex = -1);
+
+signals:
+    void themeChanged();
+
+private:
+    void setupConfigWatcher();
+    void readSystemTheme();
+    void readWallpaper();
+    void recomputeResolvedColors();
+    QString detectWallpaperPath() const;
+
+    AppearanceConfig m_appearance;
+    QString m_screenName;
+
+    QFileSystemWatcher m_watcher;
+    QTimer m_reloadDebounce;
+
+    // System probe state
+    bool m_systemIsLight = false;
+    QColor m_systemWindowColor = QColor(0x20, 0x23, 0x26);
+    QColor m_systemTextColor = QColor(0xfc, 0xfc, 0xfc);
+    QColor m_systemAccent1 = QColor(0x62, 0xb8, 0x7e);
+    QColor m_systemAccent2 = QColor(0x8a, 0xd3, 0xa2);
+
+    // Wallpaper probe state
+    QString m_wallpaperPath;
+    QString m_wallpaperFileName;
+    WallpaperPalette m_wallpaperPalette;
+
+    // Resolved active theme properties
+    bool m_isLight = false;
+    QColor m_surfaceColor = QColor(0x20, 0x23, 0x26);
+    QColor m_fgPrimary = QColor(252, 252, 252, 235);
+    QColor m_fgSecondary = QColor(252, 252, 252, 145);
+    QColor m_fgMuted = QColor(252, 252, 252, 198);
+    QColor m_chipBg = QColor(255, 255, 255, 16);
+    QColor m_chipBorder = QColor(255, 255, 255, 24);
+    QColor m_ringTrackColor = QColor(255, 255, 255, 26);
+    QColor m_ringDefaultColor = QColor(0xd9, 0xdd, 0xe3);
+    QColor m_ringWiredColor = QColor(0xd9, 0xdd, 0xe3);
+    QString m_iconTintHex = QStringLiteral("ffffff");
+    QColor m_chargingColor = QColor(0x62, 0xb8, 0x7e);
+    QColor m_chargingTextColor = QColor(0xd8, 0xf2, 0xe0);
+
+    double m_borderWidth = 1.25;
+    double m_borderOpacity = 0.62;
+    double m_ambientTintOpacity = 0.08;
+    QColor m_borderColor1 = QColor(0x62, 0xb8, 0x7e);
+    QColor m_borderColor2 = QColor(0x8a, 0xd3, 0xa2);
+    QColor m_neutralBorderColor = QColor(255, 255, 255, 28);
+};
+
+} // namespace bw

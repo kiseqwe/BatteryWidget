@@ -34,8 +34,11 @@ TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
         m_deviceManager->setMinimalMode(true);
     });
 
-    QAction *addAct = m_menu->addAction(QStringLiteral("Додати девайс…"));
+    QAction *addAct = m_menu->addAction(QStringLiteral("Девайси…"));
     connect(addAct, &QAction::triggered, this, &TrayController::addDeviceRequested);
+
+    QAction *appearAct = m_menu->addAction(QStringLiteral("Вигляд і тема…"));
+    connect(appearAct, &QAction::triggered, this, &TrayController::appearanceRequested);
 
     m_menu->addSeparator();
 

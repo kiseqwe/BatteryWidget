@@ -142,6 +142,18 @@ struct DeviceConfig {
     QString hubUrl;
 };
 
+struct AppearanceConfig {
+    QString themeMode = QStringLiteral("system");       // "system" | "wallpaper" | "dark" | "light"
+    QString borderStyle = QStringLiteral("subtle");     // "off" | "subtle" | "vivid"
+    QString gradientSource = QStringLiteral("preset");  // "system" | "wallpaper" | "preset" | "custom"
+    QString gradientPreset = QStringLiteral("emerald"); // "emerald" | "graphite" | "cyan" | "indigo" | "amber" | "rose" | "aurora"
+    QString customColor1 = QStringLiteral("#62b87e");
+    QString customColor2 = QStringLiteral("#38bdf8");
+    double glassOpacity = 0.60;                         // 0.30 .. 0.90
+
+    bool operator==(const AppearanceConfig &other) const = default;
+};
+
 struct DiscoveredDevice {
     QString id;
     QString defaultName;

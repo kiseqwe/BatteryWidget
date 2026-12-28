@@ -98,7 +98,32 @@ IconType inferHardwareIcon(const QString &nameLower,
         nameLower.contains(QLatin1String("viper")) ||
         nameLower.contains(QLatin1String("superlight")) ||
         nameLower.contains(QLatin1String("dragonfly")) ||
-        nameLower.contains(QLatin1String("deathadder"))) {
+        nameLower.contains(QLatin1String("deathadder")) ||
+        nameLower.contains(QLatin1String("basilisk")) ||
+        nameLower.contains(QLatin1String("orochi")) ||
+        nameLower.contains(QLatin1String("naga")) ||
+        nameLower.contains(QLatin1String("g pro")) ||
+        nameLower.contains(QLatin1String("g305")) ||
+        nameLower.contains(QLatin1String("g502")) ||
+        nameLower.contains(QLatin1String("g703")) ||
+        nameLower.contains(QLatin1String("g903")) ||
+        nameLower.contains(QLatin1String("mx master")) ||
+        nameLower.contains(QLatin1String("mx anywhere")) ||
+        nameLower.contains(QLatin1String("mx vertical")) ||
+        nameLower.contains(QLatin1String("lamzu")) ||
+        nameLower.contains(QLatin1String("pulsar")) ||
+        nameLower.contains(QLatin1String("vxe")) ||
+        nameLower.contains(QLatin1String("atk ")) ||
+        nameLower.contains(QLatin1String("aerox")) ||
+        nameLower.contains(QLatin1String("zowie")) ||
+        nameLower.contains(QLatin1String("scyrox")) ||
+        nameLower.contains(QLatin1String("wlmouse")) ||
+        nameLower.contains(QLatin1String("finalmouse")) ||
+        nameLower.contains(QLatin1String("mchose")) ||
+        nameLower.contains(QLatin1String("zaopin")) ||
+        nameLower.contains(QLatin1String("incott")) ||
+        nameLower.contains(QLatin1String("xm2")) ||
+        nameLower.contains(QLatin1String("op1"))) {
         return IconType::Mouse;
     }
     if (hasVideoClass ||

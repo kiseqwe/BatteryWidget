@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/DeviceManager.h"
+#include "core/ThemeEngine.h"
 
 #include <QGraphicsOpacityEffect>
 #include <QLabel>
@@ -20,7 +21,9 @@ class DesktopWidgetWindow : public QObject {
     Q_PROPERTY(int cardOffsetX READ cardOffsetX NOTIFY cardOffsetChanged)
     Q_PROPERTY(int cardOffsetY READ cardOffsetY NOTIFY cardOffsetChanged)
 public:
-    explicit DesktopWidgetWindow(DeviceManager *deviceManager, QObject *parent = nullptr);
+    explicit DesktopWidgetWindow(DeviceManager *deviceManager,
+                                 ThemeEngine *themeEngine,
+                                 QObject *parent = nullptr);
     ~DesktopWidgetWindow() override;
 
     void show();
@@ -41,9 +44,11 @@ public:
 
 signals:
     void addDeviceRequested();
+    void appearanceRequested();
     void cardOffsetChanged();
 
 private:
+    void applyTooltipTheme();
     void applyPositionAndMargins();
     void updateBlurAndInputMask(bool force = false);
     void setupWorkareaProbe();
@@ -53,6 +58,7 @@ private:
     QSize targetWorkareaSize() const;
 
     DeviceManager *m_deviceManager = nullptr;
+    ThemeEngine *m_themeEngine = nullptr;
     std::unique_ptr<QQuickView> m_view;
     std::unique_ptr<QWidget> m_tooltipContainer;
     QLabel *m_tooltipLabel = nullptr;
