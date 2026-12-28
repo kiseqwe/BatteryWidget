@@ -64,7 +64,8 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
         "  border-radius: 10px;"
         "  color: #fcfcfc;"
         "  padding: 9px 12px;"
-        "  font-size: 12px;"
+        "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", monospace;"
+        "  font-size: 11px;"
         "}"));
     tipLayout->addWidget(m_tooltipLabel);
 

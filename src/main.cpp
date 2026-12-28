@@ -14,6 +14,7 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFont>
 #include <QIcon>
 #include <QLocalServer>
 #include <QLocalSocket>
@@ -77,6 +78,13 @@ int main(int argc, char *argv[]) {
     app.setApplicationName(QStringLiteral("BatteryWidget"));
     app.setOrganizationName(QStringLiteral("BatteryWidget"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/tray.svg")));
+    QFont appFont = app.font();
+    appFont.setFamilies({
+        QStringLiteral("JetBrainsMono Nerd Font"),
+        QStringLiteral("JetBrains Mono"),
+        QStringLiteral("monospace"),
+    });
+    app.setFont(appFont);
     app.setQuitOnLastWindowClosed(false);
 
     QLocalServer instanceServer;

@@ -13,6 +13,7 @@ Item {
     readonly property bool isEmpty: deviceManager.count === 0
     readonly property bool isSingle: deviceManager.count === 1
     readonly property int cardRadius: 14
+    readonly property string uiFont: "JetBrainsMono Nerd Font"
 
     readonly property color fgPrimary: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.92)
     readonly property color fgSecondary: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.56)
@@ -302,14 +303,16 @@ Item {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Немає девайсів"
                     color: root.fgPrimary
-                    font.pixelSize: 13
+                    font.family: root.uiFont
+                    font.pixelSize: 12
                     font.weight: Font.Medium
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     text: "Додайте через іконку в треї"
                     color: root.fgSecondary
-                    font.pixelSize: 11
+                    font.family: root.uiFont
+                    font.pixelSize: 10
                 }
             }
 
@@ -361,7 +364,8 @@ Item {
                             color: model.isCharging
                                 ? "#D8F2E0"
                                 : ((model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary)
-                            font.pixelSize: root.isMinimal ? 13 : 12
+                            font.family: root.uiFont
+                            font.pixelSize: root.isMinimal ? 12 : 11
                             font.weight: Font.Medium
 
                             Behavior on color {
@@ -394,7 +398,8 @@ Item {
                             width: parent.width
                             text: model.name
                             color: root.fgPrimary
-                            font.pixelSize: 13
+                            font.family: root.uiFont
+                            font.pixelSize: 12
                             font.weight: Font.Medium
                             elide: Text.ElideRight
                         }
@@ -419,6 +424,7 @@ Item {
                                     anchors.centerIn: parent
                                     text: model.isWiredOnly ? "USB" : model.pollingText
                                     color: root.fgMuted
+                                    font.family: root.uiFont
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
                                 }
@@ -440,6 +446,7 @@ Item {
                                     elide: Text.ElideRight
                                     text: model.isWiredOnly ? model.hubHost : model.dpiText
                                     color: root.fgMuted
+                                    font.family: root.uiFont
                                     font.pixelSize: 10
                                     font.weight: Font.Medium
                                 }
@@ -475,7 +482,8 @@ Item {
                                 width: parent.width - (chargeDot.visible ? (chargeDot.width + parent.spacing) : 0)
                                 elide: Text.ElideRight
                                 color: model.isCharging ? "#8AD3A2" : root.fgSecondary
-                                font.pixelSize: 11
+                                font.family: root.uiFont
+                                font.pixelSize: 10
                                 text: {
                                     if (model.isWiredOnly) {
                                         if (model.isDisconnected) return "Відключено"
@@ -639,7 +647,8 @@ Item {
                                 color: model.isCharging
                                     ? "#D8F2E0"
                                     : ((model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary)
-                                font.pixelSize: root.isMinimal ? 13 : 12
+                                font.family: root.uiFont
+                                font.pixelSize: root.isMinimal ? 12 : 11
                                 font.weight: Font.Medium
 
                                 Behavior on color {
@@ -667,6 +676,7 @@ Item {
                                     horizontalAlignment: Text.AlignHCenter
                                     elide: Text.ElideRight
                                     color: model.isCharging ? "#8AD3A2" : root.fgSecondary
+                                    font.family: root.uiFont
                                     font.pixelSize: 10
                                     text: {
                                         if (model.isWiredOnly) {

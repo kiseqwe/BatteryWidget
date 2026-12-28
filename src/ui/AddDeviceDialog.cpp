@@ -114,8 +114,8 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     : QDialog(parent), m_deviceManager(deviceManager) {
     setWindowTitle(QStringLiteral("Керування девайсами — BatteryWidget"));
     setWindowIcon(QIcon(QStringLiteral(":/icons/tray.svg")));
-    setMinimumSize(640, 520);
-    resize(700, 600);
+    setMinimumSize(660, 520);
+    resize(740, 610);
     applyThemeStyle();
 
     auto *outer = new QVBoxLayout(this);
@@ -446,39 +446,42 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
 void AddDeviceDialog::applyThemeStyle() {
     // Unified with KDE Plasma Breeze Dark monochrome graphite palette (kdeglobals)
     setStyleSheet(QStringLiteral(R"(
+        QDialog, QWidget {
+            font-family: "JetBrainsMono Nerd Font", "JetBrains Mono", monospace;
+        }
         QDialog {
             background-color: #202326;
             color: #fcfcfc;
-            font-size: 13px;
+            font-size: 12px;
         }
         QWidget#headerBar, QWidget#footerBar {
             background-color: #1b1e21;
         }
         QLabel#dialogTitle {
             color: #fcfcfc;
-            font-size: 15px;
+            font-size: 14px;
             font-weight: 600;
         }
         QLabel#dialogSubtitle {
             color: #9aa2aa;
-            font-size: 12px;
+            font-size: 11px;
         }
         QLabel#sectionHint {
             color: #9aa2aa;
-            font-size: 12px;
+            font-size: 11px;
         }
         QLabel#fieldLabel {
             color: #a1a9b1;
-            font-size: 12px;
+            font-size: 11px;
         }
         QLabel#cardTitle {
             color: #fcfcfc;
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 600;
         }
         QLabel#cardSubtitle {
             color: #9aa2aa;
-            font-size: 12px;
+            font-size: 11px;
         }
         QLabel#warnText {
             color: #dfb660;
