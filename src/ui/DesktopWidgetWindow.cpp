@@ -56,11 +56,11 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
     m_tooltip->setTextFormat(Qt::RichText);
     m_tooltip->setStyleSheet(QStringLiteral(
         "QLabel {"
-        "  background-color: rgba(16, 20, 28, 175);"
-        "  border: 1px solid rgba(255, 255, 255, 72);"
-        "  border-radius: 14px;"
-        "  color: #f6f8fb;"
-        "  padding: 10px 13px;"
+        "  background-color: rgba(32, 35, 38, 218);"
+        "  border: 1px solid rgba(255, 255, 255, 24);"
+        "  border-radius: 10px;"
+        "  color: #fcfcfc;"
+        "  padding: 9px 12px;"
         "  font-size: 12px;"
         "}"));
 }
@@ -254,7 +254,7 @@ void DesktopWidgetWindow::updateBlurMask() {
         return;
     }
     QPainterPath path;
-    path.addRoundedRect(QRectF(0, 0, m_width, m_height), 26.0, 26.0);
+    path.addRoundedRect(QRectF(0, 0, m_width, m_height), 14.0, 14.0);
     const QRegion region(path.toFillPolygon().toPolygon());
     // Call unconditionally: on KWin Wayland, ext_background_effect_manager_v1 binds
     // asynchronously and KF6WindowSystem attaches/re-applies blur once the surface is ready.
@@ -379,7 +379,7 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
             }
         }
         QPainterPath tipPath;
-        tipPath.addRoundedRect(QRectF(0, 0, tipW, tipH), 14.0, 14.0);
+        tipPath.addRoundedRect(QRectF(0, 0, tipW, tipH), 10.0, 10.0);
         KWindowEffects::enableBlurBehind(tw, true, QRegion(tipPath.toFillPolygon().toPolygon()));
     }
     m_tooltip->show();

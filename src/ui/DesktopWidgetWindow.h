@@ -48,8 +48,8 @@ private:
 
     int m_x = 24;
     int m_y = 24;
-    int m_width = 264;
-    int m_height = 106;
+    int m_width = 246;
+    int m_height = 92;
     QSize m_workareaSize;
     QString m_screenName;
     bool m_hasSavedPos = false;

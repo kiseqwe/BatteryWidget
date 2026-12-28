@@ -4,23 +4,32 @@ import QtQuick.Layouts
 Item {
     id: root
 
+    SystemPalette {
+        id: sysPal
+        colorGroup: SystemPalette.Active
+    }
+
     readonly property bool isMinimal: deviceManager.minimalMode
     readonly property bool isEmpty: deviceManager.count === 0
     readonly property bool isSingle: deviceManager.count === 1
-    readonly property int cardRadius: 26
+    readonly property int cardRadius: 14
+
+    readonly property color fgPrimary: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.92)
+    readonly property color fgSecondary: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.56)
+    readonly property color fgMuted: Qt.rgba(sysPal.windowText.r, sysPal.windowText.g, sysPal.windowText.b, 0.78)
 
     readonly property int cardWidth: {
-        if (isEmpty) return 236
+        if (isEmpty) return 224
         if (isMinimal) {
-            return isSingle ? 98 : Math.max(176, deviceManager.count * 76 + 24)
+            return isSingle ? 86 : Math.max(164, deviceManager.count * 72 + 20)
         }
-        return isSingle ? 264 : Math.max(180, deviceManager.count * 80 + 24)
+        return isSingle ? 246 : Math.max(168, deviceManager.count * 74 + 20)
     }
 
     readonly property int cardHeight: {
-        if (isEmpty) return 86
-        if (isMinimal) return 108
-        return isSingle ? 106 : 116
+        if (isEmpty) return 78
+        if (isMinimal) return 94
+        return isSingle ? 92 : 104
     }
 
     implicitWidth: cardWidth
@@ -42,16 +51,19 @@ Item {
         id: card
         anchors.fill: parent
 
-        // Apple-style Liquid Glass shell: translucent smoked-clear optical body +
-        // curved dome specular reflection + directional refractive rim highlights.
+        // Understated KDE Breeze Dark smoked glass: pulls base color from SystemPalette,
+        // lets KWin backdrop blur shine softly through without flashy specular glare.
         Canvas {
             id: glassCanvas
             anchors.fill: parent
             antialiasing: true
             renderStrategy: Canvas.Cooperative
 
+            readonly property color baseColor: sysPal.window
+
             onWidthChanged: requestPaint()
             onHeightChanged: requestPaint()
+            onBaseColorChanged: requestPaint()
             Component.onCompleted: requestPaint()
 
             function roundedRectPath(ctx, x, y, w, h, r) {
@@ -73,71 +85,41 @@ Item {
                 if (w <= 2 || h <= 2) return
                 var r = root.cardRadius
 
-                // 1. Clipped optical glass body
+                var br = Math.round(baseColor.r * 255)
+                var bg = Math.round(baseColor.g * 255)
+                var bb = Math.round(baseColor.b * 255)
+
+                // 1. Clipped smoked system-glass body
                 ctx.save()
                 roundedRectPath(ctx, 0.5, 0.5, w - 1, h - 1, r)
                 ctx.clip()
 
-                // Translucent neutral smoked-glass base (lets KWin blur shine through cleanly)
-                var baseGrad = ctx.createLinearGradient(0, 0, 0, h)
-                baseGrad.addColorStop(0.00, "rgba(255, 255, 255, 0.16)")
-                baseGrad.addColorStop(0.18, "rgba(215, 228, 248, 0.08)")
-                baseGrad.addColorStop(0.55, "rgba(18, 22, 32, 0.24)")
-                baseGrad.addColorStop(0.88, "rgba(24, 30, 44, 0.28)")
-                baseGrad.addColorStop(1.00, "rgba(255, 255, 255, 0.10)")
-                ctx.fillStyle = baseGrad
+                ctx.fillStyle = "rgba(" + br + "," + bg + "," + bb + ",0.58)"
                 ctx.fillRect(0, 0, w, h)
 
-                // Soft curved upper-left liquid lens dome highlight
-                var sheenR = Math.max(w, h) * 0.78
-                var sheen = ctx.createRadialGradient(w * 0.26, -h * 0.18, 2, w * 0.26, -h * 0.18, sheenR)
-                sheen.addColorStop(0.00, "rgba(255, 255, 255, 0.20)")
-                sheen.addColorStop(0.42, "rgba(255, 255, 255, 0.05)")
-                sheen.addColorStop(1.00, "rgba(255, 255, 255, 0.00)")
-                ctx.fillStyle = sheen
+                // Whisper-subtle vertical glass depth (no bright glare spots)
+                var depthGrad = ctx.createLinearGradient(0, 0, 0, h)
+                depthGrad.addColorStop(0.00, "rgba(255, 255, 255, 0.045)")
+                depthGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.00)")
+                depthGrad.addColorStop(1.00, "rgba(0, 0, 0, 0.10)")
+                ctx.fillStyle = depthGrad
                 ctx.fillRect(0, 0, w, h)
-
-                // Subtle bottom-right internal refraction bounce
-                var bounceR = Math.max(w, h) * 0.55
-                var bounce = ctx.createRadialGradient(w * 0.85, h * 1.15, 2, w * 0.85, h * 1.15, bounceR)
-                bounce.addColorStop(0.00, "rgba(210, 232, 255, 0.12)")
-                bounce.addColorStop(0.55, "rgba(210, 232, 255, 0.02)")
-                bounce.addColorStop(1.00, "rgba(210, 232, 255, 0.00)")
-                ctx.fillStyle = bounce
-                ctx.fillRect(0, 0, w, h)
-
-                // Crisp top meniscus highlight line inside glass edge
-                var topLine = ctx.createLinearGradient(w * 0.10, 0, w * 0.90, 0)
-                topLine.addColorStop(0.0, "rgba(255, 255, 255, 0.00)")
-                topLine.addColorStop(0.35, "rgba(255, 255, 255, 0.34)")
-                topLine.addColorStop(0.65, "rgba(255, 255, 255, 0.26)")
-                topLine.addColorStop(1.0, "rgba(255, 255, 255, 0.00)")
-                ctx.fillStyle = topLine
-                ctx.fillRect(r * 0.5, 1.5, w - r, 1.2)
 
                 ctx.restore()
 
-                // 2. Subtle inner dark glass thickness inset
-                roundedRectPath(ctx, 2.0, 2.0, w - 4.0, h - 4.0, Math.max(2, r - 1.5))
+                // 2. Quiet Breeze-style hairline border (subtly lighter on top edge)
+                roundedRectPath(ctx, 0.5, 0.5, w - 1.0, h - 1.0, r)
+                var rimGrad = ctx.createLinearGradient(0, 0, 0, h)
+                rimGrad.addColorStop(0.00, "rgba(255, 255, 255, 0.14)")
+                rimGrad.addColorStop(0.35, "rgba(255, 255, 255, 0.08)")
+                rimGrad.addColorStop(1.00, "rgba(255, 255, 255, 0.05)")
                 ctx.lineWidth = 1.0
-                ctx.strokeStyle = "rgba(0, 0, 0, 0.18)"
-                ctx.stroke()
-
-                // 3. Directional Liquid Glass specular rim (bright top-left + reflected bottom-right)
-                roundedRectPath(ctx, 0.75, 0.75, w - 1.5, h - 1.5, r - 0.5)
-                var rimGrad = ctx.createLinearGradient(0, 0, w, h)
-                rimGrad.addColorStop(0.00, "rgba(255, 255, 255, 0.72)")
-                rimGrad.addColorStop(0.24, "rgba(255, 255, 255, 0.28)")
-                rimGrad.addColorStop(0.52, "rgba(255, 255, 255, 0.11)")
-                rimGrad.addColorStop(0.78, "rgba(255, 255, 255, 0.20)")
-                rimGrad.addColorStop(1.00, "rgba(255, 255, 255, 0.44)")
-                ctx.lineWidth = 1.35
                 ctx.strokeStyle = rimGrad
                 ctx.stroke()
             }
         }
 
-        // Background drag + context menu area (left drags, right opens menu even when empty)
+        // Background drag + context menu area
         MouseArea {
             id: dragArea
             anchors.fill: parent
@@ -184,37 +166,37 @@ Item {
         Column {
             visible: root.isEmpty
             anchors.centerIn: parent
-            spacing: 4
+            spacing: 3
 
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
                 text: "Немає девайсів"
-                color: "#FFFFFF"
+                color: root.fgPrimary
                 font.pixelSize: 13
-                font.weight: Font.DemiBold
+                font.weight: Font.Medium
             }
             Text {
                 anchors.horizontalCenter: parent.horizontalCenter
-                text: "Додайте девайс через іконку в треї"
-                color: Qt.rgba(1, 1, 1, 0.78)
+                text: "Додайте через іконку в треї"
+                color: root.fgSecondary
                 font.pixelSize: 11
             }
         }
 
-        // MODE A (Detailed, 1 device): Expanded horizontal Liquid Glass capsule
+        // MODE A (Detailed, 1 device): Compact Breeze Dark horizontal card
         Repeater {
             model: (!root.isMinimal && root.isSingle) ? deviceManager : null
 
             Item {
                 anchors.fill: parent
-                anchors.leftMargin: 16
-                anchors.rightMargin: 16
-                anchors.topMargin: 10
-                anchors.bottomMargin: 10
+                anchors.leftMargin: 14
+                anchors.rightMargin: 14
+                anchors.topMargin: 9
+                anchors.bottomMargin: 9
 
                 RowLayout {
                     anchors.fill: parent
-                    spacing: 14
+                    spacing: 13
 
                     Column {
                         Layout.alignment: Qt.AlignVCenter
@@ -222,7 +204,7 @@ Item {
 
                         DeviceRing {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            ringSize: 58
+                            ringSize: 50
                             percent: model.batteryPercent
                             hasBattery: model.hasBattery
                             iconName: model.icon
@@ -234,65 +216,65 @@ Item {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: model.hasBattery ? (model.batteryPercent + "%") : "—"
-                            color: Qt.rgba(1, 1, 1, model.isSleeping || model.isDisconnected ? 0.72 : 0.98)
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
+                            color: (model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary
+                            font.pixelSize: 12
+                            font.weight: Font.Medium
                         }
                     }
 
                     Column {
                         Layout.fillWidth: true
                         Layout.alignment: Qt.AlignVCenter
-                        spacing: 6
+                        spacing: 5
 
                         Text {
                             width: parent.width
                             text: model.name
-                            color: "#FFFFFF"
-                            font.pixelSize: 14
-                            font.weight: Font.DemiBold
+                            color: root.fgPrimary
+                            font.pixelSize: 13
+                            font.weight: Font.Medium
                             elide: Text.ElideRight
                         }
 
                         Row {
-                            spacing: 6
+                            spacing: 5
                             visible: model.pollingText.length > 0 || model.dpiText.length > 0
 
                             Rectangle {
                                 visible: model.pollingText.length > 0
-                                radius: 9
-                                color: Qt.rgba(52 / 255, 216 / 255, 89 / 255, 0.16)
+                                radius: 5
+                                color: Qt.rgba(1, 1, 1, 0.06)
                                 border.width: 1
-                                border.color: Qt.rgba(120 / 255, 250 / 255, 155 / 255, 0.42)
-                                width: pollingLbl.implicitWidth + 14
-                                height: 21
+                                border.color: Qt.rgba(1, 1, 1, 0.09)
+                                width: pollingLbl.implicitWidth + 11
+                                height: 19
 
                                 Text {
                                     id: pollingLbl
                                     anchors.centerIn: parent
                                     text: model.pollingText
-                                    color: "#C4FFD2"
-                                    font.pixelSize: 11
-                                    font.weight: Font.DemiBold
+                                    color: root.fgMuted
+                                    font.pixelSize: 10
+                                    font.weight: Font.Medium
                                 }
                             }
 
                             Rectangle {
                                 visible: model.dpiText.length > 0
-                                radius: 9
-                                color: Qt.rgba(1, 1, 1, 0.11)
+                                radius: 5
+                                color: Qt.rgba(1, 1, 1, 0.06)
                                 border.width: 1
-                                border.color: Qt.rgba(1, 1, 1, 0.28)
-                                width: dpiLbl.implicitWidth + 14
-                                height: 21
+                                border.color: Qt.rgba(1, 1, 1, 0.09)
+                                width: dpiLbl.implicitWidth + 11
+                                height: 19
 
                                 Text {
                                     id: dpiLbl
                                     anchors.centerIn: parent
                                     text: model.dpiText
-                                    color: "#FFFFFF"
-                                    font.pixelSize: 11
-                                    font.weight: Font.DemiBold
+                                    color: root.fgMuted
+                                    font.pixelSize: 10
+                                    font.weight: Font.Medium
                                 }
                             }
                         }
@@ -300,8 +282,8 @@ Item {
                         Text {
                             width: parent.width
                             elide: Text.ElideRight
-                            color: Qt.rgba(1, 1, 1, 0.84)
-                            font.pixelSize: 12
+                            color: root.fgSecondary
+                            font.pixelSize: 11
                             text: {
                                 if (model.isCharging) return "Заряджається…"
                                 if (model.isDisconnected) return "Відключено · " + model.activeTimeCompact
@@ -339,7 +321,7 @@ Item {
                         detailedHoverTimer.stop()
                         if (windowController) windowController.hideHoverTooltip()
                         if (mouse.button === Qt.RightButton) {
-                            if (windowController) windowController.showContextMenu(model.deviceId, mouse.x + 16, mouse.y + 10)
+                            if (windowController) windowController.showContextMenu(model.deviceId, mouse.x + 14, mouse.y + 9)
                             return
                         }
                         pressPos = Qt.point(mouse.x, mouse.y)
@@ -367,26 +349,26 @@ Item {
             }
         }
 
-        // MODE B (Minimal 1+ devices) OR (Detailed 2+ devices): Ring tile / horizontal ring strip
+        // MODE B (Minimal 1+ devices) OR (Detailed 2+ devices): Clean ring tile / strip
         Row {
             visible: !root.isEmpty && (root.isMinimal || !root.isSingle)
             anchors.centerIn: parent
-            spacing: root.isMinimal ? 8 : 10
+            spacing: root.isMinimal ? 6 : 8
 
             Repeater {
                 model: (!root.isEmpty && (root.isMinimal || !root.isSingle)) ? deviceManager : null
 
                 Item {
-                    width: root.isMinimal ? (root.isSingle ? 78 : 68) : 70
-                    height: root.isMinimal ? 88 : 96
+                    width: root.isMinimal ? (root.isSingle ? 70 : 66) : 66
+                    height: root.isMinimal ? 78 : 88
 
                     Column {
                         anchors.centerIn: parent
-                        spacing: root.isMinimal ? 5 : 3
+                        spacing: root.isMinimal ? 4 : 3
 
                         DeviceRing {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            ringSize: root.isMinimal ? (root.isSingle ? 60 : 54) : 50
+                            ringSize: root.isMinimal ? (root.isSingle ? 52 : 48) : 46
                             percent: model.batteryPercent
                             hasBattery: model.hasBattery
                             iconName: model.icon
@@ -398,18 +380,18 @@ Item {
                         Text {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: model.hasBattery ? (model.batteryPercent + "%") : "—"
-                            color: Qt.rgba(1, 1, 1, model.isSleeping || model.isDisconnected ? 0.72 : 0.98)
-                            font.pixelSize: root.isMinimal ? 15 : 13
-                            font.weight: Font.DemiBold
+                            color: (model.isSleeping || model.isDisconnected) ? root.fgSecondary : root.fgPrimary
+                            font.pixelSize: root.isMinimal ? 13 : 12
+                            font.weight: Font.Medium
                         }
 
                         Text {
                             visible: !root.isMinimal
                             anchors.horizontalCenter: parent.horizontalCenter
-                            width: 68
+                            width: 64
                             horizontalAlignment: Text.AlignHCenter
                             elide: Text.ElideRight
-                            color: Qt.rgba(1, 1, 1, 0.80)
+                            color: root.fgSecondary
                             font.pixelSize: 10
                             text: {
                                 if (model.isCharging) return "Заряд"
