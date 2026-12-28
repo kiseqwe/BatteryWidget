@@ -1,5 +1,6 @@
 #include "ui/TrayController.h"
 
+#include <QActionGroup>
 #include <QIcon>
 
 namespace bw {
@@ -11,6 +12,24 @@ TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
       m_menu(std::make_unique<QMenu>()) {
     m_tray->setIcon(QIcon(QStringLiteral(":/icons/tray.svg")));
 
+    QMenu *modeMenu = m_menu->addMenu(QStringLiteral("Вигляд"));
+    auto *modeGroup = new QActionGroup(modeMenu);
+    modeGroup->setExclusive(true);
+
+    m_detailedAction = modeMenu->addAction(QStringLiteral("Детальний"));
+    m_detailedAction->setCheckable(true);
+    modeGroup->addAction(m_detailedAction);
+    connect(m_detailedAction, &QAction::triggered, this, [this]() {
+        m_deviceManager->setMinimalMode(false);
+    });
+
+    m_minimalAction = modeMenu->addAction(QStringLiteral("Мінімалізм"));
+    m_minimalAction->setCheckable(true);
+    modeGroup->addAction(m_minimalAction);
+    connect(m_minimalAction, &QAction::triggered, this, [this]() {
+        m_deviceManager->setMinimalMode(true);
+    });
+
     QAction *addAct = m_menu->addAction(QStringLiteral("Додати девайс…"));
     connect(addAct, &QAction::triggered, this, &TrayController::addDeviceRequested);
 
@@ -21,6 +40,8 @@ TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
 
     m_tray->setContextMenu(m_menu.get());
     connect(m_deviceManager, &DeviceManager::traySummaryChanged, this, &TrayController::updateTooltip);
+    connect(m_deviceManager, &DeviceManager::minimalModeChanged, this, &TrayController::syncModeActions);
+    syncModeActions();
     updateTooltip();
 }
 
@@ -30,6 +51,16 @@ void TrayController::show() {
 
 void TrayController::updateTooltip() {
     m_tray->setToolTip(m_deviceManager->traySummary());
+}
+
+void TrayController::syncModeActions() {
+    const bool minimal = m_deviceManager->minimalMode();
+    if (m_detailedAction) {
+        m_detailedAction->setChecked(!minimal);
+    }
+    if (m_minimalAction) {
+        m_minimalAction->setChecked(minimal);
+    }
 }
 
 } // namespace bw

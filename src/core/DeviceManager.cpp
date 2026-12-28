@@ -285,6 +285,7 @@ void DeviceManager::initialize() {
     endResetModel();
     emit countChanged();
     emit traySummaryChanged();
+    emit minimalModeChanged();
 
     // Wire event-driven UPower signals if present and do one-shot initial read for tracked UPower devices
     for (const auto &prov : m_providers) {
@@ -440,6 +441,19 @@ QList<DeviceConfig> DeviceManager::trackedDevices() const {
 
 AppConfig DeviceManager::currentConfig() const {
     return m_config;
+}
+
+bool DeviceManager::minimalMode() const {
+    return m_config.minimalMode;
+}
+
+void DeviceManager::setMinimalMode(bool minimal) {
+    if (m_config.minimalMode == minimal) {
+        return;
+    }
+    m_config.minimalMode = minimal;
+    persistConfig();
+    emit minimalModeChanged();
 }
 
 void DeviceManager::saveWindowGeometry(int x, int y, const QString &screenName) {

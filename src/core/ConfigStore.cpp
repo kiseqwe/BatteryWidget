@@ -42,6 +42,8 @@ AppConfig ConfigStore::load() const {
         cfg.windowY = win.value(QStringLiteral("y")).toInt(-1);
     }
     cfg.screenName = win.value(QStringLiteral("screen")).toString();
+    cfg.minimalMode = (root.value(QStringLiteral("display_mode")).toString().trimmed().toLower()
+                       == QLatin1String("minimal"));
 
     const QJsonArray devArr = root.value(QStringLiteral("devices")).toArray();
     for (const QJsonValue &dv : devArr) {
@@ -90,6 +92,8 @@ bool ConfigStore::saveAtomic(const AppConfig &config) const {
 
     QJsonObject root;
     root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("display_mode"),
+                config.minimalMode ? QStringLiteral("minimal") : QStringLiteral("detailed"));
     root.insert(QStringLiteral("window"), win);
     root.insert(QStringLiteral("devices"), devArr);
 

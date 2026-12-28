@@ -3,6 +3,7 @@
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QCursor>
 #include <QGuiApplication>
@@ -12,6 +13,7 @@
 #include <QRegion>
 #include <QScreen>
 #include <QSurfaceFormat>
+#include <QTimer>
 #include <algorithm>
 #include <cmath>
 
@@ -49,14 +51,16 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
     connect(m_view.get(), &QQuickWindow::frameSwapped, this, [this]() {
         m_awaitingFrameSwap = false;
     });
+    connect(m_view.get(), &QQuickWindow::sceneGraphInitialized,
+            this, &DesktopWidgetWindow::updateBlurMask, Qt::QueuedConnection);
     m_tooltip->setTextFormat(Qt::RichText);
     m_tooltip->setStyleSheet(QStringLiteral(
         "QLabel {"
-        "  background-color: rgba(24, 28, 36, 240);"
-        "  border: 1px solid rgba(255, 255, 255, 46);"
-        "  border-radius: 10px;"
-        "  color: #f3f5f8;"
-        "  padding: 9px 12px;"
+        "  background-color: rgba(16, 20, 28, 175);"
+        "  border: 1px solid rgba(255, 255, 255, 72);"
+        "  border-radius: 14px;"
+        "  color: #f6f8fb;"
+        "  padding: 10px 13px;"
         "  font-size: 12px;"
         "}"));
 }
@@ -113,6 +117,7 @@ void DesktopWidgetWindow::show() {
     applyPositionAndMargins();
     m_view->show();
     updateBlurMask();
+    QTimer::singleShot(0, this, &DesktopWidgetWindow::updateBlurMask);
 }
 
 void DesktopWidgetWindow::close() {
@@ -185,12 +190,14 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
 }
 
 void DesktopWidgetWindow::updateBlurMask() {
-    if (!m_view || !KWindowEffects::isEffectAvailable(KWindowEffects::BlurBehind)) {
+    if (!m_view || m_width <= 0 || m_height <= 0) {
         return;
     }
     QPainterPath path;
-    path.addRoundedRect(QRectF(0, 0, m_width, m_height), 22.0, 22.0);
+    path.addRoundedRect(QRectF(0, 0, m_width, m_height), 26.0, 26.0);
     const QRegion region(path.toFillPolygon().toPolygon());
+    // Call unconditionally: on KWin Wayland, ext_background_effect_manager_v1 binds
+    // asynchronously and KF6WindowSystem attaches/re-applies blur once the surface is ready.
     KWindowEffects::enableBlurBehind(m_view.get(), true, region);
 }
 
@@ -198,6 +205,28 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
     hideHoverTooltip();
     auto *menu = new QMenu();
     menu->setAttribute(Qt::WA_DeleteOnClose);
+
+    auto *modeGroup = new QActionGroup(menu);
+    modeGroup->setExclusive(true);
+    const bool isMinimal = m_deviceManager->minimalMode();
+
+    QAction *detailedAct = menu->addAction(QStringLiteral("Детальний режим"));
+    detailedAct->setCheckable(true);
+    detailedAct->setChecked(!isMinimal);
+    modeGroup->addAction(detailedAct);
+    connect(detailedAct, &QAction::triggered, this, [this]() {
+        m_deviceManager->setMinimalMode(false);
+    });
+
+    QAction *minimalAct = menu->addAction(QStringLiteral("Мінімалізм"));
+    minimalAct->setCheckable(true);
+    minimalAct->setChecked(isMinimal);
+    modeGroup->addAction(minimalAct);
+    connect(minimalAct, &QAction::triggered, this, [this]() {
+        m_deviceManager->setMinimalMode(true);
+    });
+
+    menu->addSeparator();
 
     if (!deviceId.isEmpty()) {
         QAction *resetAct = menu->addAction(QStringLiteral("Скинути цикл"));
@@ -289,6 +318,9 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
                 layerTip->setScreen(s);
             }
         }
+        QPainterPath tipPath;
+        tipPath.addRoundedRect(QRectF(0, 0, tipW, tipH), 14.0, 14.0);
+        KWindowEffects::enableBlurBehind(tw, true, QRegion(tipPath.toFillPolygon().toPolygon()));
     }
     m_tooltip->show();
 }

@@ -19,6 +19,7 @@ class DeviceManager : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(QString traySummary READ traySummary NOTIFY traySummaryChanged)
+    Q_PROPERTY(bool minimalMode READ minimalMode WRITE setMinimalMode NOTIFY minimalModeChanged)
 
 public:
     enum Roles {
@@ -66,6 +67,8 @@ public:
 
     QList<DeviceConfig> trackedDevices() const;
     AppConfig currentConfig() const;
+    bool minimalMode() const;
+    Q_INVOKABLE void setMinimalMode(bool minimal);
     void saveWindowGeometry(int x, int y, const QString &screenName);
     QString traySummary() const;
 
@@ -75,6 +78,7 @@ public:
 signals:
     void countChanged();
     void traySummaryChanged();
+    void minimalModeChanged();
     void discoveryReady(const QList<bw::DiscoveredDevice> &devices);
 
 private slots:

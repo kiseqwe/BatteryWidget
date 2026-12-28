@@ -42,8 +42,8 @@ private:
 
     int m_x = 24;
     int m_y = 24;
-    int m_width = 258;
-    int m_height = 102;
+    int m_width = 264;
+    int m_height = 106;
     QString m_screenName;
     bool m_hasSavedPos = false;
     bool m_layerConfigured = false;

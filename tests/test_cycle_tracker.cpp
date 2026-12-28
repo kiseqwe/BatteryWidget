@@ -176,6 +176,7 @@ private slots:
         cfg.windowX = 120;
         cfg.windowY = 48;
         cfg.screenName = QStringLiteral("DP-1");
+        cfg.minimalMode = true;
         cfg.devices.append({QStringLiteral("vgn-dragonfly"), QStringLiteral("compx_17b"),
                             QStringLiteral("vgn-dragonfly"), QStringLiteral("VGN Dragonfly"),
                             bw::IconType::Mouse});
@@ -185,6 +186,7 @@ private slots:
         QCOMPARE(loadedCfg.windowX, 120);
         QCOMPARE(loadedCfg.windowY, 48);
         QCOMPARE(loadedCfg.screenName, QStringLiteral("DP-1"));
+        QCOMPARE(loadedCfg.minimalMode, true);
         QCOMPARE(loadedCfg.devices.size(), 1);
         QCOMPARE(loadedCfg.devices[0].icon, bw::IconType::Mouse);
 

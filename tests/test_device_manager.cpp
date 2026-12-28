@@ -148,6 +148,21 @@ private slots:
         QCOMPARE(mgr.rowCount(), 1);
         QCOMPARE(cfgStore->load().devices.size(), 1);
         QCOMPARE(cfgStore->load().devices[0].displayName, QStringLiteral("My Mouse"));
+
+        // Verify display mode switching persists and emits signal
+        QSignalSpy modeSpy(&mgr, &bw::DeviceManager::minimalModeChanged);
+        QCOMPARE(mgr.minimalMode(), false);
+        mgr.setMinimalMode(true);
+        QCOMPARE(mgr.minimalMode(), true);
+        QCOMPARE(modeSpy.count(), 1);
+        QCOMPARE(cfgStore->load().minimalMode, true);
+        mgr.setMinimalMode(true); // no-op should not re-emit
+        QCOMPARE(modeSpy.count(), 1);
+        mgr.setMinimalMode(false);
+        QCOMPARE(mgr.minimalMode(), false);
+        QCOMPARE(modeSpy.count(), 2);
+        QCOMPARE(cfgStore->load().minimalMode, false);
+
         mgr.shutdown();
     }
 
