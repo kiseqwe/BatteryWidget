@@ -11,6 +11,8 @@ find_package(Qt6 REQUIRED COMPONENTS Core Test)
 
 add_library(battery_core STATIC
     src/core/DeviceTypes.h
+    src/core/ProfileRegistry.h
+    src/core/ProfileRegistry.cpp
     src/providers/CompxProtocol.h
     src/providers/CompxProtocol.cpp
 )
@@ -29,3 +31,4 @@ function(bw_add_test name source)
 endfunction()
 
 bw_add_test(test_compx_protocol tests/test_compx_protocol.cpp)
+bw_add_test(test_profile_registry tests/test_profile_registry.cpp)

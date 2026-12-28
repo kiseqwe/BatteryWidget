@@ -1,0 +1,24 @@
+{
+  "id": "vgn-dragonfly",
+  "name": "VGN Dragonfly",
+  "icon": "mouse",
+  "protocol": "compx_17b",
+  "match": [
+    {
+      "vendor_id": "3554",
+      "product_ids": ["f505"],
+      "report_id": 8,
+      "wired": false
+    },
+    {
+      "vendor_id": "3554",
+      "product_ids": ["f506"],
+      "report_id": 8,
+      "wired": true,
+      "skip_online_check": true
+    }
+  ],
+  "capabilities": ["battery", "voltage", "polling_rate", "dpi"],
+  "poll_battery_sec": 5,
+  "poll_settings_sec": 15
+}
