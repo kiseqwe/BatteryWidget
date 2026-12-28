@@ -1,0 +1,19 @@
+<RCC>
+    <qresource prefix="/icons">
+        <file alias="mouse.svg">icons/mouse.svg</file>
+        <file alias="headphones.svg">icons/headphones.svg</file>
+        <file alias="keyboard.svg">icons/keyboard.svg</file>
+        <file alias="gamepad.svg">icons/gamepad.svg</file>
+        <file alias="laptop.svg">icons/laptop.svg</file>
+        <file alias="generic.svg">icons/generic.svg</file>
+        <file alias="bolt.svg">icons/bolt.svg</file>
+        <file alias="tray.svg">icons/tray.svg</file>
+    </qresource>
+    <qresource prefix="/qml">
+        <file alias="DeviceRing.qml">qml/DeviceRing.qml</file>
+        <file alias="MainWidget.qml">qml/MainWidget.qml</file>
+    </qresource>
+    <qresource prefix="/profiles">
+        <file alias="vgn-dragonfly.json">../profiles/vgn-dragonfly.json</file>
+    </qresource>
+</RCC>

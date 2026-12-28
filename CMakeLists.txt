@@ -31,6 +31,7 @@ add_library(battery_core STATIC
     src/providers/HidTemplateProvider.cpp
     src/providers/UPowerProvider.h
     src/providers/UPowerProvider.cpp
+    resources/resources.qrc
 )
 target_include_directories(battery_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(battery_core PUBLIC Qt6::Core Qt6::DBus)
