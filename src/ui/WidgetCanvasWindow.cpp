@@ -20,7 +20,7 @@ namespace bw {
 namespace {
 
 constexpr double kPi = 3.14159265358979323846;
-constexpr double kCardRadius = 14.0;
+constexpr int kRippleDurationMs = 420;
 
 double easeOutCubic(double t) {
     const double u = 1.0 - std::clamp(t, 0.0, 1.0);
@@ -138,6 +138,8 @@ WidgetCanvasWindow::WidgetCanvasWindow(DeviceManager *deviceManager,
     m_appearScale.snap(0.96);
     m_pressScale.snap(1.0);
     m_cardHover.snap(0.0);
+    m_tiltX.snap(0.0);
+    m_tiltY.snap(0.0);
 
     syncFromTheme(false);
     syncFromModel(false);
@@ -216,6 +218,20 @@ void WidgetCanvasWindow::setCardOffset(int x, int y) {
     update();
 }
 
+void WidgetCanvasWindow::setScreenBackdropGeometry(const QRect &screenCardRect, const QSize &screenSize) {
+    if (m_screenCardRect == screenCardRect && m_screenSize == screenSize) {
+        return;
+    }
+    m_screenCardRect = screenCardRect;
+    m_screenSize = screenSize;
+    m_cachedGlassKey.clear();
+    update();
+}
+
+double WidgetCanvasWindow::currentCardRadius() const {
+    return m_cornerRadius.current;
+}
+
 void WidgetCanvasWindow::startAppearAnimation() {
     const qint64 now = m_clock.elapsed();
     m_appearOpacity.snap(0.0);
@@ -254,6 +270,9 @@ void WidgetCanvasWindow::syncFromTheme(bool animate) {
     const bool gradOn = m_themeEngine && m_themeEngine->borderGradientEnabled();
     const double bOp = gradOn ? m_themeEngine->borderOpacity() : 0.0;
     const double ambOp = gradOn ? m_themeEngine->ambientTintOpacity() : 0.0;
+    const bool isLiquid = !m_themeEngine || m_themeEngine->isLiquidGlass();
+    const double refrTarget = (isLiquid && m_themeEngine) ? m_themeEngine->refraction() : 0.0;
+    const double radiusTarget = isLiquid ? LiquidGlassRenderer::kLiquidRadius : LiquidGlassRenderer::kClassicRadius;
 
     if (animate) {
         m_animSurface.animateTo(surface, now, 280);
@@ -264,6 +283,8 @@ void WidgetCanvasWindow::syncFromTheme(bool animate) {
         m_fgMuted.animateTo(fgM, now, 240);
         m_borderOpacity.animateTo(bOp, now, 240);
         m_ambientOpacity.animateTo(ambOp, now, 240);
+        m_refraction.animateTo(refrTarget, now, 220);
+        m_cornerRadius.animateTo(radiusTarget, now, 220);
     } else {
         m_animSurface.snap(surface);
         m_animBorder1.snap(b1);
@@ -273,6 +294,12 @@ void WidgetCanvasWindow::syncFromTheme(bool animate) {
         m_fgMuted.snap(fgM);
         m_borderOpacity.snap(bOp);
         m_ambientOpacity.snap(ambOp);
+        m_refraction.snap(refrTarget);
+        m_cornerRadius.snap(radiusTarget);
+    }
+    m_cachedGlassKey.clear();
+    if (!isLiquid) {
+        m_cachedGlassBody = QImage();
     }
 
     const QString tint = m_themeEngine ? m_themeEngine->iconTintHex() : QStringLiteral("ffffff");
@@ -463,6 +490,19 @@ void WidgetCanvasWindow::onAnimTick() {
     anyActive |= m_fgMuted.tick(now);
     anyActive |= m_borderOpacity.tick(now);
     anyActive |= m_ambientOpacity.tick(now);
+    anyActive |= m_refraction.tick(now);
+    anyActive |= m_cornerRadius.tick(now);
+    anyActive |= m_tiltX.tick(now);
+    anyActive |= m_tiltY.tick(now);
+
+    if (m_rippleActive) {
+        if (now - m_rippleStartMs >= kRippleDurationMs) {
+            m_rippleActive = false;
+            m_cachedGlassKey.clear();
+        } else {
+            anyActive = true;
+        }
+    }
 
     bool anyChargingVisual = false;
     for (size_t i = 0; i < m_deviceAnims.size(); ++i) {
@@ -635,8 +675,9 @@ void WidgetCanvasWindow::paintEvent(QPaintEvent *) {
     paintGlassAndBorder(p, card);
 
     const QRectF content = card.adjusted(2.0, 2.0, -2.0, -2.0);
+    const double contentR = std::max(0.0, currentCardRadius() - 2.0);
     QPainterPath clipPath;
-    clipPath.addRoundedRect(content, std::max(0.0, kCardRadius - 2.0), std::max(0.0, kCardRadius - 2.0));
+    clipPath.addRoundedRect(content, contentR, contentR);
     p.setClipPath(clipPath);
 
     if (m_devices.isEmpty()) {
@@ -651,11 +692,101 @@ void WidgetCanvasWindow::paintEvent(QPaintEvent *) {
     emit framePainted();
 }
 
+void WidgetCanvasWindow::ensureLiquidBackdropCache(const QRectF &card, const LiquidGlassParams &params) {
+    if (!params.backdrop || params.backdrop->isNull() || params.refraction <= 0.005 ||
+        !params.screenCardRect.isValid() || !params.screenSize.isValid()) {
+        m_cachedGlassBody = QImage();
+        m_cachedGlassKey.clear();
+        return;
+    }
+
+    const quint64 wpRev = m_themeEngine ? m_themeEngine->wallpaperRevision() : 0;
+    const double dpr = std::max(1.0, devicePixelRatio());
+    const int pw = std::max(2, static_cast<int>(std::lround(card.width() * dpr)));
+    const int ph = std::max(2, static_cast<int>(std::lround(card.height() * dpr)));
+
+    // Quantize smooth animations slightly to avoid redundant rebuilds once settled
+    const QString key = QStringLiteral("%1x%2|%3|%4,%5,%6,%7|%8x%9|%10|%11|%12|%13|%14|%15,%16|%17")
+                            .arg(pw).arg(ph)
+                            .arg(static_cast<int>(std::lround(dpr * 100)))
+                            .arg(static_cast<int>(std::lround(params.screenCardRect.x())))
+                            .arg(static_cast<int>(std::lround(params.screenCardRect.y())))
+                            .arg(static_cast<int>(std::lround(params.screenCardRect.width())))
+                            .arg(static_cast<int>(std::lround(params.screenCardRect.height())))
+                            .arg(static_cast<int>(std::lround(params.screenSize.width())))
+                            .arg(static_cast<int>(std::lround(params.screenSize.height())))
+                            .arg(wpRev)
+                            .arg(static_cast<int>(std::lround(params.refraction * 1000)))
+                            .arg(static_cast<int>(std::lround(params.glassOpacity * 1000)))
+                            .arg(params.surfaceColor.rgba())
+                            .arg(params.isLight ? 1 : 0)
+                            .arg(static_cast<int>(std::lround(params.tiltNorm.x() * 40)))
+                            .arg(static_cast<int>(std::lround(params.tiltNorm.y() * 40)))
+                            .arg(params.hasRipple ? static_cast<int>(std::lround(params.rippleProgress * 60)) : -1)
+                        + QStringLiteral("|%1|%2")
+                              .arg(static_cast<int>(std::lround(params.hoverLevel * 40)))
+                              .arg(static_cast<int>(std::lround(params.cornerRadius * 10)));
+
+    if (key == m_cachedGlassKey && !m_cachedGlassBody.isNull()) {
+        return;
+    }
+
+    LiquidGlassParams renderParams = params;
+    renderParams.pixelSize = QSize(pw, ph);
+    renderParams.dpr = dpr;
+    m_cachedGlassBody = LiquidGlassRenderer::renderRefractedBody(renderParams);
+    m_cachedGlassKey = key;
+}
+
 void WidgetCanvasWindow::paintGlassAndBorder(QPainter &p, const QRectF &card) {
+    const bool isLiquid = !m_themeEngine || m_themeEngine->isLiquidGlass();
+    if (!isLiquid) {
+        paintClassicGlassAndBorder(p, card);
+        return;
+    }
+
+    LiquidGlassParams params;
+    params.dpr = std::max(1.0, devicePixelRatio());
+    params.cornerRadius = currentCardRadius();
+    params.refraction = m_refraction.current;
+    params.glassOpacity = m_themeEngine ? m_themeEngine->glassOpacity() : 0.60;
+    params.isLight = m_themeEngine && m_themeEngine->isLight();
+    params.surfaceColor = m_animSurface.current;
+    params.borderColor1 = m_animBorder1.current;
+    params.borderColor2 = m_animBorder2.current;
+    params.neutralBorderColor = m_themeEngine ? m_themeEngine->neutralBorderColor() : QColor(255, 255, 255, 36);
+    params.borderWidth = m_themeEngine ? m_themeEngine->borderWidth() : 1.25;
+    params.borderOpacity = m_borderOpacity.current;
+    params.ambientOpacity = m_ambientOpacity.current;
+    params.hoverLevel = m_cardHover.current;
+    params.tiltNorm = QPointF(m_tiltX.current, m_tiltY.current);
+
+    if (m_rippleActive) {
+        const double rawT = std::clamp(static_cast<double>(m_clock.elapsed() - m_rippleStartMs) / kRippleDurationMs,
+                                       0.0, 1.0);
+        params.hasRipple = true;
+        params.rippleOriginNorm = m_rippleOriginNorm;
+        params.rippleProgress = easeOutCubic(rawT);
+    }
+
+    if (m_themeEngine && !m_themeEngine->wallpaperBackdrop().isNull() &&
+        m_screenCardRect.isValid() && m_screenSize.isValid()) {
+        params.backdrop = &m_themeEngine->wallpaperBackdrop();
+        // Match animated card size in screen coordinates so resizing morphs refraction seamlessly
+        params.screenCardRect = QRectF(m_screenCardRect.x(), m_screenCardRect.y(), card.width(), card.height());
+        params.screenSize = QSizeF(m_screenSize);
+        params.fillMode = m_themeEngine->wallpaperFillMode();
+    }
+
+    ensureLiquidBackdropCache(card, params);
+    LiquidGlassRenderer::paintGlassSurface(p, card, params, m_cachedGlassBody.isNull() ? nullptr : &m_cachedGlassBody);
+}
+
+void WidgetCanvasWindow::paintClassicGlassAndBorder(QPainter &p, const QRectF &card) {
     const bool isLight = m_themeEngine && m_themeEngine->isLight();
     const double hover = m_cardHover.current;
     const double baseGlass = m_themeEngine ? m_themeEngine->glassOpacity() : 0.60;
-    const double radius = std::min({kCardRadius, card.width() * 0.5, card.height() * 0.5});
+    const double radius = std::min({currentCardRadius(), card.width() * 0.5, card.height() * 0.5});
 
     QPainterPath bodyPath;
     bodyPath.addRoundedRect(card, radius, radius);
@@ -825,15 +956,21 @@ void WidgetCanvasWindow::paintSingleDevice(QPainter &p,
         if (showChips) {
             double cx = infoX;
             p.setFont(chipFont);
+            const bool isLiquid = !m_themeEngine || m_themeEngine->isLiquidGlass();
+            const bool isLight = m_themeEngine && m_themeEngine->isLight();
 
             const bool showFirst = dev.isWiredOnly || !dev.pollingText.isEmpty();
             if (showFirst) {
                 const QString t1 = dev.isWiredOnly ? QStringLiteral("USB") : dev.pollingText;
-                const double w1 = chipFm.horizontalAdvance(t1) + 11.0;
+                const double w1 = chipFm.horizontalAdvance(t1) + (isLiquid ? 14.0 : 11.0);
                 const QRectF chipRect(cx, y, w1, 19.0);
-                p.setPen(QPen(chipBorder, 1.0));
-                p.setBrush(chipBg);
-                p.drawRoundedRect(chipRect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
+                if (isLiquid) {
+                    LiquidGlassRenderer::paintLiquidPill(p, chipRect, isLight, m_cardHover.current * 0.4);
+                } else {
+                    p.setPen(QPen(chipBorder, 1.0));
+                    p.setBrush(chipBg);
+                    p.drawRoundedRect(chipRect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
+                }
                 p.setPen(m_fgMuted.current);
                 p.drawText(chipRect, Qt::AlignCenter, t1);
                 cx += w1 + 5.0;
@@ -842,14 +979,18 @@ void WidgetCanvasWindow::paintSingleDevice(QPainter &p,
             const bool showSecond = dev.isWiredOnly ? !dev.hubHost.isEmpty() : !dev.dpiText.isEmpty();
             if (showSecond) {
                 const QString raw2 = dev.isWiredOnly ? dev.hubHost : dev.dpiText;
-                const double textW = std::min(chipFm.horizontalAdvance(raw2), 94.0);
-                const double w2 = std::min(104.0, textW + 11.0);
+                const double textW = std::min(chipFm.horizontalAdvance(raw2), 92.0);
+                const double w2 = std::min(104.0, textW + (isLiquid ? 14.0 : 11.0));
                 const QRectF chipRect(cx, y, w2, 19.0);
-                p.setPen(QPen(chipBorder, 1.0));
-                p.setBrush(chipBg);
-                p.drawRoundedRect(chipRect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
+                if (isLiquid) {
+                    LiquidGlassRenderer::paintLiquidPill(p, chipRect, isLight, m_cardHover.current * 0.4);
+                } else {
+                    p.setPen(QPen(chipBorder, 1.0));
+                    p.setBrush(chipBg);
+                    p.drawRoundedRect(chipRect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
+                }
                 p.setPen(m_fgMuted.current);
-                const QString elided2 = chipFm.elidedText(raw2, Qt::ElideRight, w2 - 10.0);
+                const QString elided2 = chipFm.elidedText(raw2, Qt::ElideRight, w2 - 11.0);
                 p.drawText(chipRect, Qt::AlignCenter, elided2);
             }
             y += chipsH + 5.0;
@@ -921,9 +1062,31 @@ void WidgetCanvasWindow::paintMultiDevices(QPainter &p, const QRectF &content) {
 
         // Hover pill behind clickable slot
         if (st.hoverLevel.current > 0.01 && dev.hasHubUrl) {
-            p.setPen(Qt::NoPen);
-            p.setBrush(QColor::fromRgbF(1.0, 1.0, 1.0, 0.055 * st.hoverLevel.current));
-            p.drawRoundedRect(slot, 10.0, 10.0);
+            const bool isLiquid = !m_themeEngine || m_themeEngine->isLiquidGlass();
+            const bool isLight = m_themeEngine && m_themeEngine->isLight();
+            if (isLiquid) {
+                p.save();
+                p.setOpacity(p.opacity() * st.hoverLevel.current);
+                const QRectF pillRect = slot.adjusted(1.5, 1.5, -1.5, -1.5);
+                QPainterPath slotPath;
+                slotPath.addRoundedRect(pillRect, 13.0, 13.0);
+                QLinearGradient sg(pillRect.topLeft(), pillRect.bottomLeft());
+                sg.setColorAt(0.0, isLight ? QColor(255, 255, 255, 115) : QColor(255, 255, 255, 34));
+                sg.setColorAt(1.0, isLight ? QColor(240, 245, 252, 55) : QColor(255, 255, 255, 10));
+                p.fillPath(slotPath, sg);
+                QLinearGradient rimG(pillRect.topLeft(), pillRect.bottomRight());
+                rimG.setColorAt(0.0, isLight ? QColor(255, 255, 255, 200) : QColor(255, 255, 255, 110));
+                rimG.setColorAt(0.5, QColor(255, 255, 255, 22));
+                rimG.setColorAt(1.0, isLight ? QColor(255, 255, 255, 130) : QColor(255, 255, 255, 68));
+                p.setPen(QPen(QBrush(rimG), 1.0));
+                p.setBrush(Qt::NoBrush);
+                p.drawRoundedRect(pillRect.adjusted(0.5, 0.5, -0.5, -0.5), 12.5, 12.5);
+                p.restore();
+            } else {
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor::fromRgbF(1.0, 1.0, 1.0, 0.055 * st.hoverLevel.current));
+                p.drawRoundedRect(slot, 10.0, 10.0);
+            }
         }
 
         const double ringSz = st.ringSize.current;
@@ -1173,6 +1336,19 @@ void WidgetCanvasWindow::updateHoverTarget(const QPointF &pos) {
         ensureAnimating();
     }
 
+    if (insideCard && (!m_themeEngine || m_themeEngine->isLiquidGlass())) {
+        const QRectF card = cardRectF();
+        const double tx = std::clamp((pos.x() - card.center().x()) / std::max(1.0, card.width() * 0.5), -1.0, 1.0);
+        const double ty = std::clamp((pos.y() - card.center().y()) / std::max(1.0, card.height() * 0.5), -1.0, 1.0);
+        m_tiltX.animateTo(tx, now, 95);
+        m_tiltY.animateTo(ty, now, 95);
+        ensureAnimating();
+    } else if (!insideCard) {
+        m_tiltX.animateTo(0.0, now, 220);
+        m_tiltY.animateTo(0.0, now, 220);
+        ensureAnimating();
+    }
+
     const int newIdx = insideCard ? hitTestDevice(pos) : -1;
     if (newIdx != m_hoveredIndex) {
         m_hoveredIndex = newIdx;
@@ -1224,11 +1400,21 @@ void WidgetCanvasWindow::mousePressEvent(QMouseEvent *event) {
     }
 
     if (event->button() == Qt::LeftButton) {
+        const qint64 now = m_clock.elapsed();
         m_pressPos = pos;
         m_pointerDown = true;
         m_dragging = false;
         m_pressedIndex = idx;
-        m_pressScale.animateTo(0.985, m_clock.elapsed(), 130);
+        m_pressScale.animateTo(0.985, now, 130);
+
+        if (!m_themeEngine || m_themeEngine->isLiquidGlass()) {
+            const QRectF card = cardRectF();
+            m_rippleOriginNorm = QPointF(
+                std::clamp((pos.x() - card.x()) / std::max(1.0, card.width()), 0.0, 1.0),
+                std::clamp((pos.y() - card.y()) / std::max(1.0, card.height()), 0.0, 1.0));
+            m_rippleStartMs = now;
+            m_rippleActive = true;
+        }
         ensureAnimating();
         if (idx < 0) {
             // Empty background drag starts immediately
@@ -1289,6 +1475,8 @@ bool WidgetCanvasWindow::event(QEvent *ev) {
         if (m_isHovered) {
             m_isHovered = false;
             m_cardHover.animateTo(0.0, now, 180);
+            m_tiltX.animateTo(0.0, now, 240);
+            m_tiltY.animateTo(0.0, now, 240);
             ensureAnimating();
         }
         if (m_hoveredIndex >= 0) {

@@ -31,6 +31,9 @@ struct WallpaperPalette {
 class ThemeEngine : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool isLight READ isLight NOTIFY themeChanged)
+    Q_PROPERTY(QString glassStyle READ glassStyle NOTIFY themeChanged)
+    Q_PROPERTY(bool isLiquidGlass READ isLiquidGlass NOTIFY themeChanged)
+    Q_PROPERTY(double refraction READ refraction NOTIFY themeChanged)
     Q_PROPERTY(QColor surfaceColor READ surfaceColor NOTIFY themeChanged)
     Q_PROPERTY(double glassOpacity READ glassOpacity NOTIFY themeChanged)
     Q_PROPERTY(QColor fgPrimary READ fgPrimary NOTIFY themeChanged)
@@ -67,6 +70,9 @@ public:
     void ensureWallpaperLoaded();
 
     bool isLight() const { return m_isLight; }
+    QString glassStyle() const { return m_appearance.glassStyle; }
+    bool isLiquidGlass() const { return m_appearance.glassStyle == QLatin1String("liquid"); }
+    double refraction() const { return m_appearance.refraction; }
     QColor surfaceColor() const { return m_surfaceColor; }
     double glassOpacity() const { return m_appearance.glassOpacity; }
     QColor fgPrimary() const { return m_fgPrimary; }
@@ -95,6 +101,9 @@ public:
     QColor wallpaperColor2() const { return m_wallpaperPalette.accent2; }
     bool wallpaperIsLight() const { return m_wallpaperPalette.isLight; }
     bool hasWallpaper() const { return m_wallpaperPalette.valid; }
+    const QImage &wallpaperBackdrop() const { return m_wallpaperBackdrop; }
+    int wallpaperFillMode() const { return m_wallpaperFillMode; }
+    quint64 wallpaperRevision() const { return m_wallpaperRevision; }
 
     QColor systemAccent1() const { return m_systemAccent1; }
     QColor systemAccent2() const { return m_systemAccent2; }
@@ -103,7 +112,9 @@ public:
     static QList<GradientPresetInfo> presets();
     static GradientPresetInfo findPreset(const QString &id);
     static WallpaperPalette extractWallpaperPalette(const QImage &image);
-    static QString parsePlasmaWallpaperFromConfig(const QString &appletsrcPath, int screenIndex = -1);
+    static QString parsePlasmaWallpaperFromConfig(const QString &appletsrcPath,
+                                                  int screenIndex = -1,
+                                                  int *outFillMode = nullptr);
 
 signals:
     void themeChanged();
@@ -111,9 +122,10 @@ signals:
 private:
     void setupConfigWatcher();
     void readSystemTheme();
-    void readWallpaper();
+    void readWallpaper(bool keepBackdrop);
     void recomputeResolvedColors();
-    QString detectWallpaperPath() const;
+    QString detectWallpaperPath(int *outFillMode = nullptr) const;
+    bool needsWallpaperBackdrop() const;
 
     AppearanceConfig m_appearance;
     QString m_screenName;
@@ -132,6 +144,9 @@ private:
     QString m_wallpaperPath;
     QString m_wallpaperFileName;
     WallpaperPalette m_wallpaperPalette;
+    QImage m_wallpaperBackdrop;
+    int m_wallpaperFillMode = 2; // KDE Plasma FillMode: 2 = KeepAspectRatioByExpanding
+    quint64 m_wallpaperRevision = 0;
 
     // Resolved active theme properties
     bool m_isLight = false;

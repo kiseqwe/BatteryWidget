@@ -144,12 +144,14 @@ struct DeviceConfig {
 
 struct AppearanceConfig {
     QString themeMode = QStringLiteral("system");       // "system" | "wallpaper" | "dark" | "light"
+    QString glassStyle = QStringLiteral("liquid");      // "liquid" | "classic"
+    double refraction = 0.65;                           // 0.0 .. 1.0 (optical bevel refraction & dispersion)
     QString borderStyle = QStringLiteral("subtle");     // "off" | "subtle" | "vivid"
     QString gradientSource = QStringLiteral("preset");  // "system" | "wallpaper" | "preset" | "custom"
     QString gradientPreset = QStringLiteral("emerald"); // "emerald" | "graphite" | "cyan" | "indigo" | "amber" | "rose" | "aurora"
     QString customColor1 = QStringLiteral("#62b87e");
     QString customColor2 = QStringLiteral("#38bdf8");
-    double glassOpacity = 0.60;                         // 0.30 .. 0.90
+    double glassOpacity = 0.60;                         // 0.15 .. 0.90
 
     bool operator==(const AppearanceConfig &other) const = default;
 };

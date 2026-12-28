@@ -78,6 +78,13 @@ AppearanceConfig ConfigStore::parseAppearance(const QJsonObject &ap) {
         ap.value(QStringLiteral("theme_mode")).toString(),
         {QStringLiteral("system"), QStringLiteral("wallpaper"), QStringLiteral("dark"), QStringLiteral("light")},
         QStringLiteral("system"));
+    out.glassStyle = sanitizeEnum(
+        ap.value(QStringLiteral("glass_style")).toString(),
+        {QStringLiteral("liquid"), QStringLiteral("classic")},
+        QStringLiteral("liquid"));
+    if (ap.contains(QStringLiteral("refraction")) && ap.value(QStringLiteral("refraction")).isDouble()) {
+        out.refraction = std::clamp(ap.value(QStringLiteral("refraction")).toDouble(0.65), 0.0, 1.0);
+    }
     out.borderStyle = sanitizeEnum(
         ap.value(QStringLiteral("border_style")).toString(),
         {QStringLiteral("off"), QStringLiteral("subtle"), QStringLiteral("vivid")},
@@ -96,7 +103,7 @@ AppearanceConfig ConfigStore::parseAppearance(const QJsonObject &ap) {
     out.customColor2 = sanitizeHexColor(
         ap.value(QStringLiteral("custom_color_2")).toString(), QStringLiteral("#38bdf8"));
     if (ap.contains(QStringLiteral("glass_opacity")) && ap.value(QStringLiteral("glass_opacity")).isDouble()) {
-        out.glassOpacity = std::clamp(ap.value(QStringLiteral("glass_opacity")).toDouble(0.60), 0.30, 0.90);
+        out.glassOpacity = std::clamp(ap.value(QStringLiteral("glass_opacity")).toDouble(0.60), 0.15, 0.90);
     }
     return out;
 }
@@ -104,12 +111,14 @@ AppearanceConfig ConfigStore::parseAppearance(const QJsonObject &ap) {
 QJsonObject ConfigStore::serializeAppearance(const AppearanceConfig &appearance) {
     QJsonObject ap;
     ap.insert(QStringLiteral("theme_mode"), appearance.themeMode);
+    ap.insert(QStringLiteral("glass_style"), appearance.glassStyle);
+    ap.insert(QStringLiteral("refraction"), std::clamp(appearance.refraction, 0.0, 1.0));
     ap.insert(QStringLiteral("border_style"), appearance.borderStyle);
     ap.insert(QStringLiteral("gradient_source"), appearance.gradientSource);
     ap.insert(QStringLiteral("gradient_preset"), appearance.gradientPreset);
     ap.insert(QStringLiteral("custom_color_1"), sanitizeHexColor(appearance.customColor1, QStringLiteral("#62b87e")));
     ap.insert(QStringLiteral("custom_color_2"), sanitizeHexColor(appearance.customColor2, QStringLiteral("#38bdf8")));
-    ap.insert(QStringLiteral("glass_opacity"), std::clamp(appearance.glassOpacity, 0.30, 0.90));
+    ap.insert(QStringLiteral("glass_opacity"), std::clamp(appearance.glassOpacity, 0.15, 0.90));
     return ap;
 }
 

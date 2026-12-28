@@ -1,6 +1,7 @@
 #include "ui/AddDeviceDialog.h"
 
 #include "core/AutostartManager.h"
+#include "core/LiquidGlassRenderer.h"
 #include "core/ProfileRegistry.h"
 #include "core/WebHubLauncher.h"
 #include "providers/UsbWiredProvider.h"
@@ -9,6 +10,8 @@
 #include <QDateTime>
 #include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QEvent>
 #include <QFile>
 #include <QFrame>
 #include <QGridLayout>
@@ -17,6 +20,7 @@
 #include <QLabel>
 #include <QLinearGradient>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPointer>
@@ -103,11 +107,66 @@ class AppearancePreviewWidget : public QWidget {
 public:
     explicit AppearancePreviewWidget(ThemeEngine *engine, QWidget *parent = nullptr)
         : QWidget(parent), m_engine(engine) {
-        setFixedHeight(98);
+        setFixedHeight(112);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        setMouseTracking(true);
+        setCursor(Qt::PointingHandCursor);
+        m_clock.start();
+        m_animTimer.setInterval(16);
+        connect(&m_animTimer, &QTimer::timeout, this, [this]() {
+            bool keep = false;
+            if (m_rippleActive) {
+                if (m_clock.elapsed() - m_rippleStartMs >= 420) {
+                    m_rippleActive = false;
+                } else {
+                    keep = true;
+                }
+            }
+            if (!keep) {
+                m_animTimer.stop();
+            }
+            update();
+        });
     }
 
 protected:
+    void mouseMoveEvent(QMouseEvent *event) override {
+        const QRectF cardRect = previewCardRect();
+        m_hovered = cardRect.contains(event->position());
+        if (m_hovered) {
+            m_tiltNorm = QPointF(
+                std::clamp((event->position().x() - cardRect.center().x()) / (cardRect.width() * 0.5), -1.0, 1.0),
+                std::clamp((event->position().y() - cardRect.center().y()) / (cardRect.height() * 0.5), -1.0, 1.0));
+        } else {
+            m_tiltNorm = QPointF(0.0, 0.0);
+        }
+        update();
+    }
+
+    void leaveEvent(QEvent *) override {
+        m_hovered = false;
+        m_tiltNorm = QPointF(0.0, 0.0);
+        update();
+    }
+
+    void mousePressEvent(QMouseEvent *event) override {
+        if (event->button() == Qt::LeftButton && m_engine && m_engine->isLiquidGlass()) {
+            const QRectF cardRect = previewCardRect();
+            if (cardRect.contains(event->position())) {
+                m_rippleOriginNorm = QPointF(
+                    std::clamp((event->position().x() - cardRect.x()) / cardRect.width(), 0.0, 1.0),
+                    std::clamp((event->position().y() - cardRect.y()) / cardRect.height(), 0.0, 1.0));
+                m_rippleStartMs = m_clock.elapsed();
+                m_rippleActive = true;
+                if (!m_animTimer.isActive()) {
+                    m_animTimer.start();
+                }
+                update();
+            }
+        }
+        QWidget::mousePressEvent(event);
+    }
+
     void paintEvent(QPaintEvent *) override {
         if (!m_engine) {
             return;
@@ -118,75 +177,103 @@ protected:
 
         const QRectF outerRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
         QPainterPath outerClip;
-        outerClip.addRoundedRect(outerRect, 10, 10);
+        outerClip.addRoundedRect(outerRect, 12, 12);
         p.save();
         p.setClipPath(outerClip);
 
-        // Backdrop simulating dark or light desktop wallpaper
-        QLinearGradient bgGrad(outerRect.topLeft(), outerRect.bottomRight());
-        if (m_engine->isLight()) {
-            bgGrad.setColorAt(0.0, QColor(0xdc, 0xe3, 0xec));
-            bgGrad.setColorAt(1.0, QColor(0xc8, 0xd2, 0xe0));
-        } else {
-            bgGrad.setColorAt(0.0, QColor(0x10, 0x13, 0x17));
-            bgGrad.setColorAt(1.0, QColor(0x1b, 0x20, 0x26));
+        // Diagonal luminous showcase backdrop (rebuilt only when size/theme/accent changes)
+        const QString bgKey = QStringLiteral("%1x%2|%3|%4|%5")
+                                  .arg(width()).arg(height())
+                                  .arg(m_engine->isLight() ? 1 : 0)
+                                  .arg(m_engine->borderColor1().rgba())
+                                  .arg(m_engine->borderColor2().rgba());
+        if (bgKey != m_backdropKey || m_backdrop.isNull()) {
+            m_backdrop = LiquidGlassRenderer::createPreviewBackdrop(
+                size(), m_engine->isLight(), m_engine->borderColor1(), m_engine->borderColor2());
+            m_backdropKey = bgKey;
         }
-        p.fillRect(outerRect, bgGrad);
-
-        // Subtle wallpaper-inspired dot grid so glass translucency is visible
-        p.setPen(Qt::NoPen);
-        p.setBrush(m_engine->isLight() ? QColor(30, 40, 55, 22) : QColor(255, 255, 255, 22));
-        for (int gx = 14; gx < width(); gx += 16) {
-            for (int gy = 12; gy < height(); gy += 16) {
-                p.drawEllipse(QPointF(gx, gy), 1.1, 1.1);
-            }
-        }
+        p.drawImage(rect(), m_backdrop);
 
         // Miniature widget capsule centered
-        const QRectF cardRect((width() - 224.0) / 2.0, (height() - 82.0) / 2.0, 224.0, 82.0);
-        QPainterPath cardPath;
-        cardPath.addRoundedRect(cardRect, 14.0, 14.0);
+        const QRectF cardRect = previewCardRect();
+        const bool isLiquid = m_engine->isLiquidGlass();
 
-        QColor surf = m_engine->surfaceColor();
-        surf.setAlphaF(static_cast<float>(m_engine->glassOpacity()));
-        p.fillPath(cardPath, surf);
+        if (isLiquid) {
+            LiquidGlassParams gp;
+            gp.dpr = std::max(1.0, devicePixelRatioF());
+            gp.pixelSize = QSize(std::max(2, static_cast<int>(std::lround(cardRect.width() * gp.dpr))),
+                                 std::max(2, static_cast<int>(std::lround(cardRect.height() * gp.dpr))));
+            gp.cornerRadius = LiquidGlassRenderer::kLiquidRadius;
+            gp.refraction = m_engine->refraction();
+            gp.glassOpacity = m_engine->glassOpacity();
+            gp.isLight = m_engine->isLight();
+            gp.surfaceColor = m_engine->surfaceColor();
+            gp.borderColor1 = m_engine->borderColor1();
+            gp.borderColor2 = m_engine->borderColor2();
+            gp.neutralBorderColor = m_engine->neutralBorderColor();
+            gp.borderWidth = m_engine->borderWidth();
+            gp.borderOpacity = m_engine->borderGradientEnabled() ? m_engine->borderOpacity() : 0.0;
+            gp.ambientOpacity = m_engine->borderGradientEnabled() ? m_engine->ambientTintOpacity() : 0.0;
+            gp.hoverLevel = m_hovered ? 1.0 : 0.0;
+            gp.tiltNorm = m_tiltNorm;
+            if (m_rippleActive) {
+                const double rawT = std::clamp(static_cast<double>(m_clock.elapsed() - m_rippleStartMs) / 420.0, 0.0, 1.0);
+                const double u = 1.0 - rawT;
+                gp.hasRipple = true;
+                gp.rippleOriginNorm = m_rippleOriginNorm;
+                gp.rippleProgress = 1.0 - u * u * u;
+            }
+            gp.backdrop = &m_backdrop;
+            gp.screenCardRect = cardRect;
+            gp.screenSize = QSizeF(width(), height());
+            gp.fillMode = 0;
 
-        // Ambient gradient wash
-        if (m_engine->borderGradientEnabled() && m_engine->ambientTintOpacity() > 0.002) {
-            QLinearGradient wash(cardRect.topLeft(), cardRect.topRight());
-            QColor w1 = m_engine->borderColor1();
-            w1.setAlphaF(static_cast<float>(m_engine->ambientTintOpacity()));
-            QColor w2 = m_engine->borderColor2();
-            w2.setAlphaF(static_cast<float>(m_engine->ambientTintOpacity()));
-            wash.setColorAt(0.0, w1);
-            wash.setColorAt(1.0, w2);
-            p.fillPath(cardPath, wash);
-        }
+            const QImage refracted = (gp.refraction > 0.005)
+                                         ? LiquidGlassRenderer::renderRefractedBody(gp)
+                                         : QImage();
+            LiquidGlassRenderer::paintGlassSurface(p, cardRect, gp, refracted.isNull() ? nullptr : &refracted);
+        } else {
+            QPainterPath cardPath;
+            cardPath.addRoundedRect(cardRect, 14.0, 14.0);
 
-        // Neutral base hairline
-        p.setPen(QPen(m_engine->neutralBorderColor(), 1.0));
-        p.setBrush(Qt::NoBrush);
-        p.drawPath(cardPath);
+            QColor surf = m_engine->surfaceColor();
+            surf.setAlphaF(static_cast<float>(m_engine->glassOpacity()));
+            p.fillPath(cardPath, surf);
 
-        // Gradient border stroke
-        if (m_engine->borderGradientEnabled()) {
-            QLinearGradient bGrad(cardRect.topLeft(), cardRect.bottomRight());
-            QColor c1 = m_engine->borderColor1();
-            c1.setAlphaF(static_cast<float>(m_engine->borderOpacity()));
-            QColor c2 = m_engine->borderColor2();
-            c2.setAlphaF(static_cast<float>(m_engine->borderOpacity()));
-            bGrad.setColorAt(0.0, c1);
-            bGrad.setColorAt(1.0, c2);
-            QPen bPen(QBrush(bGrad), m_engine->borderWidth());
-            bPen.setJoinStyle(Qt::RoundJoin);
-            p.setPen(bPen);
-            const double inset = m_engine->borderWidth() * 0.5;
-            p.drawRoundedRect(cardRect.adjusted(inset, inset, -inset, -inset), 13.5, 13.5);
+            if (m_engine->borderGradientEnabled() && m_engine->ambientTintOpacity() > 0.002) {
+                QLinearGradient wash(cardRect.topLeft(), cardRect.topRight());
+                QColor w1 = m_engine->borderColor1();
+                w1.setAlphaF(static_cast<float>(m_engine->ambientTintOpacity()));
+                QColor w2 = m_engine->borderColor2();
+                w2.setAlphaF(static_cast<float>(m_engine->ambientTintOpacity()));
+                wash.setColorAt(0.0, w1);
+                wash.setColorAt(1.0, w2);
+                p.fillPath(cardPath, wash);
+            }
+
+            p.setPen(QPen(m_engine->neutralBorderColor(), 1.0));
+            p.setBrush(Qt::NoBrush);
+            p.drawPath(cardPath);
+
+            if (m_engine->borderGradientEnabled()) {
+                QLinearGradient bGrad(cardRect.topLeft(), cardRect.bottomRight());
+                QColor c1 = m_engine->borderColor1();
+                c1.setAlphaF(static_cast<float>(m_engine->borderOpacity()));
+                QColor c2 = m_engine->borderColor2();
+                c2.setAlphaF(static_cast<float>(m_engine->borderOpacity()));
+                bGrad.setColorAt(0.0, c1);
+                bGrad.setColorAt(1.0, c2);
+                QPen bPen(QBrush(bGrad), m_engine->borderWidth());
+                bPen.setJoinStyle(Qt::RoundJoin);
+                p.setPen(bPen);
+                const double inset = m_engine->borderWidth() * 0.5;
+                p.drawRoundedRect(cardRect.adjusted(inset, inset, -inset, -inset), 13.5, 13.5);
+            }
         }
 
         const QColor iconTint(QStringLiteral("#") + m_engine->iconTintHex());
         auto drawMiniSlot = [&](double cx, const QString &icon, const QString &label, bool wired) {
-            const double cy = cardRect.top() + 33.0;
+            const double cy = cardRect.top() + 34.0;
             const double r = 19.0;
             p.setPen(QPen(m_engine->ringTrackColor(), 3.2));
             p.setBrush(Qt::NoBrush);
@@ -211,22 +298,35 @@ protected:
             f.setWeight(QFont::Medium);
             p.setFont(f);
             p.setPen(wired ? m_engine->fgPrimary() : m_engine->chargingTextColor());
-            p.drawText(QRectF(cx - 26.0, cardRect.top() + 56.0, 52.0, 16.0), Qt::AlignCenter, label);
+            p.drawText(QRectF(cx - 26.0, cardRect.top() + 57.0, 52.0, 16.0), Qt::AlignCenter, label);
         };
 
-        drawMiniSlot(cardRect.left() + 44.0, QStringLiteral("mouse"), QStringLiteral("95%"), false);
-        drawMiniSlot(cardRect.left() + 112.0, QStringLiteral("keyboard"), QStringLiteral("USB"), true);
-        drawMiniSlot(cardRect.left() + 180.0, QStringLiteral("webcam"), QStringLiteral("USB"), true);
+        drawMiniSlot(cardRect.left() + 46.0, QStringLiteral("mouse"), QStringLiteral("95%"), false);
+        drawMiniSlot(cardRect.left() + 116.0, QStringLiteral("keyboard"), QStringLiteral("USB"), true);
+        drawMiniSlot(cardRect.left() + 186.0, QStringLiteral("webcam"), QStringLiteral("USB"), true);
 
         p.restore();
 
         p.setPen(QPen(m_engine->isLight() ? QColor(0xc8, 0xd0, 0xda) : QColor(0x2f, 0x34, 0x3a), 1.0));
         p.setBrush(Qt::NoBrush);
-        p.drawRoundedRect(outerRect, 10, 10);
+        p.drawRoundedRect(outerRect, 12, 12);
     }
 
 private:
+    QRectF previewCardRect() const {
+        return QRectF((width() - 232.0) / 2.0, (height() - 84.0) / 2.0, 232.0, 84.0);
+    }
+
     ThemeEngine *m_engine = nullptr;
+    QImage m_backdrop;
+    QString m_backdropKey;
+    bool m_hovered = false;
+    QPointF m_tiltNorm;
+    bool m_rippleActive = false;
+    QPointF m_rippleOriginNorm = QPointF(0.5, 0.5);
+    qint64 m_rippleStartMs = 0;
+    QElapsedTimer m_clock;
+    QTimer m_animTimer;
 };
 
 QLabel *createPill(const QString &text, const QString &variant, QWidget *parent) {
@@ -1921,7 +2021,108 @@ void AddDeviceDialog::buildAppearancePage(QWidget *parent) {
     m_previewWidget = new AppearancePreviewWidget(m_themeEngine, container);
     vbox->addWidget(m_previewWidget);
 
-    // 2. Theme card (System / Wallpaper / Dark / Light)
+    // 2. Glass material card (Liquid Glass vs Classic + Refraction + Density)
+    auto *glassCard = new QFrame(container);
+    glassCard->setObjectName(QStringLiteral("deviceCard"));
+    auto *glassVBox = new QVBoxLayout(glassCard);
+    glassVBox->setContentsMargins(14, 10, 14, 11);
+    glassVBox->setSpacing(9);
+
+    auto *glassHdrRow = new QHBoxLayout();
+    glassHdrRow->setSpacing(8);
+    auto *glassTitle = new QLabel(QStringLiteral("Матеріал скла"), glassCard);
+    glassTitle->setObjectName(QStringLiteral("cardTitle"));
+    glassHdrRow->addWidget(glassTitle);
+    glassHdrRow->addStretch();
+
+    const QList<QPair<QString, QString>> glassStyles = {
+        {QStringLiteral("liquid"),  QStringLiteral("Liquid Glass")},
+        {QStringLiteral("classic"), QStringLiteral("Класичне")},
+    };
+    for (const auto &[key, label] : glassStyles) {
+        auto *btn = new QPushButton(label, glassCard);
+        btn->setObjectName(QStringLiteral("filterChip"));
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, key]() {
+            AppearanceConfig cfg = m_deviceManager->appearance();
+            cfg.glassStyle = key;
+            updateAppearance(cfg);
+        });
+        m_glassStyleButtons.insert(key, btn);
+        glassHdrRow->addWidget(btn);
+    }
+    glassVBox->addLayout(glassHdrRow);
+
+    // Refraction slider row (active in Liquid Glass mode)
+    m_refractionRowWidget = new QWidget(glassCard);
+    auto *refrLay = new QHBoxLayout(m_refractionRowWidget);
+    refrLay->setContentsMargins(0, 0, 0, 0);
+    refrLay->setSpacing(12);
+
+    auto *refrTitle = new QLabel(QStringLiteral("Заломлення"), m_refractionRowWidget);
+    refrTitle->setObjectName(QStringLiteral("fieldLabel"));
+    refrTitle->setFixedWidth(104);
+    m_refractionSlider = new QSlider(Qt::Horizontal, m_refractionRowWidget);
+    m_refractionSlider->setRange(0, 100);
+    m_refractionSlider->setSingleStep(5);
+    m_refractionSlider->setPageStep(10);
+    m_refractionSlider->setCursor(Qt::PointingHandCursor);
+    m_refractionValueLabel = createPill(QStringLiteral("65%"), QStringLiteral("neutral"), m_refractionRowWidget);
+    m_refractionValueLabel->setMinimumWidth(42);
+    m_refractionValueLabel->setAlignment(Qt::AlignCenter);
+
+    connect(m_refractionSlider, &QSlider::valueChanged, this, [this](int val) {
+        if (m_syncingAppearance) {
+            return;
+        }
+        if (m_refractionValueLabel) {
+            m_refractionValueLabel->setText(QStringLiteral("%1%").arg(val));
+        }
+        AppearanceConfig cfg = m_deviceManager->appearance();
+        cfg.refraction = val / 100.0;
+        updateAppearance(cfg);
+    });
+
+    refrLay->addWidget(refrTitle);
+    refrLay->addWidget(m_refractionSlider, 1);
+    refrLay->addWidget(m_refractionValueLabel);
+    glassVBox->addWidget(m_refractionRowWidget);
+
+    // Glass opacity slider row
+    auto *opLay = new QHBoxLayout();
+    opLay->setSpacing(12);
+    auto *opTitle = new QLabel(QStringLiteral("Щільність скла"), glassCard);
+    opTitle->setObjectName(QStringLiteral("fieldLabel"));
+    opTitle->setFixedWidth(104);
+    m_opacitySlider = new QSlider(Qt::Horizontal, glassCard);
+    m_opacitySlider->setRange(15, 90);
+    m_opacitySlider->setSingleStep(2);
+    m_opacitySlider->setPageStep(5);
+    m_opacitySlider->setCursor(Qt::PointingHandCursor);
+    m_opacityValueLabel = createPill(QStringLiteral("60%"), QStringLiteral("neutral"), glassCard);
+    m_opacityValueLabel->setMinimumWidth(42);
+    m_opacityValueLabel->setAlignment(Qt::AlignCenter);
+
+    connect(m_opacitySlider, &QSlider::valueChanged, this, [this](int val) {
+        if (m_syncingAppearance) {
+            return;
+        }
+        if (m_opacityValueLabel) {
+            m_opacityValueLabel->setText(QStringLiteral("%1%").arg(val));
+        }
+        AppearanceConfig cfg = m_deviceManager->appearance();
+        cfg.glassOpacity = val / 100.0;
+        updateAppearance(cfg);
+    });
+
+    opLay->addWidget(opTitle);
+    opLay->addWidget(m_opacitySlider, 1);
+    opLay->addWidget(m_opacityValueLabel);
+    glassVBox->addLayout(opLay);
+    vbox->addWidget(glassCard);
+
+    // 3. Theme card (System / Wallpaper / Dark / Light)
     auto *themeCard = new QFrame(container);
     themeCard->setObjectName(QStringLiteral("deviceCard"));
     auto *themeLay = new QVBoxLayout(themeCard);
@@ -1977,7 +2178,7 @@ void AddDeviceDialog::buildAppearancePage(QWidget *parent) {
     themeLay->addWidget(m_themeStatusLabel);
     vbox->addWidget(themeCard);
 
-    // 3. Gradient border card
+    // 4. Gradient border card
     auto *borderCard = new QFrame(container);
     borderCard->setObjectName(QStringLiteral("deviceCard"));
     auto *borderLay = new QVBoxLayout(borderCard);
@@ -2133,41 +2334,6 @@ void AddDeviceDialog::buildAppearancePage(QWidget *parent) {
 
     vbox->addWidget(borderCard);
 
-    // 4. Glass translucency card
-    auto *glassCard = new QFrame(container);
-    glassCard->setObjectName(QStringLiteral("deviceCard"));
-    auto *glassLay = new QHBoxLayout(glassCard);
-    glassLay->setContentsMargins(14, 11, 14, 11);
-    glassLay->setSpacing(12);
-
-    auto *opTitle = new QLabel(QStringLiteral("Щільність скла"), glassCard);
-    opTitle->setObjectName(QStringLiteral("cardTitle"));
-    m_opacitySlider = new QSlider(Qt::Horizontal, glassCard);
-    m_opacitySlider->setRange(30, 90);
-    m_opacitySlider->setSingleStep(2);
-    m_opacitySlider->setPageStep(5);
-    m_opacitySlider->setCursor(Qt::PointingHandCursor);
-    m_opacityValueLabel = createPill(QStringLiteral("60%"), QStringLiteral("neutral"), glassCard);
-    m_opacityValueLabel->setMinimumWidth(42);
-    m_opacityValueLabel->setAlignment(Qt::AlignCenter);
-
-    connect(m_opacitySlider, &QSlider::valueChanged, this, [this](int val) {
-        if (m_syncingAppearance) {
-            return;
-        }
-        if (m_opacityValueLabel) {
-            m_opacityValueLabel->setText(QStringLiteral("%1%").arg(val));
-        }
-        AppearanceConfig cfg = m_deviceManager->appearance();
-        cfg.glassOpacity = val / 100.0;
-        updateAppearance(cfg);
-    });
-
-    glassLay->addWidget(opTitle);
-    glassLay->addWidget(m_opacitySlider, 1);
-    glassLay->addWidget(m_opacityValueLabel);
-    vbox->addWidget(glassCard);
-
     scroll->setWidget(container);
     pageOuter->addWidget(scroll, 1);
 }
@@ -2195,6 +2361,9 @@ void AddDeviceDialog::syncAppearanceControls() {
 
     for (auto it = m_themeButtons.begin(); it != m_themeButtons.end(); ++it) {
         it.value()->setChecked(it.key() == cfg.themeMode);
+    }
+    for (auto it = m_glassStyleButtons.begin(); it != m_glassStyleButtons.end(); ++it) {
+        it.value()->setChecked(it.key() == cfg.glassStyle);
     }
     for (auto it = m_borderStyleButtons.begin(); it != m_borderStyleButtons.end(); ++it) {
         it.value()->setChecked(it.key() == cfg.borderStyle);
@@ -2272,7 +2441,19 @@ void AddDeviceDialog::syncAppearanceControls() {
         }
     }
 
-    const int pct = std::clamp(static_cast<int>(std::lround(cfg.glassOpacity * 100.0)), 30, 90);
+    const bool isLiquid = (cfg.glassStyle == QLatin1String("liquid"));
+    if (m_refractionRowWidget) {
+        m_refractionRowWidget->setVisible(isLiquid);
+    }
+    const int refrPct = std::clamp(static_cast<int>(std::lround(cfg.refraction * 100.0)), 0, 100);
+    if (m_refractionSlider) {
+        m_refractionSlider->setValue(refrPct);
+    }
+    if (m_refractionValueLabel) {
+        m_refractionValueLabel->setText(QStringLiteral("%1%").arg(refrPct));
+    }
+
+    const int pct = std::clamp(static_cast<int>(std::lround(cfg.glassOpacity * 100.0)), 15, 90);
     if (m_opacitySlider) {
         m_opacitySlider->setValue(pct);
     }

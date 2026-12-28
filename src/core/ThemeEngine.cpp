@@ -146,17 +146,36 @@ GradientPresetInfo ThemeEngine::findPreset(const QString &id) {
     return list.first();
 }
 
+bool ThemeEngine::needsWallpaperBackdrop() const {
+    return isLiquidGlass() && m_appearance.refraction > 0.01;
+}
+
 void ThemeEngine::setAppearance(const AppearanceConfig &cfg) {
     if (m_appearance == cfg) {
         return;
     }
-    const bool needEnvRefresh =
-        (cfg.themeMode == QLatin1String("wallpaper") || cfg.gradientSource == QLatin1String("wallpaper")) &&
-        !m_wallpaperPalette.valid;
+    const bool wantPalette =
+        cfg.themeMode == QLatin1String("wallpaper") || cfg.gradientSource == QLatin1String("wallpaper");
+    const bool wantBackdrop =
+        cfg.glassStyle == QLatin1String("liquid") && cfg.refraction > 0.01;
+
     m_appearance = cfg;
-    if (needEnvRefresh) {
-        readWallpaper();
+
+    if (wantBackdrop && m_wallpaperBackdrop.isNull()) {
+        readWallpaper(true);
+    } else if (!wantBackdrop && !m_wallpaperBackdrop.isNull()) {
+        m_wallpaperBackdrop = QImage();
+        ++m_wallpaperRevision;
+#ifdef __GLIBC__
+        ::malloc_trim(0);
+#endif
+        if (wantPalette && !m_wallpaperPalette.valid) {
+            readWallpaper(false);
+        }
+    } else if (wantPalette && !m_wallpaperPalette.valid) {
+        readWallpaper(wantBackdrop);
     }
+
     recomputeResolvedColors();
     emit themeChanged();
 }
@@ -187,22 +206,31 @@ void ThemeEngine::setupConfigWatcher() {
 void ThemeEngine::refreshFromEnvironment() {
     setupConfigWatcher();
     readSystemTheme();
-    const bool needsWallpaper =
+    const bool wantPalette =
         m_appearance.themeMode == QLatin1String("wallpaper") ||
         m_appearance.gradientSource == QLatin1String("wallpaper");
-    if (needsWallpaper) {
-        readWallpaper();
+    const bool wantBackdrop = needsWallpaperBackdrop();
+    if (wantPalette || wantBackdrop) {
+        readWallpaper(wantBackdrop);
     } else {
         // Invalidate stale wallpaper cache when switching/updating environment without decoding an image
         m_wallpaperPalette = WallpaperPalette{};
+        if (!m_wallpaperBackdrop.isNull()) {
+            m_wallpaperBackdrop = QImage();
+            ++m_wallpaperRevision;
+#ifdef __GLIBC__
+            ::malloc_trim(0);
+#endif
+        }
     }
     recomputeResolvedColors();
     emit themeChanged();
 }
 
 void ThemeEngine::ensureWallpaperLoaded() {
-    if (!m_wallpaperPalette.valid) {
-        readWallpaper();
+    const bool wantBackdrop = needsWallpaperBackdrop();
+    if (!m_wallpaperPalette.valid || (wantBackdrop && m_wallpaperBackdrop.isNull())) {
+        readWallpaper(wantBackdrop);
         recomputeResolvedColors();
         emit themeChanged();
     }
@@ -283,7 +311,12 @@ void ThemeEngine::readSystemTheme() {
     m_systemAccent2 = makeHarmoniousPartner(m_systemAccent1, m_systemIsLight);
 }
 
-QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath, int screenIndex) {
+QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath,
+                                                    int screenIndex,
+                                                    int *outFillMode) {
+    if (outFillMode) {
+        *outFillMode = 2; // KDE Plasma default: KeepAspectRatioByExpanding (Scaled and Cropped)
+    }
     QFile f(appletsrcPath);
     if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return {};
@@ -291,6 +324,7 @@ QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath
 
     struct ContainmentInfo {
         int lastScreen = -1;
+        int fillMode = 2;
         QString plugin;
         QString imageRaw;
     };
@@ -339,6 +373,12 @@ QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath
         } else {
             if (key == QLatin1String("Image")) {
                 containments[curId].imageRaw = val;
+            } else if (key == QLatin1String("FillMode")) {
+                bool ok = false;
+                const int fm = val.toInt(&ok);
+                if (ok) {
+                    containments[curId].fillMode = fm;
+                }
             }
         }
     }
@@ -351,23 +391,30 @@ QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath
 
     // 1. Exact screen match (prefer highest containment id if multiple exist)
     QString bestMatch;
+    int bestFill = 2;
     if (screenIndex >= 0) {
         for (auto it = containments.constBegin(); it != containments.constEnd(); ++it) {
             if (it->lastScreen == screenIndex && isDesktopContainment(*it)) {
                 const QString resolved = resolveWallpaperFile(it->imageRaw);
                 if (!resolved.isEmpty()) {
                     bestMatch = resolved;
+                    bestFill = it->fillMode;
                 }
             }
         }
         if (!bestMatch.isEmpty()) {
+            if (outFillMode) {
+                *outFillMode = bestFill;
+            }
             return bestMatch;
         }
     }
 
     // 2. Fallback: active desktop containment with screen >= 0, preferring user images over /usr/share/wallpapers
     QString anyDesktop;
+    int anyFill = 2;
     QString userCustom;
+    int userFill = 2;
     for (auto it = containments.constBegin(); it != containments.constEnd(); ++it) {
         if (!isDesktopContainment(*it)) {
             continue;
@@ -378,17 +425,32 @@ QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath
         }
         if (it->lastScreen >= 0) {
             anyDesktop = resolved;
+            anyFill = it->fillMode;
             if (!resolved.startsWith(QLatin1String("/usr/share/"))) {
                 userCustom = resolved;
+                userFill = it->fillMode;
             }
         } else if (anyDesktop.isEmpty()) {
             anyDesktop = resolved;
+            anyFill = it->fillMode;
         }
     }
-    return !userCustom.isEmpty() ? userCustom : anyDesktop;
+    if (!userCustom.isEmpty()) {
+        if (outFillMode) {
+            *outFillMode = userFill;
+        }
+        return userCustom;
+    }
+    if (outFillMode) {
+        *outFillMode = anyFill;
+    }
+    return anyDesktop;
 }
 
-QString ThemeEngine::detectWallpaperPath() const {
+QString ThemeEngine::detectWallpaperPath(int *outFillMode) const {
+    if (outFillMode) {
+        *outFillMode = 2;
+    }
     const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     if (cfgDir.isEmpty()) {
         return {};
@@ -408,7 +470,7 @@ QString ThemeEngine::detectWallpaperPath() const {
 
     const QString plasmaRc = cfgDir + QStringLiteral("/plasma-org.kde.plasma.desktop-appletsrc");
     if (QFileInfo::exists(plasmaRc)) {
-        const QString p = parsePlasmaWallpaperFromConfig(plasmaRc, screenIdx);
+        const QString p = parsePlasmaWallpaperFromConfig(plasmaRc, screenIdx, outFillMode);
         if (!p.isEmpty()) {
             return p;
         }
@@ -565,20 +627,25 @@ WallpaperPalette ThemeEngine::extractWallpaperPalette(const QImage &image) {
     return pal;
 }
 
-void ThemeEngine::readWallpaper() {
-    const QString path = detectWallpaperPath();
+void ThemeEngine::readWallpaper(bool keepBackdrop) {
+    int fillMode = 2;
+    const QString path = detectWallpaperPath(&fillMode);
     if (path.isEmpty()) {
         m_wallpaperPath.clear();
         m_wallpaperFileName.clear();
         m_wallpaperPalette = WallpaperPalette{};
+        m_wallpaperBackdrop = QImage();
+        m_wallpaperFillMode = 2;
+        ++m_wallpaperRevision;
         return;
     }
 
     m_wallpaperPath = path;
     m_wallpaperFileName = QFileInfo(path).fileName();
+    m_wallpaperFillMode = fillMode;
 
     // Pass explicit format from extension when common, avoiding probing dozens of kimageformats plugins
-    // (FFmpeg/HEIF/OpenEXR/PDF) and decode directly at 96x96 to prevent multi-megabyte heap spikes.
+    // (FFmpeg/HEIF/OpenEXR/PDF) and decode directly at compact size to prevent multi-megabyte heap spikes.
     const QString ext = QFileInfo(path).suffix().toLower();
     QByteArray fmt;
     if (ext == QLatin1String("png")) {
@@ -591,23 +658,44 @@ void ThemeEngine::readWallpaper() {
         fmt = QByteArrayLiteral("bmp");
     }
 
+    auto computeDecodeSize = [&](const QSize &orig) -> QSize {
+        if (!keepBackdrop) {
+            return QSize(96, 96);
+        }
+        if (!orig.isValid() || orig.width() <= 0 || orig.height() <= 0) {
+            return QSize(768, 432);
+        }
+        // Keep aspect ratio within <= 768px long edge (~1.3 MB max in RGB32)
+        constexpr int kMaxDim = 768;
+        if (orig.width() <= kMaxDim && orig.height() <= kMaxDim) {
+            return orig;
+        }
+        return orig.scaled(kMaxDim, kMaxDim, Qt::KeepAspectRatio);
+    };
+
     QImage img;
     {
         QImageReader reader(path, fmt);
-        reader.setAutoTransform(false);
+        reader.setAutoTransform(true);
         reader.setDecideFormatFromContent(fmt.isEmpty());
-        reader.setScaledSize(QSize(96, 96));
+        reader.setScaledSize(computeDecodeSize(reader.size()));
         img = reader.read();
     }
     if (img.isNull() && !fmt.isEmpty()) {
         QImageReader fallback(path);
-        fallback.setAutoTransform(false);
+        fallback.setAutoTransform(true);
         fallback.setDecideFormatFromContent(true);
-        fallback.setScaledSize(QSize(96, 96));
+        fallback.setScaledSize(computeDecodeSize(fallback.size()));
         img = fallback.read();
     }
 
     m_wallpaperPalette = extractWallpaperPalette(img);
+    if (keepBackdrop && !img.isNull()) {
+        m_wallpaperBackdrop = img.convertToFormat(QImage::Format_RGB32);
+    } else {
+        m_wallpaperBackdrop = QImage();
+    }
+    ++m_wallpaperRevision;
     img = QImage();
 #ifdef __GLIBC__
     ::malloc_trim(0);

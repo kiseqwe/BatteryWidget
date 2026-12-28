@@ -1,15 +1,19 @@
 #pragma once
 
 #include "core/DeviceManager.h"
+#include "core/LiquidGlassRenderer.h"
 #include "core/ThemeEngine.h"
 
 #include <QColor>
 #include <QElapsedTimer>
 #include <QHash>
+#include <QImage>
 #include <QPixmap>
 #include <QPointF>
 #include <QRasterWindow>
+#include <QRect>
 #include <QRectF>
+#include <QSize>
 #include <QString>
 #include <QTimer>
 #include <vector>
@@ -29,6 +33,7 @@ public:
     int surfaceHeight() const;
 
     void setCardOffset(int x, int y);
+    void setScreenBackdropGeometry(const QRect &screenCardRect, const QSize &screenSize);
     void startAppearAnimation();
 
 signals:
@@ -127,6 +132,9 @@ private:
     QRectF multiSlotRect(int index, int count) const;
 
     void paintGlassAndBorder(QPainter &p, const QRectF &card);
+    void paintClassicGlassAndBorder(QPainter &p, const QRectF &card);
+    void ensureLiquidBackdropCache(const QRectF &card, const LiquidGlassParams &params);
+    double currentCardRadius() const;
     void paintEmptyState(QPainter &p, const QRectF &content);
     void paintSingleDevice(QPainter &p, const QRectF &content, const DeviceSnapshot &dev, const DeviceAnimState &st);
     void paintMultiDevices(QPainter &p, const QRectF &content);
@@ -181,6 +189,21 @@ private:
     AnimColor m_fgMuted;
     AnimDouble m_borderOpacity;
     AnimDouble m_ambientOpacity;
+    AnimDouble m_refraction;
+    AnimDouble m_cornerRadius;
+    AnimDouble m_tiltX;
+    AnimDouble m_tiltY;
+
+    // Interactive Liquid Glass click ripple
+    bool m_rippleActive = false;
+    QPointF m_rippleOriginNorm = QPointF(0.5, 0.5);
+    qint64 m_rippleStartMs = 0;
+
+    // Screen backdrop geometry & refracted body cache
+    QRect m_screenCardRect;
+    QSize m_screenSize;
+    QImage m_cachedGlassBody;
+    QString m_cachedGlassKey;
 
     // Pointer interaction state
     bool m_isHovered = false;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(BatteryWidget VERSION 1.3.0 LANGUAGES CXX)
+project(BatteryWidget VERSION 1.4.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,8 @@ add_library(battery_core STATIC
     src/core/ProfileRegistry.cpp
     src/core/ThemeEngine.h
     src/core/ThemeEngine.cpp
+    src/core/LiquidGlassRenderer.h
+    src/core/LiquidGlassRenderer.cpp
     src/core/UserProfileStore.h
     src/core/UserProfileStore.cpp
     src/core/WebHubLauncher.h

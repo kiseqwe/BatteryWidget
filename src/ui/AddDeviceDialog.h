@@ -93,18 +93,22 @@ private:
     // Tab 2: Appearance controls
     QWidget *m_previewWidget = nullptr;
     QMap<QString, QPushButton *> m_themeButtons;
+    QMap<QString, QPushButton *> m_glassStyleButtons;
     QMap<QString, QPushButton *> m_borderStyleButtons;
     QMap<QString, QPushButton *> m_gradientSourceButtons;
     QMap<QString, QPushButton *> m_presetButtons;
     QWidget *m_presetSection = nullptr;
     QWidget *m_customColorSection = nullptr;
     QWidget *m_wallpaperInfoSection = nullptr;
+    QWidget *m_refractionRowWidget = nullptr;
     QPushButton *m_customColor1Btn = nullptr;
     QPushButton *m_customColor2Btn = nullptr;
     QLabel *m_themeStatusLabel = nullptr;
     QLabel *m_wallpaperSwatch1 = nullptr;
     QLabel *m_wallpaperSwatch2 = nullptr;
     QLabel *m_wallpaperMetaLabel = nullptr;
+    QSlider *m_refractionSlider = nullptr;
+    QLabel *m_refractionValueLabel = nullptr;
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityValueLabel = nullptr;
 

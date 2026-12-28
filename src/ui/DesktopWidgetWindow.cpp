@@ -1,5 +1,6 @@
 #include "ui/DesktopWidgetWindow.h"
 
+#include "core/LiquidGlassRenderer.h"
 #include "core/UserProfileStore.h"
 #include "core/WebHubLauncher.h"
 
@@ -39,7 +40,10 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
 
     if (m_themeEngine) {
         m_themeEngine->setScreenName(m_screenName);
-        connect(m_themeEngine, &ThemeEngine::themeChanged, this, &DesktopWidgetWindow::applyTooltipTheme);
+        connect(m_themeEngine, &ThemeEngine::themeChanged, this, [this]() {
+            applyTooltipTheme();
+            updateBlurAndInputMask(true);
+        });
     }
 
     m_surfaceWidth = m_view->surfaceWidth();
@@ -101,29 +105,54 @@ void DesktopWidgetWindow::applyTooltipTheme() {
         return;
     }
     const bool light = m_themeEngine && m_themeEngine->isLight();
+    const bool liquid = !m_themeEngine || m_themeEngine->isLiquidGlass();
     const QColor bg = m_themeEngine ? m_themeEngine->surfaceColor() : QColor(32, 35, 38);
     const QColor border = (m_themeEngine && m_themeEngine->borderGradientEnabled())
                               ? m_themeEngine->borderColor1()
                               : (light ? QColor(20, 26, 34, 48) : QColor(255, 255, 255, 28));
     const QString fgHex = light ? QStringLiteral("#1b2027") : QStringLiteral("#fcfcfc");
-    const int bgAlpha = light ? 236 : 222;
+    const int bgAlpha = light ? (liquid ? 228 : 236) : (liquid ? 210 : 222);
     const int borderAlpha = (m_themeEngine && m_themeEngine->borderGradientEnabled())
-                                ? (light ? 140 : 120)
-                                : border.alpha();
-    m_tooltipLabel->setStyleSheet(
-        QStringLiteral(
-            "QLabel {"
-            "  background-color: rgba(%1, %2, %3, %4);"
-            "  border: 1px solid rgba(%5, %6, %7, %8);"
-            "  border-radius: 10px;"
-            "  color: %9;"
-            "  padding: 9px 12px;"
-            "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", monospace;"
-            "  font-size: 11px;"
-            "}")
-            .arg(bg.red()).arg(bg.green()).arg(bg.blue()).arg(bgAlpha)
-            .arg(border.red()).arg(border.green()).arg(border.blue()).arg(borderAlpha)
-            .arg(fgHex));
+                                ? (light ? 140 : 128)
+                                : (liquid ? (light ? 120 : 88) : border.alpha());
+    if (liquid) {
+        const QString topHi = light ? QStringLiteral("rgba(255, 255, 255, 242)")
+                                    : QStringLiteral("rgba(255, 255, 255, 30)");
+        const QString botCol = QStringLiteral("rgba(%1, %2, %3, %4)")
+                                   .arg(bg.red()).arg(bg.green()).arg(bg.blue()).arg(bgAlpha);
+        const QString topRim = light ? QStringLiteral("rgba(255, 255, 255, 230)")
+                                     : QStringLiteral("rgba(255, 255, 255, 118)");
+        m_tooltipLabel->setStyleSheet(
+            QStringLiteral(
+                "QLabel {"
+                "  background: qlineargradient(x1:0, y1:0, x2:0, y2:1, stop:0 %1, stop:0.22 %2, stop:1 %2);"
+                "  border: 1px solid rgba(%3, %4, %5, %6);"
+                "  border-top: 1px solid %7;"
+                "  border-radius: 12px;"
+                "  color: %8;"
+                "  padding: 9px 13px;"
+                "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", monospace;"
+                "  font-size: 11px;"
+                "}")
+                .arg(topHi, botCol)
+                .arg(border.red()).arg(border.green()).arg(border.blue()).arg(borderAlpha)
+                .arg(topRim, fgHex));
+    } else {
+        m_tooltipLabel->setStyleSheet(
+            QStringLiteral(
+                "QLabel {"
+                "  background-color: rgba(%1, %2, %3, %4);"
+                "  border: 1px solid rgba(%5, %6, %7, %8);"
+                "  border-radius: 10px;"
+                "  color: %9;"
+                "  padding: 9px 12px;"
+                "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", monospace;"
+                "  font-size: 11px;"
+                "}")
+                .arg(bg.red()).arg(bg.green()).arg(bg.blue()).arg(bgAlpha)
+                .arg(border.red()).arg(border.green()).arg(border.blue()).arg(borderAlpha)
+                .arg(fgHex));
+    }
 }
 
 QScreen *DesktopWidgetWindow::resolveTargetScreen() const {
@@ -341,6 +370,19 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
         m_view->setCardOffset(m_cardOffsetX, m_cardOffsetY);
         updateBlurAndInputMask();
     }
+
+    // Feed exact screen-space card rect to WidgetCanvasWindow for 1:1 optical wallpaper refraction
+    const QScreen *scr = resolveTargetScreen();
+    const QRect scrGeom = scr ? scr->geometry() : QRect(0, 0, 1920, 1080);
+    QPoint panelOffset(0, 0);
+    if (scr) {
+        const QRect avail = scr->availableGeometry();
+        panelOffset = QPoint(std::max(0, avail.x() - scrGeom.x()),
+                             std::max(0, avail.y() - scrGeom.y()));
+    }
+    const QRect screenCardRect(m_x + panelOffset.x(), m_y + panelOffset.y(), cw, ch);
+    m_view->setScreenBackdropGeometry(screenCardRect, scrGeom.size());
+
     m_view->update();
 }
 
@@ -358,10 +400,22 @@ void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {
 
     m_view->setMask(QRegion(cardRect));
 
-    QPainterPath path;
-    path.addRoundedRect(QRectF(cardRect), 14.0, 14.0);
-    const QRegion region(path.toFillPolygon().toPolygon());
-    KWindowEffects::enableBlurBehind(m_view.get(), true, region);
+    const bool isLiquid = !m_themeEngine || m_themeEngine->isLiquidGlass();
+    const bool hasNativeRefraction =
+        isLiquid && m_themeEngine && m_themeEngine->refraction() > 0.01 &&
+        !m_themeEngine->wallpaperBackdrop().isNull();
+
+    if (hasNativeRefraction) {
+        // Native optical refraction fills the rounded silhouette cleanly; disabling KWin's
+        // polygonal blur avoids outer blur halos fighting the curved glass bevel.
+        KWindowEffects::enableBlurBehind(m_view.get(), false);
+    } else {
+        const double radius = isLiquid ? LiquidGlassRenderer::kLiquidRadius : LiquidGlassRenderer::kClassicRadius;
+        QPainterPath path;
+        path.addRoundedRect(QRectF(cardRect), radius, radius);
+        const QRegion region(path.toFillPolygon().toPolygon());
+        KWindowEffects::enableBlurBehind(m_view.get(), true, region);
+    }
 }
 
 void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX, double localY) {
