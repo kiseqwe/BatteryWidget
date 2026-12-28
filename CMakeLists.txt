@@ -1,0 +1,31 @@
+cmake_minimum_required(VERSION 3.24)
+project(BatteryWidget VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+
+find_package(Qt6 REQUIRED COMPONENTS Core Test)
+
+add_library(battery_core STATIC
+    src/core/DeviceTypes.h
+    src/providers/CompxProtocol.h
+    src/providers/CompxProtocol.cpp
+)
+target_include_directories(battery_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(battery_core PUBLIC Qt6::Core)
+target_compile_options(battery_core PRIVATE -Wall -Wextra -Wpedantic)
+
+enable_testing()
+
+function(bw_add_test name source)
+    add_executable(${name} ${source})
+    target_link_libraries(${name} PRIVATE battery_core Qt6::Test)
+    target_compile_definitions(${name} PRIVATE BW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+bw_add_test(test_compx_protocol tests/test_compx_protocol.cpp)

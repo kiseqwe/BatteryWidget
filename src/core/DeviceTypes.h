@@ -1,0 +1,150 @@
+#pragma once
+
+#include <QByteArray>
+#include <QDateTime>
+#include <QList>
+#include <QMap>
+#include <QString>
+#include <QStringList>
+#include <cstdint>
+#include <optional>
+
+namespace bw {
+
+enum class DeviceState {
+    Active,
+    Sleeping,
+    Charging,
+    Disconnected,
+};
+
+enum class IconType {
+    Mouse,
+    Headphones,
+    Keyboard,
+    Gamepad,
+    Laptop,
+    Generic,
+};
+
+enum class HidTransportMode {
+    OutputInput,
+    Feature,
+};
+
+enum class ChecksumKind {
+    None,
+    Compx55,
+    Xor,
+};
+
+inline QString iconTypeToString(IconType type) {
+    switch (type) {
+    case IconType::Mouse:      return QStringLiteral("mouse");
+    case IconType::Headphones: return QStringLiteral("headphones");
+    case IconType::Keyboard:   return QStringLiteral("keyboard");
+    case IconType::Gamepad:    return QStringLiteral("gamepad");
+    case IconType::Laptop:     return QStringLiteral("laptop");
+    case IconType::Generic:    return QStringLiteral("generic");
+    }
+    return QStringLiteral("generic");
+}
+
+inline IconType iconTypeFromString(const QString &str) {
+    const QString lower = str.trimmed().toLower();
+    if (lower == QLatin1String("mouse"))      return IconType::Mouse;
+    if (lower == QLatin1String("headphones")) return IconType::Headphones;
+    if (lower == QLatin1String("keyboard"))   return IconType::Keyboard;
+    if (lower == QLatin1String("gamepad"))    return IconType::Gamepad;
+    if (lower == QLatin1String("laptop"))     return IconType::Laptop;
+    return IconType::Generic;
+}
+
+inline QString deviceStateToLabel(DeviceState state) {
+    switch (state) {
+    case DeviceState::Active:       return QStringLiteral("Активна");
+    case DeviceState::Sleeping:     return QStringLiteral("Спить");
+    case DeviceState::Charging:     return QStringLiteral("Заряджається");
+    case DeviceState::Disconnected: return QStringLiteral("Відключено");
+    }
+    return QStringLiteral("Відключено");
+}
+
+struct DeviceReading {
+    DeviceState state = DeviceState::Disconnected;
+    std::optional<int> batteryPercent;
+    std::optional<int> voltageMv;
+    std::optional<int> pollingRateHz;
+    std::optional<int> activeDpiX;
+    std::optional<int> activeDpiY;
+    QList<int> dpiStages;
+};
+
+struct HidMatchRule {
+    uint16_t vendorId = 0;
+    QList<uint16_t> productIds;
+    uint8_t reportId = 0;
+    std::optional<uint16_t> usagePage;
+    bool wired = false;
+    bool skipOnlineCheck = false;
+};
+
+struct DeviceProfile {
+    QString id;
+    QString name;
+    IconType icon = IconType::Generic;
+    QString protocol; // "compx_17b" or "hid_template"
+    QList<HidMatchRule> match;
+    QStringList capabilities;
+    int pollBatterySec = 5;
+    int pollSettingsSec = 15;
+
+    // hid_template specific fields
+    HidTransportMode transport = HidTransportMode::OutputInput;
+    QByteArray requestBytes;
+    ChecksumKind checksum = ChecksumKind::None;
+    int responseMinLen = 0;
+    QMap<int, uint8_t> responseMatchBytes;
+    std::optional<int> onlineOffset;
+    std::optional<uint8_t> onlineValue;
+    int batteryOffset = -1;
+    std::optional<int> chargingOffset;
+    uint8_t chargingMask = 0xFF;
+    std::optional<int> voltageBeOffset;
+    std::optional<int> voltageLeOffset;
+};
+
+struct DeviceConfig {
+    QString id;
+    QString provider;
+    QString sourceId;
+    QString displayName;
+    IconType icon = IconType::Generic;
+};
+
+struct DiscoveredDevice {
+    QString id;
+    QString defaultName;
+    IconType icon = IconType::Generic;
+    QString provider;
+    QString sourceId;
+    std::optional<int> batteryPercent;
+    bool connected = false;
+    bool permissionDenied = false;
+    QString permissionHint;
+};
+
+struct CycleSnapshot {
+    QDateTime cycleStartedAt;
+    int cycleStartLevel = -1;
+    int minLevelInCycle = 100;
+    uint64_t activeSeconds = 0;
+    std::optional<int> lastKnownLevel;
+    std::optional<int> lastKnownVoltageMv;
+    std::optional<int> lastKnownPollingHz;
+    std::optional<int> lastKnownDpiX;
+    std::optional<int> lastKnownDpiY;
+    QDateTime lastSeenAt;
+};
+
+} // namespace bw
