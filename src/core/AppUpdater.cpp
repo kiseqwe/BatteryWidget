@@ -222,37 +222,38 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
     case Step::FetchOrigin: {
         runCommand(Step::CompareCommits,
                    QStringLiteral("git"),
-                   {QStringLiteral("rev-parse"), QStringLiteral("--short"),
-                    QStringLiteral("HEAD"), QStringLiteral("origin/main")},
+                   {QStringLiteral("rev-parse"), QStringLiteral("HEAD"), QStringLiteral("FETCH_HEAD")},
                    m_repoDir);
         break;
     }
 
     case Step::CompareCommits: {
         const QStringList shas = QString::fromUtf8(out).split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-        const QString localSha = shas.value(0).trimmed();
-        const QString remoteSha = shas.value(1).trimmed();
-        m_targetCommit = remoteSha.isEmpty() ? localSha : remoteSha;
+        const QString localFull = shas.value(0).trimmed();
+        const QString remoteFull = shas.value(1).trimmed();
+        const QString localShort = localFull.left(7);
+        const QString remoteShort = remoteFull.left(7);
+        m_targetCommit = remoteShort.isEmpty() ? localShort : remoteShort;
 
         const QString runningSha = currentCommit();
-        if (!remoteSha.isEmpty() && localSha == remoteSha &&
+        if (!remoteFull.isEmpty() && localFull == remoteFull &&
             !runningSha.isEmpty() && runningSha != QLatin1String("dev") &&
-            (remoteSha.startsWith(runningSha) || runningSha.startsWith(remoteSha))) {
+            (remoteFull.startsWith(runningSha) || runningSha.startsWith(remoteShort))) {
             m_step = Step::None;
-            const QString msg = QStringLiteral("Вже остання версія (%1)").arg(remoteSha);
+            const QString msg = QStringLiteral("У вас актуальна версія (%1)").arg(remoteShort);
             setState(State::UpToDate, msg);
             emit finished(true, msg);
             return;
         }
 
-        if (localSha != remoteSha) {
+        if (localFull != remoteFull) {
             setState(State::Downloading,
                      QStringLiteral("Оновлення до %1…").arg(m_targetCommit));
             if (m_usingCacheRepo) {
                 runCommand(Step::PullFastForward,
                            QStringLiteral("git"),
                            {QStringLiteral("checkout"), QStringLiteral("-B"),
-                            QStringLiteral("main"), QStringLiteral("origin/main")},
+                            QStringLiteral("main"), QStringLiteral("FETCH_HEAD")},
                            m_repoDir);
             } else {
                 runCommand(Step::PullFastForward,
