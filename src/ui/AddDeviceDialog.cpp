@@ -359,25 +359,29 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
     tabRow->setContentsMargins(3, 3, 3, 3);
     tabRow->setSpacing(3);
 
-    m_myDevicesTabBtn = new QPushButton(QStringLiteral("Мої девайси"), tabPill);
+    m_myDevicesTabBtn = new QPushButton(QStringLiteral("Девайси"), tabPill);
     m_myDevicesTabBtn->setObjectName(QStringLiteral("segTabBtn"));
     m_myDevicesTabBtn->setCheckable(true);
     m_myDevicesTabBtn->setCursor(Qt::PointingHandCursor);
+    m_myDevicesTabBtn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
     m_addDeviceTabBtn = new QPushButton(QStringLiteral("Додати"), tabPill);
     m_addDeviceTabBtn->setObjectName(QStringLiteral("segTabBtn"));
     m_addDeviceTabBtn->setCheckable(true);
     m_addDeviceTabBtn->setCursor(Qt::PointingHandCursor);
+    m_addDeviceTabBtn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
     m_appearanceTabBtn = new QPushButton(QStringLiteral("Вигляд"), tabPill);
     m_appearanceTabBtn->setObjectName(QStringLiteral("segTabBtn"));
     m_appearanceTabBtn->setCheckable(true);
     m_appearanceTabBtn->setCursor(Qt::PointingHandCursor);
+    m_appearanceTabBtn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
     m_profilesTabBtn = new QPushButton(QStringLiteral("Профілі"), tabPill);
     m_profilesTabBtn->setObjectName(QStringLiteral("segTabBtn"));
     m_profilesTabBtn->setCheckable(true);
     m_profilesTabBtn->setCursor(Qt::PointingHandCursor);
+    m_profilesTabBtn->setSizePolicy(QSizePolicy::Minimum, QSizePolicy::Fixed);
 
     auto *tabGroup = new QButtonGroup(this);
     tabGroup->setExclusive(true);
@@ -778,7 +782,7 @@ void AddDeviceDialog::applyThemeStyle() {
                 color: #4b5563;
                 border: 1px solid transparent;
                 border-radius: 6px;
-                padding: 6px 12px;
+                padding: 6px 10px;
                 font-size: 12px;
                 font-weight: 500;
             }
@@ -1017,7 +1021,7 @@ void AddDeviceDialog::applyThemeStyle() {
             color: #9aa2aa;
             border: 1px solid transparent;
             border-radius: 6px;
-            padding: 6px 14px;
+            padding: 6px 10px;
             font-size: 12px;
             font-weight: 500;
         }
@@ -1302,7 +1306,7 @@ void AddDeviceDialog::switchTab(int index) {
 void AddDeviceDialog::updateTabCounters() {
     if (m_myDevicesTabBtn && m_deviceManager) {
         const int count = static_cast<int>(m_deviceManager->trackedDevices().size());
-        m_myDevicesTabBtn->setText(QStringLiteral("Мої девайси (%1)").arg(count));
+        m_myDevicesTabBtn->setText(QStringLiteral("Девайси (%1)").arg(count));
     }
     if (m_profilesTabBtn) {
         const int pCount = static_cast<int>(m_profileStore.listProfiles().size());
@@ -2447,20 +2451,24 @@ void AddDeviceDialog::populateProfiles() {
     if (profiles.isEmpty()) {
         auto *emptyCard = new QFrame(this);
         emptyCard->setObjectName(QStringLiteral("subtleCard"));
+        emptyCard->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
         auto *ev = new QVBoxLayout(emptyCard);
-        ev->setContentsMargins(24, 28, 24, 28);
-        ev->setSpacing(6);
-        ev->setAlignment(Qt::AlignCenter);
+        ev->setContentsMargins(24, 24, 24, 24);
+        ev->setSpacing(8);
 
         auto *title = new QLabel(QStringLiteral("Ще немає збережених профілів"), emptyCard);
         title->setObjectName(QStringLiteral("cardTitle"));
-        title->setAlignment(Qt::AlignCenter);
+        title->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
+        title->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+
         auto *sub = new QLabel(
-            QStringLiteral("Введіть назву профілю вище й натисніть «Зберегти профіль», щоб зафіксувати поточний набір девайсів і вигляд віджета."),
+            QStringLiteral("Введіть назву вище та натисніть «Зберегти профіль», щоб зберегти поточні девайси й оформлення віджета."),
             emptyCard);
         sub->setObjectName(QStringLiteral("cardSubtitle"));
         sub->setWordWrap(true);
-        sub->setAlignment(Qt::AlignCenter);
+        sub->setAlignment(Qt::AlignHCenter | Qt::AlignTop);
+        sub->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Minimum);
+
         ev->addWidget(title);
         ev->addWidget(sub);
         m_profilesLayout->addWidget(emptyCard);
