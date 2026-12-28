@@ -98,6 +98,9 @@ configure_file(
 
 install(TARGETS battery-widget RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY profiles/ DESTINATION ${CMAKE_INSTALL_DATADIR}/battery-widget/profiles FILES_MATCHING PATTERN "*.json")
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/tray.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+        RENAME battery-widget.svg)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.install.desktop
         DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
         RENAME battery-widget.desktop)

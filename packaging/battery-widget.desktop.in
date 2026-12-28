@@ -1,9 +1,11 @@
 [Desktop Entry]
 Type=Application
 Name=BatteryWidget
-Comment=Настільний віджет заряду бездротових девайсів
+Comment=Настільний віджет заряду та периферійних девайсів
 Exec=@BW_DESKTOP_EXEC@
-Icon=battery
+Icon=battery-widget
 Terminal=false
+StartupNotify=false
 Categories=Utility;System;
+X-GNOME-Autostart-enabled=true
 X-KDE-autostart-after=panel

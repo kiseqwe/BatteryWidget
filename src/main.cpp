@@ -77,6 +77,7 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("BatteryWidget"));
     app.setOrganizationName(QStringLiteral("BatteryWidget"));
+    app.setDesktopFileName(QStringLiteral("battery-widget"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/tray.svg")));
     QFont appFont = app.font();
     appFont.setFamilies({
