@@ -83,7 +83,7 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
         m_awaitingFrameSwap = false;
     });
     connect(m_view.get(), &QQuickWindow::sceneGraphInitialized,
-            this, [this]() { updateBlurMask(true); }, Qt::QueuedConnection);
+            this, [this]() { updateBlurAndInputMask(true); }, Qt::QueuedConnection);
 }
 
 DesktopWidgetWindow::~DesktopWidgetWindow() {
@@ -167,13 +167,13 @@ void DesktopWidgetWindow::show() {
 
     const QSize area = targetWorkareaSize();
     if (!m_hasSavedPos) {
-        m_x = std::max(16, area.width() - m_width - 24);
+        m_x = std::max(16, area.width() - m_cardWidth - 24);
         m_y = 24;
     }
-    m_view->setWidth(m_width);
-    m_view->setHeight(m_height);
-    m_view->setMinimumSize(QSize(m_width, m_height));
-    m_view->setMaximumSize(QSize(m_width, m_height));
+    m_view->setWidth(m_surfaceWidth);
+    m_view->setHeight(m_surfaceHeight);
+    m_view->setMinimumSize(QSize(m_surfaceWidth, m_surfaceHeight));
+    m_view->setMaximumSize(QSize(m_surfaceWidth, m_surfaceHeight));
 
     if (!m_layerConfigured) {
         if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
@@ -194,8 +194,8 @@ void DesktopWidgetWindow::show() {
 
     applyPositionAndMargins();
     m_view->show();
-    updateBlurMask(true);
-    QTimer::singleShot(0, this, [this]() { updateBlurMask(true); });
+    updateBlurAndInputMask(true);
+    QTimer::singleShot(0, this, [this]() { updateBlurAndInputMask(true); });
 }
 
 void DesktopWidgetWindow::close() {
@@ -237,64 +237,91 @@ void DesktopWidgetWindow::endDrag() {
     m_deviceManager->saveWindowGeometry(m_x, m_y, m_screenName);
 }
 
-void DesktopWidgetWindow::updateContentSize(int w, int h) {
+void DesktopWidgetWindow::updateSurfaceSize(int w, int h) {
     if (w <= 0 || h <= 0) {
         return;
     }
-    const bool changed = (w != m_width || h != m_height);
-    m_width = w;
-    m_height = h;
+    const bool changed = (w != m_surfaceWidth || h != m_surfaceHeight);
+    m_surfaceWidth = w;
+    m_surfaceHeight = h;
     if (!changed) {
         return;
     }
-    m_view->setMinimumSize(QSize(m_width, m_height));
-    m_view->setMaximumSize(QSize(m_width, m_height));
-    m_view->resize(m_width, m_height);
+    m_view->setMinimumSize(QSize(m_surfaceWidth, m_surfaceHeight));
+    m_view->setMaximumSize(QSize(m_surfaceWidth, m_surfaceHeight));
+    m_view->resize(m_surfaceWidth, m_surfaceHeight);
     if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
-        layerWin->setDesiredSize(QSize(m_width, m_height));
+        layerWin->setDesiredSize(QSize(m_surfaceWidth, m_surfaceHeight));
     }
     applyPositionAndMargins();
-    updateBlurMask();
+    updateBlurAndInputMask(true);
 }
 
-void DesktopWidgetWindow::updateBlurRect(int w, int h) {
+void DesktopWidgetWindow::updateCardRect(int w, int h) {
     if (w <= 0 || h <= 0) {
         return;
     }
-    if (w == m_blurWidth && h == m_blurHeight) {
+    if (w == m_cardWidth && h == m_cardHeight) {
         return;
     }
-    m_blurWidth = w;
-    m_blurHeight = h;
-    updateBlurMask();
+    m_cardWidth = w;
+    m_cardHeight = h;
+    applyPositionAndMargins();
+    updateBlurAndInputMask();
 }
 
 void DesktopWidgetWindow::applyPositionAndMargins() {
     const QSize area = targetWorkareaSize();
-    const int maxX = std::max(0, area.width() - m_width);
-    const int maxY = std::max(0, area.height() - m_height);
-    m_x = std::clamp(m_x, 0, maxX);
-    m_y = std::clamp(m_y, 0, maxY);
+    const int cw = std::clamp(m_cardWidth, 1, m_surfaceWidth);
+    const int ch = std::clamp(m_cardHeight, 1, m_surfaceHeight);
+
+    // Clamp true visual card position strictly within usable desktop workarea (excluding taskbars)
+    const int maxCardX = std::max(0, area.width() - cw);
+    const int maxCardY = std::max(0, area.height() - ch);
+    m_x = std::clamp(m_x, 0, maxCardX);
+    m_y = std::clamp(m_y, 0, maxCardY);
+
+    // Keep the underlying Wayland surface inside the workarea; when the compact Minimal card
+    // is dragged near the right/bottom edge, shift cardOffset inside the fixed surface envelope
+    // so the surface itself never needs to resize on mode switches.
+    const int maxSurfX = std::max(0, area.width() - m_surfaceWidth);
+    const int maxSurfY = std::max(0, area.height() - m_surfaceHeight);
+    const int surfX = std::clamp(m_x, 0, maxSurfX);
+    const int surfY = std::clamp(m_y, 0, maxSurfY);
+
+    const int newOffX = std::clamp(m_x - surfX, 0, std::max(0, m_surfaceWidth - cw));
+    const int newOffY = std::clamp(m_y - surfY, 0, std::max(0, m_surfaceHeight - ch));
+    const bool offsetChanged = (newOffX != m_cardOffsetX || newOffY != m_cardOffsetY);
+    m_cardOffsetX = newOffX;
+    m_cardOffsetY = newOffY;
 
     if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
-        layerWin->setMargins(QMargins(m_x, m_y, 0, 0));
+        layerWin->setMargins(QMargins(surfX, surfY, 0, 0));
+    }
+    if (offsetChanged) {
+        emit cardOffsetChanged();
+        updateBlurAndInputMask();
     }
     m_view->requestUpdate();
 }
 
-void DesktopWidgetWindow::updateBlurMask(bool force) {
-    const int bw = (m_blurWidth > 0) ? std::min(m_blurWidth, m_width) : m_width;
-    const int bh = (m_blurHeight > 0) ? std::min(m_blurHeight, m_height) : m_height;
+void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {
+    const int bw = std::clamp(m_cardWidth, 1, m_surfaceWidth);
+    const int bh = std::clamp(m_cardHeight, 1, m_surfaceHeight);
     if (!m_view || bw <= 0 || bh <= 0) {
         return;
     }
-    const QSize targetSize(bw, bh);
-    if (!force && targetSize == m_appliedBlurSize) {
+    const QRect cardRect(m_cardOffsetX, m_cardOffsetY, bw, bh);
+    if (!force && cardRect == m_appliedCardRect) {
         return;
     }
-    m_appliedBlurSize = targetSize;
+    m_appliedCardRect = cardRect;
+
+    // Input mask ensures the transparent remainder of the fixed Wayland surface passes clicks/hover through
+    m_view->setMask(QRegion(cardRect));
+
     QPainterPath path;
-    path.addRoundedRect(QRectF(0, 0, bw, bh), 14.0, 14.0);
+    path.addRoundedRect(QRectF(cardRect), 14.0, 14.0);
     const QRegion region(path.toFillPolygon().toPolygon());
     // Call unconditionally: on KWin Wayland, ext_background_effect_manager_v1 binds
     // asynchronously and KF6WindowSystem attaches/re-applies blur once the surface is ready.
@@ -398,8 +425,8 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
     const QSize area = targetWorkareaSize();
     const int tipW = m_tooltipContainer->width();
     const int tipH = m_tooltipContainer->height();
-    const int cardW = (m_blurWidth > 0) ? m_blurWidth : m_width;
-    const int cardH = (m_blurHeight > 0) ? m_blurHeight : m_height;
+    const int cardW = std::clamp(m_cardWidth, 1, m_surfaceWidth);
+    const int cardH = std::clamp(m_cardHeight, 1, m_surfaceHeight);
 
     int tipX = std::clamp(m_x + (cardW - tipW) / 2, 8, std::max(8, area.width() - tipW - 8));
     int tipY = m_y + cardH + 10;

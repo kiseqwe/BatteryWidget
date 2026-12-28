@@ -17,6 +17,8 @@ namespace bw {
 
 class DesktopWidgetWindow : public QObject {
     Q_OBJECT
+    Q_PROPERTY(int cardOffsetX READ cardOffsetX NOTIFY cardOffsetChanged)
+    Q_PROPERTY(int cardOffsetY READ cardOffsetY NOTIFY cardOffsetChanged)
 public:
     explicit DesktopWidgetWindow(DeviceManager *deviceManager, QObject *parent = nullptr);
     ~DesktopWidgetWindow() override;
@@ -24,21 +26,25 @@ public:
     void show();
     void close();
 
+    int cardOffsetX() const { return m_cardOffsetX; }
+    int cardOffsetY() const { return m_cardOffsetY; }
+
     Q_INVOKABLE void beginDrag(double localX, double localY);
     Q_INVOKABLE void dragBy(double dx, double dy);
     Q_INVOKABLE void endDrag();
-    Q_INVOKABLE void updateContentSize(int w, int h);
-    Q_INVOKABLE void updateBlurRect(int w, int h);
+    Q_INVOKABLE void updateSurfaceSize(int w, int h);
+    Q_INVOKABLE void updateCardRect(int w, int h);
     Q_INVOKABLE void showContextMenu(const QString &deviceId, double localX, double localY);
     Q_INVOKABLE void showHoverTooltip(int index, double localX, double localY);
     Q_INVOKABLE void hideHoverTooltip();
 
 signals:
     void addDeviceRequested();
+    void cardOffsetChanged();
 
 private:
     void applyPositionAndMargins();
-    void updateBlurMask(bool force = false);
+    void updateBlurAndInputMask(bool force = false);
     void setupWorkareaProbe();
     void updateWorkareaFromProbe();
     QScreen *resolveTargetScreen() const;
@@ -55,11 +61,13 @@ private:
 
     int m_x = 24;
     int m_y = 24;
-    int m_width = 246;
-    int m_height = 92;
-    int m_blurWidth = 246;
-    int m_blurHeight = 92;
-    QSize m_appliedBlurSize;
+    int m_surfaceWidth = 246;
+    int m_surfaceHeight = 92;
+    int m_cardWidth = 246;
+    int m_cardHeight = 92;
+    int m_cardOffsetX = 0;
+    int m_cardOffsetY = 0;
+    QRect m_appliedCardRect;
     QSize m_workareaSize;
     QString m_screenName;
     bool m_hasSavedPos = false;

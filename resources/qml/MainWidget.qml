@@ -32,10 +32,20 @@ Item {
         return isSingle ? 92 : 104
     }
 
-    // Surface size stays stable during morph animations to eliminate Wayland resize jitter;
-    // it expands once before an expansion and trims once after a contraction finishes.
-    property int surfaceWidth: targetWidth
-    property int surfaceHeight: targetHeight
+    // Constant Wayland surface envelope across Detailed <-> Minimal mode switches:
+    // prevents KWin's 1-frame wl_buffer/viewport squash when resizing a LayerShell surface.
+    // The transparent unused portion passes input through via QWindow::setMask().
+    readonly property int surfaceWidth: {
+        if (isEmpty) return 224
+        if (isSingle) return 246
+        return Math.max(168, deviceManager.count * 74 + 20)
+    }
+    readonly property int surfaceHeight: {
+        if (isEmpty) return 78
+        if (isSingle) return 92
+        return 104
+    }
+
     property bool initialized: false
     property bool isPressed: false
 
@@ -44,12 +54,10 @@ Item {
     width: surfaceWidth
     height: surfaceHeight
 
-    function syncSurfaceTo(w, h) {
+    function syncSurfaceEnvelope() {
         if (windowController) {
-            windowController.updateContentSize(w, h)
+            windowController.updateSurfaceSize(surfaceWidth, surfaceHeight)
         }
-        surfaceWidth = w
-        surfaceHeight = h
     }
 
     function morphToTarget() {
@@ -57,10 +65,6 @@ Item {
             return
         }
         morphAnim.stop()
-        const maxW = Math.max(Math.ceil(card.width), targetWidth)
-        const maxH = Math.max(Math.ceil(card.height), targetHeight)
-        syncSurfaceTo(maxW, maxH)
-
         widthAnim.from = card.width
         widthAnim.to = targetWidth
         heightAnim.from = card.height
@@ -71,14 +75,16 @@ Item {
     Component.onCompleted: {
         card.width = targetWidth
         card.height = targetHeight
-        syncSurfaceTo(targetWidth, targetHeight)
+        syncSurfaceEnvelope()
         if (windowController) {
-            windowController.updateBlurRect(targetWidth, targetHeight)
+            windowController.updateCardRect(targetWidth, targetHeight)
         }
         initialized = true
         appearAnim.start()
     }
 
+    onSurfaceWidthChanged: if (initialized) syncSurfaceEnvelope()
+    onSurfaceHeightChanged: if (initialized) syncSurfaceEnvelope()
     onTargetWidthChanged: Qt.callLater(morphToTarget)
     onTargetHeightChanged: Qt.callLater(morphToTarget)
 
@@ -99,12 +105,8 @@ Item {
             easing.type: Easing.OutCubic
         }
         onFinished: {
-            if (Math.round(card.width) === root.targetWidth &&
-                Math.round(card.height) === root.targetHeight) {
-                root.syncSurfaceTo(root.targetWidth, root.targetHeight)
-                if (windowController) {
-                    windowController.updateBlurRect(root.targetWidth, root.targetHeight)
-                }
+            if (windowController) {
+                windowController.updateCardRect(Math.round(card.width), Math.round(card.height))
             }
         }
     }
@@ -131,8 +133,8 @@ Item {
 
     Item {
         id: card
-        x: 0
-        y: 0
+        x: windowController ? windowController.cardOffsetX : 0
+        y: windowController ? windowController.cardOffsetY : 0
         width: root.targetWidth
         height: root.targetHeight
         opacity: 0.0
@@ -161,12 +163,12 @@ Item {
 
         onWidthChanged: {
             if (root.initialized && windowController) {
-                windowController.updateBlurRect(Math.round(width), Math.round(height))
+                windowController.updateCardRect(Math.round(width), Math.round(height))
             }
         }
         onHeightChanged: {
             if (root.initialized && windowController) {
-                windowController.updateBlurRect(Math.round(width), Math.round(height))
+                windowController.updateCardRect(Math.round(width), Math.round(height))
             }
         }
 
@@ -246,7 +248,7 @@ Item {
                 }
                 if (mouse.button === Qt.RightButton) {
                     if (windowController) {
-                        windowController.showContextMenu("", mouse.x, mouse.y)
+                        windowController.showContextMenu("", mouse.x + card.x, mouse.y + card.y)
                     }
                     return
                 }
@@ -507,7 +509,7 @@ Item {
                             singleHoverTimer.stop()
                             if (windowController) windowController.hideHoverTooltip()
                             if (mouse.button === Qt.RightButton) {
-                                if (windowController) windowController.showContextMenu(model.deviceId, mouse.x + 2, mouse.y + 2)
+                                if (windowController) windowController.showContextMenu(model.deviceId, mouse.x + card.x + 2, mouse.y + card.y + 2)
                                 return
                             }
                             pressPos = Qt.point(mouse.x, mouse.y)
