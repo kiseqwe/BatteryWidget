@@ -84,12 +84,14 @@ target_compile_options(battery-widget PRIVATE -Wall -Wextra -Wpedantic)
 
 include(GNUInstallDirs)
 set(BW_DESKTOP_EXEC "${CMAKE_CURRENT_BINARY_DIR}/battery-widget")
+set(BW_DESKTOP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/app/battery-widget-256.png")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/packaging/battery-widget.desktop.in
     ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.desktop
     @ONLY
 )
 set(BW_DESKTOP_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/battery-widget")
+set(BW_DESKTOP_ICON "${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/256x256/apps/battery-widget.png")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/packaging/battery-widget.desktop.in
     ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.install.desktop
