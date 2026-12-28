@@ -137,7 +137,7 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: model.hasBattery ? (model.batteryPercent + "%") : "—"
                             color: Qt.rgba(1, 1, 1, model.isSleeping || model.isDisconnected ? 0.72 : 0.96)
-                            font.pixelSize: 13.5
+                            font.pixelSize: 14
                             font.weight: Font.DemiBold
                         }
                     }
@@ -151,7 +151,7 @@ Item {
                             width: parent.width
                             text: model.name
                             color: "#FFFFFF"
-                            font.pixelSize: 13.5
+                            font.pixelSize: 14
                             font.weight: Font.DemiBold
                             elide: Text.ElideRight
                         }
@@ -174,7 +174,7 @@ Item {
                                     anchors.centerIn: parent
                                     text: model.pollingText
                                     color: "#B4FFC4"
-                                    font.pixelSize: 10.5
+                                    font.pixelSize: 11
                                     font.weight: Font.DemiBold
                                 }
                             }
@@ -193,7 +193,7 @@ Item {
                                     anchors.centerIn: parent
                                     text: model.dpiText
                                     color: "#FFFFFF"
-                                    font.pixelSize: 10.5
+                                    font.pixelSize: 11
                                     font.weight: Font.DemiBold
                                 }
                             }
@@ -203,7 +203,7 @@ Item {
                             width: parent.width
                             elide: Text.ElideRight
                             color: Qt.rgba(1, 1, 1, 0.86)
-                            font.pixelSize: 11.5
+                            font.pixelSize: 12
                             text: {
                                 if (model.isCharging) return "Заряджається…"
                                 if (model.isDisconnected) return "Відключено · " + model.activeTimeCompact
@@ -302,7 +302,7 @@ Item {
                             anchors.horizontalCenter: parent.horizontalCenter
                             text: model.hasBattery ? (model.batteryPercent + "%") : "—"
                             color: Qt.rgba(1, 1, 1, model.isSleeping || model.isDisconnected ? 0.72 : 0.96)
-                            font.pixelSize: 12.5
+                            font.pixelSize: 13
                             font.weight: Font.DemiBold
                         }
 

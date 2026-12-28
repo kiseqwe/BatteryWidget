@@ -33,7 +33,6 @@ add_library(battery_core STATIC
     src/providers/HidTemplateProvider.cpp
     src/providers/UPowerProvider.h
     src/providers/UPowerProvider.cpp
-    resources/resources.qrc
 )
 target_include_directories(battery_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(battery_core PUBLIC Qt6::Core Qt6::DBus)
@@ -63,6 +62,7 @@ add_executable(battery-widget
     src/ui/TrayController.cpp
     src/ui/AddDeviceDialog.h
     src/ui/AddDeviceDialog.cpp
+    resources/resources.qrc
 )
 target_link_libraries(battery-widget PRIVATE
     battery_core
@@ -76,3 +76,15 @@ target_link_libraries(battery-widget PRIVATE
     KF6::WindowSystem
 )
 target_compile_options(battery-widget PRIVATE -Wall -Wextra -Wpedantic)
+
+include(GNUInstallDirs)
+set(BW_DESKTOP_EXEC "${CMAKE_CURRENT_BINARY_DIR}/battery-widget")
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/battery-widget.desktop.in
+    ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.desktop
+    @ONLY
+)
+
+install(TARGETS battery-widget RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY profiles/ DESTINATION ${CMAKE_INSTALL_DATADIR}/battery-widget/profiles FILES_MATCHING PATTERN "*.json")
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
