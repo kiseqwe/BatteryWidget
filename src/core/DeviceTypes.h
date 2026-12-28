@@ -148,6 +148,18 @@ struct DiscoveredDevice {
     bool isWiredOnly = false;
 };
 
+struct SystemHardwareDevice {
+    QString vidPid;
+    QString displayName;
+    QString busLabel;
+    QString detailLabel;
+    IconType suggestedIcon = IconType::Generic;
+    QString defaultHubUrl;
+    bool hasUsb = false;
+    bool hasHid = false;
+    bool isBluetoothHid = false;
+};
+
 struct CycleSnapshot {
     QDateTime cycleStartedAt;
     int cycleStartLevel = -1;

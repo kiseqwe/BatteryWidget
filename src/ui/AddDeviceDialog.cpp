@@ -4,14 +4,13 @@
 #include "core/WebHubLauncher.h"
 #include "providers/UsbWiredProvider.h"
 
-#include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
 #include <QFrame>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QLineEdit>
+#include <QListWidget>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QScrollArea>
@@ -60,12 +59,16 @@ QString providerBadge(const DeviceConfig &dc) {
     return QStringLiteral("HID");
 }
 
+QString formatHardwareComboItem(const SystemHardwareDevice &hw) {
+    return QStringLiteral("[%1] %2 (%3)").arg(hw.busLabel, hw.displayName, hw.vidPid);
+}
+
 } // namespace
 
 AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     : QDialog(parent), m_deviceManager(deviceManager) {
     setWindowTitle(QStringLiteral("Керування девайсами — BatteryWidget"));
-    resize(660, 580);
+    resize(700, 640);
 
     auto *root = new QVBoxLayout(this);
     root->setSpacing(12);
@@ -89,28 +92,39 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     discScroll->setWidget(discContainer);
     root->addWidget(discScroll, 1);
 
-    // Middle section: Manual wired USB device entry
-    auto *manualGroup = new QGroupBox(QStringLiteral("Додати провідний девайс вручну"), this);
+    // Middle section: Wired / USB / HID device adder with live USB+HID picker
+    auto *manualGroup = new QGroupBox(QStringLiteral("Додати провідний / USB / HID девайс"), this);
     auto *manualVBox = new QVBoxLayout(manualGroup);
-    manualVBox->setSpacing(6);
+    manualVBox->setSpacing(7);
+
+    auto *pickerRow = new QHBoxLayout();
+    auto *pickerLbl = new QLabel(QStringLiteral("USB/HID:"), manualGroup);
+    m_hwPickerCombo = new QComboBox(manualGroup);
+    m_hwPickerCombo->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    auto *browseHwBtn = new QPushButton(QStringLiteral("Усі USB/HID…"), manualGroup);
+    browseHwBtn->setToolTip(QStringLiteral("Показати повний список усіх USB та HID пристроїв системи"));
+    pickerRow->addWidget(pickerLbl);
+    pickerRow->addWidget(m_hwPickerCombo, 1);
+    pickerRow->addWidget(browseHwBtn);
+    manualVBox->addLayout(pickerRow);
 
     auto *manualRow1 = new QHBoxLayout();
-    auto *manualNameEdit = new QLineEdit(manualGroup);
-    manualNameEdit->setPlaceholderText(QStringLiteral("Назва (напр. Magger 68HE)"));
-    auto *manualIconCombo = createIconCombo(IconType::Keyboard, manualGroup);
-    auto *manualVidPidEdit = new QLineEdit(manualGroup);
-    manualVidPidEdit->setPlaceholderText(QStringLiteral("USB VID:PID (необов'язково, напр. 19f5:fe24)"));
-    manualVidPidEdit->setMaximumWidth(230);
-    manualRow1->addWidget(manualNameEdit, 2);
-    manualRow1->addWidget(manualIconCombo, 1);
-    manualRow1->addWidget(manualVidPidEdit, 2);
+    m_manualNameEdit = new QLineEdit(manualGroup);
+    m_manualNameEdit->setPlaceholderText(QStringLiteral("Назва (напр. Magger 68HE)"));
+    m_manualIconCombo = createIconCombo(IconType::Keyboard, manualGroup);
+    m_manualVidPidEdit = new QLineEdit(manualGroup);
+    m_manualVidPidEdit->setPlaceholderText(QStringLiteral("VID:PID (авто або вручну)"));
+    m_manualVidPidEdit->setMaximumWidth(185);
+    manualRow1->addWidget(m_manualNameEdit, 2);
+    manualRow1->addWidget(m_manualIconCombo, 1);
+    manualRow1->addWidget(m_manualVidPidEdit, 1);
     manualVBox->addLayout(manualRow1);
 
     auto *manualRow2 = new QHBoxLayout();
-    auto *manualUrlEdit = new QLineEdit(manualGroup);
-    manualUrlEdit->setPlaceholderText(QStringLiteral("URL веб-хабу (Chrome), напр. https://luminkey.club/"));
+    m_manualUrlEdit = new QLineEdit(manualGroup);
+    m_manualUrlEdit->setPlaceholderText(QStringLiteral("URL веб-хабу (Chrome), напр. https://luminkey.club/"));
     auto *manualAddBtn = new QPushButton(QStringLiteral("Додати"), manualGroup);
-    manualRow2->addWidget(manualUrlEdit, 1);
+    manualRow2->addWidget(m_manualUrlEdit, 1);
     manualRow2->addWidget(manualAddBtn);
     manualVBox->addLayout(manualRow2);
 
@@ -119,17 +133,32 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     manualStatusLbl->setVisible(false);
     manualVBox->addWidget(manualStatusLbl);
 
-    connect(manualAddBtn, &QPushButton::clicked, this, [this, manualNameEdit, manualIconCombo,
-                                                         manualVidPidEdit, manualUrlEdit, manualStatusLbl]() {
+    connect(m_hwPickerCombo, QOverload<int>::of(&QComboBox::activated), this, [this](int idx) {
+        const QString vidPid = m_hwPickerCombo->itemData(idx).toString();
+        if (vidPid.isEmpty()) {
+            m_manualVidPidEdit->clear();
+            return;
+        }
+        for (const SystemHardwareDevice &hw : m_lastHardware) {
+            if (hw.vidPid == vidPid) {
+                applyHardwareSelection(hw);
+                break;
+            }
+        }
+    });
+
+    connect(browseHwBtn, &QPushButton::clicked, this, &AddDeviceDialog::openHardwareBrowserDialog);
+
+    connect(manualAddBtn, &QPushButton::clicked, this, [this, manualStatusLbl]() {
         manualStatusLbl->setVisible(false);
-        const QString name = manualNameEdit->text().trimmed();
+        const QString name = m_manualNameEdit->text().trimmed();
         if (name.isEmpty()) {
-            manualStatusLbl->setText(QStringLiteral("Вкажіть назву пристрою."));
+            manualStatusLbl->setText(QStringLiteral("Вкажіть назву пристрою або виберіть його зі списку USB/HID."));
             manualStatusLbl->setVisible(true);
             return;
         }
 
-        const QString rawUrl = manualUrlEdit->text().trimmed();
+        const QString rawUrl = m_manualUrlEdit->text().trimmed();
         QString normalizedUrl;
         if (!rawUrl.isEmpty()) {
             normalizedUrl = WebHubLauncher::normalizeHubUrl(rawUrl);
@@ -140,7 +169,7 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
             }
         }
 
-        const QString rawVidPid = manualVidPidEdit->text().trimmed();
+        const QString rawVidPid = m_manualVidPidEdit->text().trimmed();
         QString sourceId = QStringLiteral("manual");
         if (!rawVidPid.isEmpty()) {
             uint16_t vid = 0;
@@ -171,13 +200,14 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
         cfg.provider = QStringLiteral("usb_wired");
         cfg.sourceId = sourceId;
         cfg.displayName = name;
-        cfg.icon = static_cast<IconType>(manualIconCombo->currentData().toInt());
+        cfg.icon = static_cast<IconType>(m_manualIconCombo->currentData().toInt());
         cfg.hubUrl = normalizedUrl;
 
         if (m_deviceManager->addDevice(cfg)) {
-            manualNameEdit->clear();
-            manualVidPidEdit->clear();
-            manualUrlEdit->clear();
+            m_hwPickerCombo->setCurrentIndex(0);
+            m_manualNameEdit->clear();
+            m_manualVidPidEdit->clear();
+            m_manualUrlEdit->clear();
             refreshLists();
         }
     });
@@ -235,8 +265,154 @@ void AddDeviceDialog::refreshLists() {
     auto *loadingLbl = new QLabel(QStringLiteral("Пошук пристроїв…"), this);
     loadingLbl->setEnabled(false);
     m_discoveredLayout->addWidget(loadingLbl);
+    refreshHardwarePicker();
     populateTracked();
     m_deviceManager->requestDiscovery();
+}
+
+void AddDeviceDialog::refreshHardwarePicker() {
+    if (!m_hwPickerCombo || !m_deviceManager) {
+        return;
+    }
+    const QString prevVidPid = m_hwPickerCombo->currentData().toString();
+    m_lastHardware = m_deviceManager->enumerateAllUsbAndHid();
+
+    m_hwPickerCombo->blockSignals(true);
+    m_hwPickerCombo->clear();
+    m_hwPickerCombo->addItem(QStringLiteral("— Без прив'язки до USB/HID (завжди активний) —"), QString());
+    for (const SystemHardwareDevice &hw : m_lastHardware) {
+        m_hwPickerCombo->addItem(formatHardwareComboItem(hw), hw.vidPid);
+    }
+    const int restoreIdx = prevVidPid.isEmpty() ? 0 : m_hwPickerCombo->findData(prevVidPid);
+    m_hwPickerCombo->setCurrentIndex(restoreIdx >= 0 ? restoreIdx : 0);
+    m_hwPickerCombo->blockSignals(false);
+}
+
+void AddDeviceDialog::applyHardwareSelection(const SystemHardwareDevice &hw) {
+    if (m_hwPickerCombo) {
+        const int idx = m_hwPickerCombo->findData(hw.vidPid);
+        if (idx >= 0) {
+            m_hwPickerCombo->blockSignals(true);
+            m_hwPickerCombo->setCurrentIndex(idx);
+            m_hwPickerCombo->blockSignals(false);
+        }
+    }
+    if (m_manualNameEdit) {
+        m_manualNameEdit->setText(hw.displayName);
+    }
+    if (m_manualIconCombo) {
+        const int iconIdx = m_manualIconCombo->findData(static_cast<int>(hw.suggestedIcon));
+        if (iconIdx >= 0) {
+            m_manualIconCombo->setCurrentIndex(iconIdx);
+        }
+    }
+    if (m_manualVidPidEdit) {
+        m_manualVidPidEdit->setText(hw.vidPid);
+    }
+    if (m_manualUrlEdit && !hw.defaultHubUrl.isEmpty()) {
+        m_manualUrlEdit->setText(hw.defaultHubUrl);
+    }
+}
+
+void AddDeviceDialog::openHardwareBrowserDialog() {
+    refreshHardwarePicker();
+
+    QDialog dlg(this);
+    dlg.setWindowTitle(QStringLiteral("Усі доступні USB та HID пристрої"));
+    dlg.resize(620, 420);
+
+    auto *layout = new QVBoxLayout(&dlg);
+    layout->setSpacing(10);
+
+    auto *topRow = new QHBoxLayout();
+    auto *searchEdit = new QLineEdit(&dlg);
+    searchEdit->setPlaceholderText(QStringLiteral("Пошук за назвою, типом (USB/HID) або VID:PID…"));
+    auto *rescanBtn = new QPushButton(QStringLiteral("Оновити"), &dlg);
+    topRow->addWidget(searchEdit, 1);
+    topRow->addWidget(rescanBtn);
+    layout->addLayout(topRow);
+
+    auto *listWidget = new QListWidget(&dlg);
+    listWidget->setAlternatingRowColors(true);
+    layout->addWidget(listWidget, 1);
+
+    auto *infoLbl = new QLabel(
+        QStringLiteral("Виберіть пристрій (подвійний клік або «Вибрати») — назва, іконка та VID:PID заповняться автоматично."),
+        &dlg);
+    infoLbl->setWordWrap(true);
+    infoLbl->setEnabled(false);
+    layout->addWidget(infoLbl);
+
+    auto *btnRow = new QHBoxLayout();
+    auto *selectBtn = new QPushButton(QStringLiteral("Вибрати"), &dlg);
+    selectBtn->setEnabled(false);
+    auto *cancelBtn = new QPushButton(QStringLiteral("Скасувати"), &dlg);
+    btnRow->addStretch();
+    btnRow->addWidget(selectBtn);
+    btnRow->addWidget(cancelBtn);
+    layout->addLayout(btnRow);
+
+    QSet<QString> trackedUsbSources;
+    for (const DeviceConfig &dc : m_deviceManager->trackedDevices()) {
+        if (dc.provider == QLatin1String("usb_wired") &&
+            dc.sourceId.compare(QLatin1String("manual"), Qt::CaseInsensitive) != 0) {
+            trackedUsbSources.insert(dc.sourceId.toLower());
+        }
+    }
+
+    auto refillList = [&]() {
+        listWidget->clear();
+        const QString query = searchEdit->text().trimmed().toLower();
+        for (const SystemHardwareDevice &hw : m_lastHardware) {
+            const QString searchable =
+                (hw.displayName + QLatin1Char(' ') + hw.vidPid + QLatin1Char(' ') +
+                 hw.busLabel + QLatin1Char(' ') + hw.detailLabel)
+                    .toLower();
+            if (!query.isEmpty() && !searchable.contains(query)) {
+                continue;
+            }
+            QString text = QStringLiteral("[%1]  %2  —  %3")
+                               .arg(hw.busLabel, hw.displayName, hw.vidPid);
+            if (!hw.detailLabel.isEmpty()) {
+                text += QStringLiteral("  (%1)").arg(hw.detailLabel);
+            }
+            if (trackedUsbSources.contains(hw.vidPid.toLower())) {
+                text += QStringLiteral("  [вже додано]");
+            }
+            auto *item = new QListWidgetItem(text, listWidget);
+            item->setData(Qt::UserRole, hw.vidPid);
+        }
+        selectBtn->setEnabled(listWidget->currentItem() != nullptr);
+    };
+
+    auto commitSelection = [&]() {
+        QListWidgetItem *cur = listWidget->currentItem();
+        if (!cur) {
+            return;
+        }
+        const QString vidPid = cur->data(Qt::UserRole).toString();
+        for (const SystemHardwareDevice &hw : m_lastHardware) {
+            if (hw.vidPid == vidPid) {
+                applyHardwareSelection(hw);
+                dlg.accept();
+                return;
+            }
+        }
+    };
+
+    connect(searchEdit, &QLineEdit::textChanged, &dlg, [&](const QString &) { refillList(); });
+    connect(rescanBtn, &QPushButton::clicked, &dlg, [&]() {
+        refreshHardwarePicker();
+        refillList();
+    });
+    connect(listWidget, &QListWidget::currentItemChanged, &dlg,
+            [&](QListWidgetItem *cur, QListWidgetItem *) { selectBtn->setEnabled(cur != nullptr); });
+    connect(listWidget, &QListWidget::itemDoubleClicked, &dlg, [&](QListWidgetItem *) { commitSelection(); });
+    connect(selectBtn, &QPushButton::clicked, &dlg, commitSelection);
+    connect(cancelBtn, &QPushButton::clicked, &dlg, &QDialog::reject);
+
+    refillList();
+    dlg.exec();
 }
 
 void AddDeviceDialog::populateDiscovered(const QList<DiscoveredDevice> &discovered) {
@@ -256,7 +432,7 @@ void AddDeviceDialog::populateDiscovered(const QList<DiscoveredDevice> &discover
     if (discovered.isEmpty()) {
         auto *emptyLbl = new QLabel(
             QStringLiteral("Підключених пристроїв не знайдено.\n"
-                           "Підключіть Bluetooth/USB девайс або додайте провідний пристрій вручну нижче."),
+                           "Підключіть Bluetooth/USB девайс або виберіть пристрій через «Усі USB/HID…» нижче."),
             this);
         emptyLbl->setWordWrap(true);
         emptyLbl->setEnabled(false);

@@ -64,6 +64,7 @@ public:
     void shutdown();
 
     QList<DiscoveredDevice> discoverAll();
+    QList<SystemHardwareDevice> enumerateAllUsbAndHid() const;
     Q_INVOKABLE void requestDiscovery();
     bool addDevice(const DeviceConfig &cfg);
     bool removeDevice(const QString &deviceId);

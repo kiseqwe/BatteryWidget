@@ -2,6 +2,7 @@
 
 #include "core/WebHubLauncher.h"
 #include "providers/UPowerProvider.h"
+#include "providers/UsbWiredProvider.h"
 
 #include <QLocale>
 #include <QMetaObject>
@@ -378,6 +379,15 @@ QList<DiscoveredDevice> DeviceManager::discoverAll() {
         out.append(prov->discover());
     }
     return out;
+}
+
+QList<SystemHardwareDevice> DeviceManager::enumerateAllUsbAndHid() const {
+    for (const auto &prov : m_providers) {
+        if (const auto *usbProv = dynamic_cast<const UsbWiredProvider *>(prov.get())) {
+            return usbProv->enumerateAllUsbAndHid();
+        }
+    }
+    return {};
 }
 
 void DeviceManager::requestDiscovery() {

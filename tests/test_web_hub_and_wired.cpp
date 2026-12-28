@@ -155,7 +155,7 @@ private slots:
                             QStringLiteral("00"), QStringLiteral("Wooting"), QStringLiteral("Wooting 60HE"),
                             {{QStringLiteral("03"), QStringLiteral("01")}});
 
-        bw::UsbWiredProvider provider(profiles, sysfs);
+        bw::UsbWiredProvider provider(profiles, sysfs, dir.filePath(QStringLiteral("no-hidraw")), QString());
         const QList<bw::DiscoveredDevice> discovered = provider.discover();
 
         // Only 1234:5678 and 19f5:fe24 should appear (hub, WLAN, and VGN profile are skipped)
@@ -197,7 +197,8 @@ private slots:
                             {{QStringLiteral("03"), QStringLiteral("01")}});
 
         bw::ProfileRegistry profiles;
-        auto usbProv = std::make_shared<bw::UsbWiredProvider>(profiles, sysfs);
+        auto usbProv = std::make_shared<bw::UsbWiredProvider>(
+            profiles, sysfs, dir.filePath(QStringLiteral("no-hidraw")), QString());
         auto cfgStore = std::make_shared<bw::ConfigStore>(dir.filePath(QStringLiteral("config.json")));
         auto tracker = std::make_shared<bw::DischargeCycleTracker>(dir.filePath(QStringLiteral("state.json")));
 
@@ -232,6 +233,79 @@ private slots:
         QCOMPARE(reloaded.devices[0].hubUrl, QStringLiteral("https://luminkey.club/"));
 
         mgr.shutdown();
+    }
+
+    void testEnumerateAllUsbAndHidMergesUsbHidBluetoothAndUsbIds() {
+        QTemporaryDir dir;
+        const QString usbRoot = dir.filePath(QStringLiteral("usb"));
+        const QString hidRoot = dir.filePath(QStringLiteral("hidraw"));
+        const QString usbIds = dir.filePath(QStringLiteral("usb.ids"));
+        QDir().mkpath(usbRoot);
+        QDir().mkpath(hidRoot);
+
+        // Mini usb.ids database for nameless USB devices
+        writeTextFile(usbIds,
+                      QStringLiteral("# comment\n"
+                                     "046d  Logitech, Inc.\n"
+                                     "\t0819  Webcam C210\n"
+                                     "C 00  (Defined at Interface level)\n"));
+
+        // Hub (must be skipped)
+        createFakeUsbDevice(usbRoot, QStringLiteral("usb1"), QStringLiteral("1d6b"), QStringLiteral("0002"),
+                            QStringLiteral("09"), QStringLiteral("Linux"), QStringLiteral("xHCI Hub"),
+                            {{QStringLiteral("09"), QStringLiteral("00")}});
+        // Wired keyboard (USB + HID)
+        createFakeUsbDevice(usbRoot, QStringLiteral("1-1"), QStringLiteral("19f5"), QStringLiteral("fe24"),
+                            QStringLiteral("00"), QStringLiteral("G-COME"), QStringLiteral("Magger68"),
+                            {{QStringLiteral("03"), QStringLiteral("01")}});
+        // Nameless USB webcam (USB-only, name comes from usb.ids)
+        createFakeUsbDevice(usbRoot, QStringLiteral("3-2"), QStringLiteral("046d"), QStringLiteral("0819"),
+                            QStringLiteral("ef"), QString(), QString(),
+                            {{QStringLiteral("01"), QStringLiteral("00")},
+                             {QStringLiteral("0e"), QStringLiteral("00")}});
+
+        // hidraw0 for Magger68 (merges into 19f5:fe24)
+        writeTextFile(hidRoot + QStringLiteral("/hidraw0/device/uevent"),
+                      QStringLiteral("HID_ID=0003:000019F5:0000FE24\nHID_NAME=G-COME Magger68\n"));
+        // hidraw1 for a Bluetooth HID gamepad (not present in /sys/bus/usb)
+        writeTextFile(hidRoot + QStringLiteral("/hidraw1/device/uevent"),
+                      QStringLiteral("HID_ID=0005:0000054C:00000CE6\nHID_NAME=DualSense Wireless Controller\n"));
+
+        bw::ProfileRegistry profiles;
+        bw::UsbWiredProvider provider(profiles, usbRoot, hidRoot, usbIds);
+        const QList<bw::SystemHardwareDevice> all = provider.enumerateAllUsbAndHid();
+
+        // Expect 3 entries: DualSense (HID BT), Magger 68HE (USB + HID), Webcam C210 (USB)
+        QCOMPARE(all.size(), 3);
+
+        // Sorted with HID devices first, then VID:PID
+        QCOMPARE(all[0].vidPid, QStringLiteral("054c:0ce6"));
+        QCOMPARE(all[0].busLabel, QStringLiteral("HID (Bluetooth)"));
+        QCOMPARE(all[0].displayName, QStringLiteral("DualSense Wireless Controller"));
+        QCOMPARE(all[0].suggestedIcon, bw::IconType::Gamepad);
+        QVERIFY(all[0].isBluetoothHid);
+        QVERIFY(all[0].detailLabel.contains(QStringLiteral("hidraw1")));
+
+        QCOMPARE(all[1].vidPid, QStringLiteral("19f5:fe24"));
+        QCOMPARE(all[1].busLabel, QStringLiteral("USB + HID"));
+        QCOMPARE(all[1].displayName, QStringLiteral("Magger 68HE"));
+        QCOMPARE(all[1].defaultHubUrl, QStringLiteral("https://luminkey.club/"));
+        QVERIFY(all[1].detailLabel.contains(QStringLiteral("hidraw0")));
+
+        QCOMPARE(all[2].vidPid, QStringLiteral("046d:0819"));
+        QCOMPARE(all[2].busLabel, QStringLiteral("USB"));
+        QCOMPARE(all[2].displayName, QStringLiteral("Logitech, Inc. Webcam C210"));
+        QVERIFY(!all[2].hasHid);
+
+        // Live polling works for Bluetooth HID-only devices too
+        auto btActive = provider.pollDevice(QStringLiteral("054c:0ce6"));
+        QVERIFY(btActive.has_value());
+        QCOMPARE(btActive->state, bw::DeviceState::Active);
+
+        QVERIFY(QDir(hidRoot + QStringLiteral("/hidraw1")).removeRecursively());
+        auto btGone = provider.pollDevice(QStringLiteral("054c:0ce6"));
+        QVERIFY(btGone.has_value());
+        QCOMPARE(btGone->state, bw::DeviceState::Disconnected);
     }
 };
 
