@@ -152,6 +152,8 @@ struct AppearanceConfig {
     QString customColor1 = QStringLiteral("#62b87e");
     QString customColor2 = QStringLiteral("#38bdf8");
     double glassOpacity = 0.60;                         // 0.15 .. 0.90
+    QString layoutMode = QStringLiteral("horizontal");  // "horizontal" | "vertical" | "grid"
+    double widgetScale = 1.0;                           // 0.80 .. 1.40
 
     bool operator==(const AppearanceConfig &other) const = default;
 };

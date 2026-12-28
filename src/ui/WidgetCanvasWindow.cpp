@@ -148,6 +148,14 @@ WidgetCanvasWindow::WidgetCanvasWindow(DeviceManager *deviceManager,
         auto onModelUpdated = [this]() { syncFromModel(true); };
         connect(m_deviceManager, &DeviceManager::countChanged, this, onModelUpdated);
         connect(m_deviceManager, &DeviceManager::minimalModeChanged, this, onModelUpdated);
+        connect(m_deviceManager, &DeviceManager::appearanceChanged, this, onModelUpdated);
+        connect(m_deviceManager, &DeviceManager::lockPositionChanged, this, [this]() {
+            if (isLocked() && m_dragging) {
+                cancelPointerState();
+            }
+            m_hasDirtyPaint = true;
+            update();
+        });
         connect(m_deviceManager, &DeviceManager::anyChargingChanged, this, onModelUpdated);
         connect(m_deviceManager, &QAbstractItemModel::dataChanged, this,
                 [this](const QModelIndex &, const QModelIndex &, const QList<int> &) { syncFromModel(true); });
@@ -163,31 +171,77 @@ WidgetCanvasWindow::WidgetCanvasWindow(DeviceManager *deviceManager,
     }
 }
 
-int WidgetCanvasWindow::targetWidth() const {
+double WidgetCanvasWindow::uiScale() const {
+    if (!m_deviceManager) {
+        return 1.0;
+    }
+    return std::clamp(m_deviceManager->appearance().widgetScale, 0.80, 1.40);
+}
+
+QString WidgetCanvasWindow::layoutMode() const {
+    if (!m_deviceManager) {
+        return QStringLiteral("horizontal");
+    }
+    const QString m = m_deviceManager->appearance().layoutMode;
+    if (m == QLatin1String("vertical") || m == QLatin1String("grid")) {
+        return m;
+    }
+    return QStringLiteral("horizontal");
+}
+
+bool WidgetCanvasWindow::isLocked() const {
+    return m_deviceManager && m_deviceManager->lockPosition();
+}
+
+bool WidgetCanvasWindow::isVerticalDetailed() const {
+    const bool minimal = m_deviceManager && m_deviceManager->minimalMode();
+    return m_devices.size() >= 2 && !minimal && layoutMode() == QLatin1String("vertical");
+}
+
+int WidgetCanvasWindow::baseTargetWidth() const {
     const int count = m_devices.size();
     const bool minimal = m_deviceManager && m_deviceManager->minimalMode();
     if (count == 0) {
         return 224;
     }
-    if (minimal) {
-        return (count == 1) ? 86 : std::max(164, count * 74 + 18);
+    if (count == 1) {
+        return minimal ? 86 : 246;
     }
-    return (count == 1) ? 246 : std::max(170, count * 76 + 18);
+    const QString layout = layoutMode();
+    if (layout == QLatin1String("vertical")) {
+        return minimal ? 90 : 272;
+    }
+    if (layout == QLatin1String("grid")) {
+        return minimal ? 168 : 176;
+    }
+    if (minimal) {
+        return std::max(164, count * 74 + 18);
+    }
+    return std::max(170, count * 76 + 18);
 }
 
-int WidgetCanvasWindow::targetHeight() const {
+int WidgetCanvasWindow::baseTargetHeight() const {
     const int count = m_devices.size();
     const bool minimal = m_deviceManager && m_deviceManager->minimalMode();
     if (count == 0) {
         return 78;
     }
-    if (minimal) {
-        return (count == 1) ? 92 : 94;
+    if (count == 1) {
+        return 92;
     }
-    return (count == 1) ? 92 : 104;
+    const QString layout = layoutMode();
+    if (layout == QLatin1String("vertical")) {
+        return minimal ? (count * 80 + 18) : (count * 60 + 18);
+    }
+    if (layout == QLatin1String("grid")) {
+        const int rows = (count + 1) / 2;
+        return minimal ? (rows * 76 + std::max(0, rows - 1) * 6 + 20)
+                       : (rows * 88 + std::max(0, rows - 1) * 6 + 20);
+    }
+    return minimal ? 94 : 104;
 }
 
-int WidgetCanvasWindow::surfaceWidth() const {
+int WidgetCanvasWindow::baseSurfaceWidth() const {
     const int count = m_devices.size();
     if (count == 0) {
         return 224;
@@ -195,10 +249,18 @@ int WidgetCanvasWindow::surfaceWidth() const {
     if (count == 1) {
         return 246;
     }
+    const QString layout = layoutMode();
+    if (layout == QLatin1String("vertical")) {
+        const bool minimal = m_deviceManager && m_deviceManager->minimalMode();
+        return minimal ? 90 : 272;
+    }
+    if (layout == QLatin1String("grid")) {
+        return 176;
+    }
     return std::max(170, count * 76 + 18);
 }
 
-int WidgetCanvasWindow::surfaceHeight() const {
+int WidgetCanvasWindow::baseSurfaceHeight() const {
     const int count = m_devices.size();
     if (count == 0) {
         return 78;
@@ -206,7 +268,32 @@ int WidgetCanvasWindow::surfaceHeight() const {
     if (count == 1) {
         return 92;
     }
+    const QString layout = layoutMode();
+    if (layout == QLatin1String("vertical")) {
+        const bool minimal = m_deviceManager && m_deviceManager->minimalMode();
+        return minimal ? (count * 80 + 18) : (count * 60 + 18);
+    }
+    if (layout == QLatin1String("grid")) {
+        const int rows = (count + 1) / 2;
+        return rows * 88 + std::max(0, rows - 1) * 6 + 20;
+    }
     return 104;
+}
+
+int WidgetCanvasWindow::targetWidth() const {
+    return std::max(40, static_cast<int>(std::lround(baseTargetWidth() * uiScale())));
+}
+
+int WidgetCanvasWindow::targetHeight() const {
+    return std::max(40, static_cast<int>(std::lround(baseTargetHeight() * uiScale())));
+}
+
+int WidgetCanvasWindow::surfaceWidth() const {
+    return std::max(40, static_cast<int>(std::lround(baseSurfaceWidth() * uiScale())));
+}
+
+int WidgetCanvasWindow::surfaceHeight() const {
+    return std::max(40, static_cast<int>(std::lround(baseSurfaceHeight() * uiScale())));
 }
 
 void WidgetCanvasWindow::setCardOffset(int x, int y) {
@@ -236,7 +323,7 @@ void WidgetCanvasWindow::requestCompositorSync() {
 }
 
 double WidgetCanvasWindow::currentCardRadius() const {
-    return m_cornerRadius.current;
+    return m_cornerRadius.current * uiScale();
 }
 
 void WidgetCanvasWindow::startAppearAnimation() {
@@ -381,7 +468,8 @@ void WidgetCanvasWindow::syncFromModel(bool animate) {
 
         const double pctTarget = dev.hasBattery ? std::clamp(static_cast<double>(dev.batteryPercent), 0.0, 100.0) : 0.0;
         const QColor colorTarget = computeTargetRingColor(dev);
-        const double ringSizeTarget = isSingle ? 50.0 : (minimal ? 48.0 : 46.0);
+        const bool vertDetailed = (!isSingle && !minimal && layoutMode() == QLatin1String("vertical"));
+        const double ringSizeTarget = isSingle ? 50.0 : (vertDetailed ? 42.0 : (minimal ? 48.0 : 46.0));
         const double opTarget = (dev.isSleeping || dev.isDisconnected) ? 0.50 : 1.0;
         const double glowTarget = dev.isCharging ? 1.0 : 0.0;
         const double boltTarget = dev.isCharging ? 1.0 : 0.62;
@@ -424,7 +512,8 @@ void WidgetCanvasWindow::syncFromModel(bool animate) {
 
     const int tw = targetWidth();
     const int th = targetHeight();
-    const double ringXTarget = minimal ? std::round(((tw - 4) - 50.0) / 2.0) : 12.0;
+    const int baseTw = baseTargetWidth();
+    const double ringXTarget = minimal ? std::round(((baseTw - 4) - 50.0) / 2.0) : 12.0;
     const double infoXTarget = minimal ? 64.0 : 76.0;
     const double infoOpTarget = minimal ? 0.0 : 1.0;
     const double emptyOpTarget = m_devices.isEmpty() ? 1.0 : 0.0;
@@ -550,17 +639,62 @@ QRectF WidgetCanvasWindow::cardRectF() const {
 }
 
 QRectF WidgetCanvasWindow::contentRectF() const {
-    return cardRectF().adjusted(2.0, 2.0, -2.0, -2.0);
+    const double pad = 2.0 * uiScale();
+    return cardRectF().adjusted(pad, pad, -pad, -pad);
 }
 
-QRectF WidgetCanvasWindow::multiSlotRect(int index, int count) const {
-    const QRectF content = contentRectF();
+QRectF WidgetCanvasWindow::baseContentRectF() const {
+    const double s = uiScale();
+    const QRectF c = contentRectF();
+    return QRectF(0.0, 0.0, c.width() / s, c.height() / s);
+}
+
+QRectF WidgetCanvasWindow::verticalRowRect(int index, int count, const QRectF &baseContent) const {
+    const double rowW = std::max(40.0, baseContent.width() - 12.0);
+    const double rowH = 56.0;
+    const double sp = 4.0;
+    const double totalH = count * rowH + std::max(0, count - 1) * sp;
+    const double startX = baseContent.x() + (baseContent.width() - rowW) * 0.5;
+    const double startY = baseContent.y() + (baseContent.height() - totalH) * 0.5;
+    return QRectF(startX, startY + index * (rowH + sp), rowW, rowH);
+}
+
+QRectF WidgetCanvasWindow::multiSlotRect(int index, int count, const QRectF &baseContent) const {
+    const QString layout = layoutMode();
+    const bool minimal = m_deviceManager && m_deviceManager->minimalMode();
+
+    if (layout == QLatin1String("vertical")) {
+        const double slotW = 72.0;
+        const double slotH = 74.0;
+        const double sp = 6.0;
+        const double totalH = count * slotH + std::max(0, count - 1) * sp;
+        const double startX = baseContent.x() + (baseContent.width() - slotW) * 0.5;
+        const double startY = baseContent.y() + (baseContent.height() - totalH) * 0.5;
+        return QRectF(startX, startY + index * (slotH + sp), slotW, slotH);
+    }
+
+    if (layout == QLatin1String("grid")) {
+        const int rows = (count + 1) / 2;
+        const int row = index / 2;
+        const int col = index % 2;
+        const int colsInRow = (row == rows - 1 && (count % 2 == 1)) ? 1 : 2;
+        const double slotW = minimal ? 70.0 : 74.0;
+        const double slotH = minimal ? 76.0 : 88.0;
+        const double gapX = 8.0;
+        const double gapY = 6.0;
+        const double totalH = rows * slotH + std::max(0, rows - 1) * gapY;
+        const double rowW = colsInRow * slotW + std::max(0, colsInRow - 1) * gapX;
+        const double startX = baseContent.x() + (baseContent.width() - rowW) * 0.5;
+        const double startY = baseContent.y() + (baseContent.height() - totalH) * 0.5;
+        return QRectF(startX + col * (slotW + gapX), startY + row * (slotH + gapY), slotW, slotH);
+    }
+
     const double slotW = 68.0;
     const double slotH = m_multiSlotH.current;
     const double sp = m_multiSpacing.current;
     const double totalW = count * slotW + std::max(0, count - 1) * sp;
-    const double startX = content.x() + (content.width() - totalW) * 0.5;
-    const double startY = content.y() + (content.height() - slotH) * 0.5;
+    const double startX = baseContent.x() + (baseContent.width() - totalW) * 0.5;
+    const double startY = baseContent.y() + (baseContent.height() - slotH) * 0.5;
     return QRectF(startX + index * (slotW + sp), startY, slotW, slotH);
 }
 
@@ -571,8 +705,20 @@ int WidgetCanvasWindow::hitTestDevice(const QPointF &pos) const {
     if (m_devices.size() == 1) {
         return 0;
     }
+    const QRectF c = contentRectF();
+    const double s = uiScale();
+    const QPointF basePos((pos.x() - c.x()) / s, (pos.y() - c.y()) / s);
+    const QRectF baseContent = baseContentRectF();
+    if (isVerticalDetailed()) {
+        for (int i = 0; i < m_devices.size(); ++i) {
+            if (verticalRowRect(i, m_devices.size(), baseContent).contains(basePos)) {
+                return i;
+            }
+        }
+        return -1;
+    }
     for (int i = 0; i < m_devices.size(); ++i) {
-        if (multiSlotRect(i, m_devices.size()).contains(pos)) {
+        if (multiSlotRect(i, m_devices.size(), baseContent).contains(basePos)) {
             return i;
         }
     }
@@ -580,8 +726,8 @@ int WidgetCanvasWindow::hitTestDevice(const QPointF &pos) const {
 }
 
 QPixmap WidgetCanvasWindow::getTintedIconPixmap(const QString &iconName, const QString &tintHex, int logicalSize) {
-    const double dpr = std::max(1.0, devicePixelRatio());
-    const int px = std::max(8, static_cast<int>(std::lround(logicalSize * dpr)));
+    const double effDpr = std::max(1.0, devicePixelRatio()) * uiScale();
+    const int px = std::max(8, static_cast<int>(std::lround(logicalSize * effDpr)));
     const QString safeName = iconName.isEmpty() ? QStringLiteral("generic") : iconName;
     const QString key = QStringLiteral("%1|%2|%3").arg(safeName, tintHex).arg(px);
 
@@ -627,14 +773,14 @@ QPixmap WidgetCanvasWindow::getTintedIconPixmap(const QString &iconName, const Q
         rp.end();
     }
     QPixmap pm = QPixmap::fromImage(img);
-    pm.setDevicePixelRatio(dpr);
+    pm.setDevicePixelRatio(effDpr);
     m_iconCache.insert(key, pm);
     return pm;
 }
 
 QPixmap WidgetCanvasWindow::getBoltPixmap(int logicalSize) {
-    const double dpr = std::max(1.0, devicePixelRatio());
-    const int px = std::max(6, static_cast<int>(std::lround(logicalSize * dpr)));
+    const double effDpr = std::max(1.0, devicePixelRatio()) * uiScale();
+    const int px = std::max(6, static_cast<int>(std::lround(logicalSize * effDpr)));
     const QString key = QStringLiteral("__bolt__|%1").arg(px);
 
     auto it = m_iconCache.constFind(key);
@@ -653,7 +799,7 @@ QPixmap WidgetCanvasWindow::getBoltPixmap(int logicalSize) {
         rp.end();
     }
     QPixmap pm = QPixmap::fromImage(img);
-    pm.setDevicePixelRatio(dpr);
+    pm.setDevicePixelRatio(effDpr);
     m_iconCache.insert(key, pm);
     return pm;
 }
@@ -687,19 +833,29 @@ void WidgetCanvasWindow::paintEvent(QPaintEvent *) {
 
     paintGlassAndBorder(p, card);
 
-    const QRectF content = card.adjusted(2.0, 2.0, -2.0, -2.0);
-    const double contentR = std::max(0.0, currentCardRadius() - 2.0);
+    const double s = uiScale();
+    const QRectF content = contentRectF();
+    const double contentR = std::max(0.0, currentCardRadius() - 2.0 * s);
     QPainterPath clipPath;
     clipPath.addRoundedRect(content, contentR, contentR);
+    p.save();
     p.setClipPath(clipPath);
+    p.translate(content.topLeft());
+    p.scale(s, s);
+    const QRectF baseContent(0.0, 0.0, content.width() / s, content.height() / s);
 
     if (m_devices.isEmpty()) {
-        paintEmptyState(p, content);
+        paintEmptyState(p, baseContent);
     } else if (m_devices.size() == 1 && !m_deviceAnims.empty()) {
-        paintSingleDevice(p, content, m_devices[0], m_deviceAnims[0]);
+        paintSingleDevice(p, baseContent, m_devices[0], m_deviceAnims[0]);
+    } else if (isVerticalDetailed()) {
+        paintVerticalDetailedRows(p, baseContent);
     } else {
-        paintMultiDevices(p, content);
+        paintMultiDevices(p, baseContent);
     }
+    p.restore();
+
+    paintLockBadge(p, card);
 
     p.restore();
     emit framePainted();
@@ -772,7 +928,7 @@ void WidgetCanvasWindow::paintGlassAndBorder(QPainter &p, const QRectF &card) {
     params.borderColor1 = m_animBorder1.current;
     params.borderColor2 = m_animBorder2.current;
     params.neutralBorderColor = m_themeEngine ? m_themeEngine->neutralBorderColor() : QColor(255, 255, 255, 36);
-    params.borderWidth = m_themeEngine ? m_themeEngine->borderWidth() : 1.25;
+    params.borderWidth = (m_themeEngine ? m_themeEngine->borderWidth() : 1.25) * std::clamp(uiScale(), 0.9, 1.35);
     params.borderOpacity = m_borderOpacity.current;
     params.ambientOpacity = m_ambientOpacity.current;
     params.hoverLevel = m_cardHover.current;
@@ -1075,7 +1231,7 @@ void WidgetCanvasWindow::paintMultiDevices(QPainter &p, const QRectF &content) {
     for (int i = 0; i < count && i < static_cast<int>(m_deviceAnims.size()); ++i) {
         const DeviceSnapshot &dev = m_devices[i];
         const DeviceAnimState &st = m_deviceAnims[i];
-        const QRectF slot = multiSlotRect(i, count);
+        const QRectF slot = multiSlotRect(i, count, content);
 
         // Hover pill behind clickable slot
         if (st.hoverLevel.current > 0.01 && dev.hasHubUrl) {
@@ -1158,6 +1314,190 @@ void WidgetCanvasWindow::paintMultiDevices(QPainter &p, const QRectF &content) {
             p.restore();
         }
     }
+}
+
+void WidgetCanvasWindow::paintVerticalDetailedRows(QPainter &p, const QRectF &content) {
+    const qint64 now = m_clock.elapsed();
+    const double chargePhase = std::fmod(static_cast<double>(now), 2400.0) / 2400.0;
+    const double chargeBreath = 0.5 - 0.5 * std::cos(chargePhase * 2.0 * kPi);
+    const QColor chargingText = m_themeEngine ? m_themeEngine->chargingTextColor() : QColor(0xd8, 0xf2, 0xe0);
+    const QColor chipBg = m_themeEngine ? m_themeEngine->chipBg() : QColor(255, 255, 255, 16);
+    const QColor chipBorder = m_themeEngine ? m_themeEngine->chipBorder() : QColor(255, 255, 255, 24);
+    const bool isLiquid = !m_themeEngine || m_themeEngine->isLiquidGlass();
+    const bool isLight = m_themeEngine && m_themeEngine->isLight();
+
+    const QFont nameFont = makeUiFont(12, QFont::Medium);
+    const QFont chipFont = makeUiFont(9, QFont::Medium);
+    const QFont subFont = makeUiFont(10, QFont::Normal);
+    const QFont pctFont = makeUiFont(13, QFont::Bold);
+    const QFontMetricsF nameFm(nameFont);
+    const QFontMetricsF chipFm(chipFont);
+    const QFontMetricsF subFm(subFont);
+    const QFontMetricsF pctFm(pctFont);
+
+    const int count = m_devices.size();
+    for (int i = 0; i < count && i < static_cast<int>(m_deviceAnims.size()); ++i) {
+        const DeviceSnapshot &dev = m_devices[i];
+        const DeviceAnimState &st = m_deviceAnims[i];
+        const QRectF row = verticalRowRect(i, count, content);
+
+        // Hover pill behind clickable row
+        if (st.hoverLevel.current > 0.01 && dev.hasHubUrl) {
+            if (isLiquid) {
+                p.save();
+                p.setOpacity(p.opacity() * st.hoverLevel.current);
+                const QRectF pillRect = row.adjusted(1.0, 1.0, -1.0, -1.0);
+                QPainterPath slotPath;
+                slotPath.addRoundedRect(pillRect, 14.0, 14.0);
+                QLinearGradient sg(pillRect.topLeft(), pillRect.bottomLeft());
+                sg.setColorAt(0.0, isLight ? QColor(255, 255, 255, 115) : QColor(255, 255, 255, 34));
+                sg.setColorAt(1.0, isLight ? QColor(240, 245, 252, 55) : QColor(255, 255, 255, 10));
+                p.fillPath(slotPath, sg);
+                QLinearGradient rimG(pillRect.topLeft(), pillRect.bottomRight());
+                rimG.setColorAt(0.0, isLight ? QColor(255, 255, 255, 200) : QColor(255, 255, 255, 110));
+                rimG.setColorAt(0.5, QColor(255, 255, 255, 22));
+                rimG.setColorAt(1.0, isLight ? QColor(255, 255, 255, 130) : QColor(255, 255, 255, 68));
+                p.setPen(QPen(QBrush(rimG), 1.0));
+                p.setBrush(Qt::NoBrush);
+                p.drawRoundedRect(pillRect.adjusted(0.5, 0.5, -0.5, -0.5), 13.5, 13.5);
+                p.restore();
+            } else {
+                p.setPen(Qt::NoPen);
+                p.setBrush(QColor::fromRgbF(1.0, 1.0, 1.0, 0.055 * st.hoverLevel.current));
+                p.drawRoundedRect(row, 12.0, 12.0);
+            }
+        }
+
+        // Left ring
+        const double ringSz = st.ringSize.current;
+        const double ringX = row.x() + 8.0;
+        const double ringY = row.y() + (row.height() - ringSz) * 0.5;
+        paintDeviceRing(p, QRectF(ringX, ringY, ringSz, ringSz), dev, st, chargePhase, chargeBreath);
+
+        // Right % / USB readout
+        QString pctText;
+        if (dev.isWiredOnly) {
+            pctText = dev.isDisconnected ? QStringLiteral("—") : QStringLiteral("USB");
+        } else {
+            pctText = dev.hasBattery ? QStringLiteral("%1%").arg(dev.batteryPercent) : QStringLiteral("—");
+        }
+        const double pctColW = std::max(38.0, pctFm.horizontalAdvance(pctText) + 4.0);
+        const QRectF pctRect(row.right() - pctColW - 10.0, row.y(), pctColW, row.height());
+        const QColor pctCol = dev.isCharging
+                                  ? chargingText
+                                  : ((dev.isSleeping || dev.isDisconnected) ? m_fgSecondary.current : m_fgPrimary.current);
+        p.setFont(pctFont);
+        p.setPen(pctCol);
+        p.drawText(pctRect, Qt::AlignRight | Qt::AlignVCenter, pctText);
+
+        // Middle column: device name + telemetry chip & status
+        const double metaX = ringX + ringSz + 10.0;
+        const double metaW = std::max(40.0, pctRect.left() - metaX - 8.0);
+        const double subH = std::max(17.0, subFm.height());
+        const double totalMetaH = nameFm.height() + 4.0 + subH;
+        double my = row.y() + (row.height() - totalMetaH) * 0.5;
+
+        p.setFont(nameFont);
+        p.setPen((dev.isSleeping || dev.isDisconnected) ? m_fgSecondary.current : m_fgPrimary.current);
+        p.drawText(QRectF(metaX, my, metaW, nameFm.height()),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   nameFm.elidedText(dev.name, Qt::ElideRight, metaW));
+        my += nameFm.height() + 4.0;
+
+        // Chip + short status
+        double sx = metaX;
+        QString chipText;
+        if (dev.isWiredOnly) {
+            chipText = !dev.hubHost.isEmpty() ? dev.hubHost : QStringLiteral("USB");
+        } else if (!dev.pollingText.isEmpty()) {
+            chipText = dev.pollingText;
+        } else if (!dev.dpiText.isEmpty()) {
+            chipText = dev.dpiText;
+        }
+
+        if (!chipText.isEmpty()) {
+            p.setFont(chipFont);
+            const double maxChipW = std::min(metaW * 0.56, 84.0);
+            const double chipW = std::min(maxChipW, chipFm.horizontalAdvance(chipText) + (isLiquid ? 12.0 : 10.0));
+            const QRectF chipRect(sx, my + (subH - 17.0) * 0.5, chipW, 17.0);
+            if (isLiquid) {
+                LiquidGlassRenderer::paintLiquidPill(p, chipRect, isLight, m_cardHover.current * 0.35);
+            } else {
+                p.setPen(QPen(chipBorder, 1.0));
+                p.setBrush(chipBg);
+                p.drawRoundedRect(chipRect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
+            }
+            p.setPen(m_fgMuted.current);
+            p.drawText(chipRect, Qt::AlignCenter, chipFm.elidedText(chipText, Qt::ElideRight, chipW - 8.0));
+            sx += chipW + 6.0;
+        }
+
+        QString subText;
+        if (dev.isWiredOnly) {
+            subText = dev.isDisconnected ? QStringLiteral("Офлайн") : QStringLiteral("Підключено");
+        } else if (dev.isCharging) {
+            subText = (dev.hasBattery && dev.batteryPercent >= 100)
+                          ? QStringLiteral("Заряджено")
+                          : QStringLiteral("Заряджається");
+        } else if (dev.isDisconnected) {
+            subText = QStringLiteral("Офлайн");
+        } else if (dev.isSleeping) {
+            subText = QStringLiteral("Спить");
+        } else {
+            subText = dev.activeTimeCompact;
+        }
+
+        const double subAvailW = std::max(8.0, (metaX + metaW) - sx);
+        p.setFont(subFont);
+        p.setPen(dev.isCharging ? chargingText : m_fgSecondary.current);
+        p.drawText(QRectF(sx, my, subAvailW, subH),
+                   Qt::AlignLeft | Qt::AlignVCenter,
+                   subFm.elidedText(subText, Qt::ElideRight, subAvailW));
+    }
+}
+
+void WidgetCanvasWindow::paintLockBadge(QPainter &p, const QRectF &card) {
+    if (!isLocked() || m_cardHover.current < 0.01) {
+        return;
+    }
+    const double s = uiScale();
+    const bool isLight = m_themeEngine && m_themeEngine->isLight();
+    const double sz = 20.0 * s;
+    const QRectF pill(card.right() - sz - 7.0 * s, card.top() + 7.0 * s, sz, sz);
+
+    p.save();
+    p.setOpacity(p.opacity() * 0.88 * m_cardHover.current);
+    p.setRenderHint(QPainter::Antialiasing, true);
+
+    p.setBrush(isLight ? QColor(255, 255, 255, 215) : QColor(12, 18, 28, 210));
+    QColor rim = (m_themeEngine && m_themeEngine->borderGradientEnabled())
+                     ? m_animBorder1.current
+                     : (isLight ? QColor(20, 30, 45, 95) : QColor(255, 255, 255, 115));
+    rim.setAlpha(155);
+    p.setPen(QPen(rim, std::max(1.0, 1.1 * s)));
+    p.drawEllipse(pill);
+
+    // Draw crisp padlock icon centered inside pill
+    const QPointF c = pill.center();
+    const double u = s;
+    const QColor iconCol = isLight ? QColor(28, 36, 48, 235) : QColor(240, 246, 252, 235);
+    p.setPen(QPen(iconCol, std::max(1.1, 1.3 * u), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+
+    // Shackle
+    QPainterPath shackle;
+    shackle.moveTo(c.x() - 2.6 * u, c.y() - 0.5 * u);
+    shackle.lineTo(c.x() - 2.6 * u, c.y() - 2.3 * u);
+    shackle.arcTo(QRectF(c.x() - 2.6 * u, c.y() - 4.8 * u, 5.2 * u, 5.0 * u), 180.0, -180.0);
+    shackle.lineTo(c.x() + 2.6 * u, c.y() - 0.5 * u);
+    p.drawPath(shackle);
+
+    // Lock body
+    p.setBrush(iconCol);
+    p.setPen(Qt::NoPen);
+    p.drawRoundedRect(QRectF(c.x() - 4.0 * u, c.y() - 0.6 * u, 8.0 * u, 5.4 * u), 1.5 * u, 1.5 * u);
+
+    p.restore();
 }
 
 void WidgetCanvasWindow::paintDeviceRing(QPainter &p,
@@ -1425,12 +1765,14 @@ void WidgetCanvasWindow::mousePressEvent(QMouseEvent *event) {
         m_pressScale.animateTo(0.985, now, 130);
 
         if (idx < 0) {
-            // Empty background drag starts immediately — skip ripple & freeze tilt so LUT stays hot
-            m_dragging = true;
-            m_rippleActive = false;
-            m_tiltX.snap(m_tiltX.current);
-            m_tiltY.snap(m_tiltY.current);
-            emit dragStarted(pos.x(), pos.y());
+            if (!isLocked()) {
+                // Empty background drag starts immediately — skip ripple & freeze tilt so LUT stays hot
+                m_dragging = true;
+                m_rippleActive = false;
+                m_tiltX.snap(m_tiltX.current);
+                m_tiltY.snap(m_tiltY.current);
+                emit dragStarted(pos.x(), pos.y());
+            }
         } else if (!m_themeEngine || m_themeEngine->isLiquidGlass()) {
             const QRectF card = cardRectF();
             m_rippleOriginNorm = QPointF(
@@ -1447,6 +1789,10 @@ void WidgetCanvasWindow::mouseMoveEvent(QMouseEvent *event) {
     const QPointF pos = event->position();
     if (!m_pointerDown) {
         updateHoverTarget(pos);
+        return;
+    }
+
+    if (isLocked()) {
         return;
     }
 

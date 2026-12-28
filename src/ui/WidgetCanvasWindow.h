@@ -31,6 +31,9 @@ public:
     int targetHeight() const;
     int surfaceWidth() const;
     int surfaceHeight() const;
+    double uiScale() const;
+    QString layoutMode() const;
+    bool isLocked() const;
 
     void setCardOffset(int x, int y);
     void setScreenBackdropGeometry(const QRect &screenCardRect, const QSize &screenSize);
@@ -127,11 +130,18 @@ private:
     void updateHoverTarget(const QPointF &pos);
     void cancelPointerState();
 
+    int baseTargetWidth() const;
+    int baseTargetHeight() const;
+    int baseSurfaceWidth() const;
+    int baseSurfaceHeight() const;
+    bool isVerticalDetailed() const;
     QColor computeTargetRingColor(const DeviceSnapshot &dev) const;
     int hitTestDevice(const QPointF &pos) const;
     QRectF cardRectF() const;
     QRectF contentRectF() const;
-    QRectF multiSlotRect(int index, int count) const;
+    QRectF baseContentRectF() const;
+    QRectF multiSlotRect(int index, int count, const QRectF &baseContent) const;
+    QRectF verticalRowRect(int index, int count, const QRectF &baseContent) const;
 
     void paintGlassAndBorder(QPainter &p, const QRectF &card);
     void paintClassicGlassAndBorder(QPainter &p, const QRectF &card);
@@ -140,6 +150,8 @@ private:
     void paintEmptyState(QPainter &p, const QRectF &content);
     void paintSingleDevice(QPainter &p, const QRectF &content, const DeviceSnapshot &dev, const DeviceAnimState &st);
     void paintMultiDevices(QPainter &p, const QRectF &content);
+    void paintVerticalDetailedRows(QPainter &p, const QRectF &content);
+    void paintLockBadge(QPainter &p, const QRectF &card);
     void paintDeviceRing(QPainter &p,
                          const QRectF &ringBox,
                          const DeviceSnapshot &dev,

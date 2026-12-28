@@ -47,6 +47,7 @@ private:
     void updateProfileSnapshotSummary();
     void showProfileStatus(const QString &text, bool isError = false);
     void syncAppearanceControls();
+    void syncAutoSwitchButton();
     void syncAutostartButton();
     void updateAppearance(const AppearanceConfig &cfg);
     static void clearLayout(QLayout *layout);
@@ -94,6 +95,7 @@ private:
     QWidget *m_previewWidget = nullptr;
     QMap<QString, QPushButton *> m_themeButtons;
     QMap<QString, QPushButton *> m_glassStyleButtons;
+    QMap<QString, QPushButton *> m_layoutModeButtons;
     QMap<QString, QPushButton *> m_borderStyleButtons;
     QMap<QString, QPushButton *> m_gradientSourceButtons;
     QMap<QString, QPushButton *> m_presetButtons;
@@ -111,14 +113,22 @@ private:
     QLabel *m_refractionValueLabel = nullptr;
     QSlider *m_opacitySlider = nullptr;
     QLabel *m_opacityValueLabel = nullptr;
+    QSlider *m_scaleSlider = nullptr;
+    QLabel *m_scaleValueLabel = nullptr;
+    QPushButton *m_lockPositionBtn = nullptr;
+    QMap<QString, QPushButton *> m_trayIconModeButtons;
+    QWidget *m_trayDeviceRow = nullptr;
+    QComboBox *m_trayDeviceCombo = nullptr;
 
     // Tab 3: User Profiles
     UserProfileStore m_profileStore;
+    QPushButton *m_autoSwitchProfilesBtn = nullptr;
     QLineEdit *m_profileNameEdit = nullptr;
     QLabel *m_profileSnapshotSummary = nullptr;
     QLabel *m_profileStatusLabel = nullptr;
     QScrollArea *m_profilesScroll = nullptr;
     QVBoxLayout *m_profilesLayout = nullptr;
+    QString m_editingTriggersProfileId;
 
     // Footer controls
     QPushButton *m_autostartBtn = nullptr;

@@ -13,7 +13,12 @@ struct AppConfig {
     int windowX = -1;
     int windowY = -1;
     QString screenName;
+    bool lockPosition = false;
     bool minimalMode = false;
+    QString trayIconMode = QStringLiteral("default"); // "default" | "lowest" | "device"
+    QString trayDeviceId;
+    bool autoSwitchProfiles = false;
+    QString activeProfileId;
     AppearanceConfig appearance;
     QList<DeviceConfig> devices;
 };

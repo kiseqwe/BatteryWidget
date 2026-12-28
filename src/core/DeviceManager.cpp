@@ -290,6 +290,11 @@ void DeviceManager::initialize() {
                    type == QLatin1String("logitech_hidpp") ||
                    type == QLatin1String("razer_hid") ||
                    type == QLatin1String("hyperx_hid") ||
+                   type == QLatin1String("steelseries_hid") ||
+                   type == QLatin1String("corsair_hid") ||
+                   type == QLatin1String("asus_rog_hid") ||
+                   type == QLatin1String("glorious_egg_hid") ||
+                   type == QLatin1String("sony_hid") ||
                    type == QLatin1String("aurora_hid") ||
                    type == QLatin1String("keychron_hid") ||
                    type == QLatin1String("rongyuan_hid");
@@ -556,6 +561,79 @@ void DeviceManager::setAppearance(const AppearanceConfig &appearance) {
     emit appearanceChanged();
 }
 
+void DeviceManager::setLayoutMode(const QString &layoutMode) {
+    const QString lower = layoutMode.trimmed().toLower();
+    const QString clean = (lower == QLatin1String("vertical") || lower == QLatin1String("grid"))
+                              ? lower
+                              : QStringLiteral("horizontal");
+    AppearanceConfig next = m_config.appearance;
+    next.layoutMode = clean;
+    setAppearance(next);
+}
+
+void DeviceManager::setWidgetScale(double scale) {
+    AppearanceConfig next = m_config.appearance;
+    next.widgetScale = std::clamp(scale, 0.80, 1.40);
+    setAppearance(next);
+}
+
+bool DeviceManager::lockPosition() const {
+    return m_config.lockPosition;
+}
+
+void DeviceManager::setLockPosition(bool locked) {
+    if (m_config.lockPosition == locked) {
+        return;
+    }
+    m_config.lockPosition = locked;
+    persistConfig();
+    emit lockPositionChanged();
+}
+
+QString DeviceManager::trayIconMode() const {
+    return m_config.trayIconMode;
+}
+
+QString DeviceManager::trayDeviceId() const {
+    return m_config.trayDeviceId;
+}
+
+void DeviceManager::setTrayIconConfig(const QString &mode, const QString &deviceId) {
+    const QString lower = mode.trimmed().toLower();
+    const QString cleanMode = (lower == QLatin1String("lowest") || lower == QLatin1String("device"))
+                                  ? lower
+                                  : QStringLiteral("default");
+    const QString cleanDeviceId = (cleanMode == QLatin1String("device")) ? deviceId.trimmed() : QString();
+    if (m_config.trayIconMode == cleanMode && m_config.trayDeviceId == cleanDeviceId) {
+        return;
+    }
+    m_config.trayIconMode = cleanMode;
+    m_config.trayDeviceId = cleanDeviceId;
+    persistConfig();
+    emit trayIconConfigChanged();
+}
+
+bool DeviceManager::autoSwitchProfiles() const {
+    return m_config.autoSwitchProfiles;
+}
+
+void DeviceManager::setAutoSwitchProfiles(bool enabled) {
+    if (m_config.autoSwitchProfiles == enabled) {
+        return;
+    }
+    m_config.autoSwitchProfiles = enabled;
+    persistConfig();
+    emit autoSwitchProfilesChanged();
+}
+
+QString DeviceManager::activeProfileId() const {
+    return m_config.activeProfileId;
+}
+
+void DeviceManager::notifyProfilesChanged() {
+    emit profilesChanged();
+}
+
 bool DeviceManager::minimalMode() const {
     return m_config.minimalMode;
 }
@@ -578,7 +656,7 @@ void DeviceManager::setMinimalMode(bool minimal) {
     emit minimalModeChanged();
 }
 
-void DeviceManager::applyUserProfile(const UserConfigProfile &profile) {
+void DeviceManager::applyUserProfile(const UserConfigProfile &profile, bool manual) {
     QHash<QString, DeviceState> previousStates;
     for (const TrackedItem &item : m_items) {
         previousStates.insert(item.config.id, item.state);
@@ -586,6 +664,7 @@ void DeviceManager::applyUserProfile(const UserConfigProfile &profile) {
 
     const bool minimalChanged = (m_config.minimalMode != profile.minimalMode);
     const bool appearanceDiff = !(m_config.appearance == profile.appearance);
+    const bool activeChanged = (m_config.activeProfileId != profile.id);
 
     beginResetModel();
     m_items.clear();
@@ -610,6 +689,7 @@ void DeviceManager::applyUserProfile(const UserConfigProfile &profile) {
     }
     m_config.minimalMode = profile.minimalMode;
     m_config.appearance = profile.appearance;
+    m_config.activeProfileId = profile.id;
     endResetModel();
 
     persistConfig();
@@ -617,6 +697,12 @@ void DeviceManager::applyUserProfile(const UserConfigProfile &profile) {
 
     emit countChanged();
     emit traySummaryChanged();
+    if (activeChanged) {
+        emit activeProfileChanged();
+    }
+    if (manual) {
+        emit profileAppliedManually(profile.id);
+    }
     if (minimalChanged) {
         emit minimalModeChanged();
     }

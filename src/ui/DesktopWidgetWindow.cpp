@@ -287,6 +287,9 @@ void DesktopWidgetWindow::close() {
 }
 
 void DesktopWidgetWindow::beginDrag(double, double) {
+    if (m_deviceManager && m_deviceManager->lockPosition()) {
+        return;
+    }
     hideHoverTooltip();
     m_isDragging = true;
     m_awaitingFrameSwap = false;
@@ -294,6 +297,9 @@ void DesktopWidgetWindow::beginDrag(double, double) {
 }
 
 void DesktopWidgetWindow::dragBy(double dx, double dy) {
+    if (m_deviceManager && m_deviceManager->lockPosition()) {
+        return;
+    }
     // Wait until KWin presents the previous setMargins commit (via compositorFramePresented)
     // so stale pre-move 1K-4K Hz pointer events can never double-count and oscillate the window.
     const QScreen *scr = resolveTargetScreen();
@@ -432,7 +438,8 @@ void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {
         // polygonal blur avoids outer blur halos fighting the curved glass bevel.
         KWindowEffects::enableBlurBehind(m_view.get(), false);
     } else {
-        const double radius = isLiquid ? LiquidGlassRenderer::kLiquidRadius : LiquidGlassRenderer::kClassicRadius;
+        const double scale = m_view ? m_view->uiScale() : 1.0;
+        const double radius = (isLiquid ? LiquidGlassRenderer::kLiquidRadius : LiquidGlassRenderer::kClassicRadius) * scale;
         QPainterPath path;
         path.addRoundedRect(QRectF(cardRect), radius, radius);
         const QRegion region(path.toFillPolygon().toPolygon());
@@ -463,6 +470,51 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
     modeGroup->addAction(minimalAct);
     connect(minimalAct, &QAction::triggered, this, [this]() {
         m_deviceManager->setMinimalMode(true);
+    });
+
+    menu->addSeparator();
+
+    const AppearanceConfig ap = m_deviceManager->appearance();
+
+    QMenu *layoutMenu = menu->addMenu(QStringLiteral("Макет"));
+    auto *layoutGroup = new QActionGroup(layoutMenu);
+    layoutGroup->setExclusive(true);
+    const QList<QPair<QString, QString>> layouts = {
+        {QStringLiteral("horizontal"), QStringLiteral("Горизонтальний")},
+        {QStringLiteral("vertical"),   QStringLiteral("Вертикальний")},
+        {QStringLiteral("grid"),       QStringLiteral("Сітка 2×N")},
+    };
+    for (const auto &[key, label] : layouts) {
+        QAction *act = layoutMenu->addAction(label);
+        act->setCheckable(true);
+        act->setChecked(ap.layoutMode == key);
+        layoutGroup->addAction(act);
+        connect(act, &QAction::triggered, this, [this, key]() {
+            m_deviceManager->setLayoutMode(key);
+        });
+    }
+
+    QMenu *scaleMenu = menu->addMenu(
+        QStringLiteral("Масштаб (%1%)").arg(static_cast<int>(std::lround(ap.widgetScale * 100.0))));
+    auto *scaleGroup = new QActionGroup(scaleMenu);
+    scaleGroup->setExclusive(true);
+    const QList<int> scales = {80, 90, 100, 110, 120, 140};
+    const int curPct = static_cast<int>(std::lround(ap.widgetScale * 100.0));
+    for (int pct : scales) {
+        QAction *act = scaleMenu->addAction(QStringLiteral("%1%").arg(pct));
+        act->setCheckable(true);
+        act->setChecked(std::abs(curPct - pct) <= 2);
+        scaleGroup->addAction(act);
+        connect(act, &QAction::triggered, this, [this, pct]() {
+            m_deviceManager->setWidgetScale(pct / 100.0);
+        });
+    }
+
+    QAction *lockAct = menu->addAction(QStringLiteral("Заблокувати позицію"));
+    lockAct->setCheckable(true);
+    lockAct->setChecked(m_deviceManager->lockPosition());
+    connect(lockAct, &QAction::toggled, this, [this](bool checked) {
+        m_deviceManager->setLockPosition(checked);
     });
 
     menu->addSeparator();
@@ -532,7 +584,7 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
     menu->popup(m_view->mapToGlobal(localPt));
 }
 
-void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
+void DesktopWidgetWindow::showHoverTooltip(int index, double, double localY) {
     const QVariantMap d = m_deviceManager->deviceTooltipData(index);
     if (d.isEmpty()) {
         hideHoverTooltip();
@@ -606,10 +658,22 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
     const int cardW = std::clamp(m_cardWidth, 1, m_surfaceWidth);
     const int cardH = std::clamp(m_cardHeight, 1, m_surfaceHeight);
 
-    int tipX = std::clamp(m_x + (cardW - tipW) / 2, 8, std::max(8, area.width() - tipW - 8));
-    int tipY = m_y + cardH + 10;
-    if (tipY + tipH + 8 > area.height()) {
-        tipY = std::max(8, m_y - tipH - 10);
+    int tipX = 8;
+    int tipY = 8;
+    if (cardH > static_cast<int>(cardW * 1.35)) {
+        // Tall vertical widget: anchor tooltip to the side next to the hovered row
+        tipX = m_x + cardW + 10;
+        if (tipX + tipW + 8 > area.width()) {
+            tipX = std::max(8, m_x - tipW - 10);
+        }
+        const int anchorY = m_y + static_cast<int>(std::lround(localY - m_cardOffsetY)) - tipH / 2;
+        tipY = std::clamp(anchorY, 8, std::max(8, area.height() - tipH - 8));
+    } else {
+        tipX = std::clamp(m_x + (cardW - tipW) / 2, 8, std::max(8, area.width() - tipW - 8));
+        tipY = m_y + cardH + 10;
+        if (tipY + tipH + 8 > area.height()) {
+            tipY = std::max(8, m_y - tipH - 10);
+        }
     }
 
     if (QWindow *tw = m_tooltipContainer->windowHandle()) {

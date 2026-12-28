@@ -5,8 +5,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QSet>
 #include <QStandardPaths>
@@ -71,6 +73,36 @@ QString UserProfileStore::profileFilePath(const QString &id) const {
     return QDir(m_dirPath).filePath(id + QStringLiteral(".json"));
 }
 
+ProfileAutoSwitchRule UserProfileStore::sanitizeRule(const ProfileAutoSwitchRule &raw) {
+    ProfileAutoSwitchRule out;
+    out.enabled = raw.enabled;
+    out.isDefaultFallback = raw.isDefaultFallback;
+    const QString mm = raw.matchMode.trimmed().toLower();
+    out.matchMode = (mm == QLatin1String("all")) ? QStringLiteral("all") : QStringLiteral("any");
+
+    static const QRegularExpression vidPidRe(QStringLiteral("^[0-9a-f]{4}:[0-9a-f]{4}$"));
+    QSet<QString> seenUsb;
+    for (const QString &s : raw.usbVidPids) {
+        const QString clean = s.trimmed().toLower();
+        if (vidPidRe.match(clean).hasMatch() && !seenUsb.contains(clean)) {
+            seenUsb.insert(clean);
+            out.usbVidPids.append(clean);
+        }
+    }
+    std::sort(out.usbVidPids.begin(), out.usbVidPids.end());
+
+    QSet<QString> seenMon;
+    for (const QString &m : raw.monitors) {
+        const QString clean = m.trimmed();
+        if (!clean.isEmpty() && !seenMon.contains(clean)) {
+            seenMon.insert(clean);
+            out.monitors.append(clean);
+        }
+    }
+    std::sort(out.monitors.begin(), out.monitors.end());
+    return out;
+}
+
 std::optional<UserConfigProfile> UserProfileStore::parseFile(const QString &filePath, const QString &fallbackId) {
     QFile f(filePath);
     if (!f.open(QIODevice::ReadOnly)) {
@@ -102,6 +134,20 @@ std::optional<UserConfigProfile> UserProfileStore::parseFile(const QString &file
         p.appearance = ConfigStore::parseAppearance(root.value(QStringLiteral("appearance")).toObject());
     }
     p.devices = ConfigStore::parseDevices(root.value(QStringLiteral("devices")).toArray());
+    if (root.contains(QStringLiteral("auto_switch")) && root.value(QStringLiteral("auto_switch")).isObject()) {
+        const QJsonObject as = root.value(QStringLiteral("auto_switch")).toObject();
+        ProfileAutoSwitchRule r;
+        r.enabled = as.value(QStringLiteral("enabled")).toBool(false);
+        r.isDefaultFallback = as.value(QStringLiteral("default_fallback")).toBool(false);
+        r.matchMode = as.value(QStringLiteral("match_mode")).toString(QStringLiteral("any"));
+        for (const QJsonValue &v : as.value(QStringLiteral("usb_vid_pids")).toArray()) {
+            r.usbVidPids.append(v.toString());
+        }
+        for (const QJsonValue &v : as.value(QStringLiteral("monitors")).toArray()) {
+            r.monitors.append(v.toString());
+        }
+        p.autoSwitch = sanitizeRule(r);
+    }
     return p;
 }
 
@@ -136,9 +182,55 @@ std::optional<UserConfigProfile> UserProfileStore::loadProfile(const QString &id
     return parseFile(path, id);
 }
 
-std::optional<UserConfigProfile> UserProfileStore::saveProfile(const QString &name,
-                                                               const AppConfig &config,
-                                                               const QString &existingId) const {
+bool UserProfileStore::writeProfileFile(const UserConfigProfile &profile) const {
+    if (!QDir().mkpath(m_dirPath)) {
+        return false;
+    }
+    const ProfileAutoSwitchRule cleanRule = sanitizeRule(profile.autoSwitch);
+
+    QJsonObject asObj;
+    asObj.insert(QStringLiteral("enabled"), cleanRule.enabled);
+    asObj.insert(QStringLiteral("default_fallback"), cleanRule.isDefaultFallback);
+    asObj.insert(QStringLiteral("match_mode"), cleanRule.matchMode);
+    QJsonArray usbArr;
+    for (const QString &vp : cleanRule.usbVidPids) {
+        usbArr.append(vp);
+    }
+    asObj.insert(QStringLiteral("usb_vid_pids"), usbArr);
+    QJsonArray monArr;
+    for (const QString &mon : cleanRule.monitors) {
+        monArr.append(mon);
+    }
+    asObj.insert(QStringLiteral("monitors"), monArr);
+
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("id"), profile.id);
+    root.insert(QStringLiteral("name"), profile.name);
+    root.insert(QStringLiteral("updated_at"), profile.updatedAtIso);
+    root.insert(QStringLiteral("display_mode"),
+                profile.minimalMode ? QStringLiteral("minimal") : QStringLiteral("detailed"));
+    root.insert(QStringLiteral("appearance"), ConfigStore::serializeAppearance(profile.appearance));
+    root.insert(QStringLiteral("devices"), ConfigStore::serializeDevices(profile.devices));
+    root.insert(QStringLiteral("auto_switch"), asObj);
+
+    const QString path = profileFilePath(profile.id);
+    if (path.isEmpty()) {
+        return false;
+    }
+    QSaveFile sf(path);
+    if (!sf.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    sf.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
+    return sf.commit();
+}
+
+std::optional<UserConfigProfile> UserProfileStore::saveProfile(
+    const QString &name,
+    const AppConfig &config,
+    const QString &existingId,
+    const std::optional<ProfileAutoSwitchRule> &ruleOverride) const {
     const QString cleanName = name.trimmed();
     if (cleanName.isEmpty()) {
         return std::nullopt;
@@ -175,6 +267,15 @@ std::optional<UserConfigProfile> UserProfileStore::saveProfile(const QString &na
         }
     }
 
+    // Preserve existing auto-switch rules unless caller explicitly overrides them
+    ProfileAutoSwitchRule preservedRule;
+    for (const UserConfigProfile &p : existing) {
+        if (p.id == targetId) {
+            preservedRule = p.autoSwitch;
+            break;
+        }
+    }
+
     UserConfigProfile saved;
     saved.id = targetId;
     saved.name = cleanName;
@@ -182,30 +283,40 @@ std::optional<UserConfigProfile> UserProfileStore::saveProfile(const QString &na
     saved.minimalMode = config.minimalMode;
     saved.appearance = config.appearance;
     saved.devices = config.devices;
+    saved.autoSwitch = sanitizeRule(ruleOverride.value_or(preservedRule));
 
-    QJsonObject root;
-    root.insert(QStringLiteral("version"), 1);
-    root.insert(QStringLiteral("id"), saved.id);
-    root.insert(QStringLiteral("name"), saved.name);
-    root.insert(QStringLiteral("updated_at"), saved.updatedAtIso);
-    root.insert(QStringLiteral("display_mode"),
-                saved.minimalMode ? QStringLiteral("minimal") : QStringLiteral("detailed"));
-    root.insert(QStringLiteral("appearance"), ConfigStore::serializeAppearance(saved.appearance));
-    root.insert(QStringLiteral("devices"), ConfigStore::serializeDevices(saved.devices));
+    if (saved.autoSwitch.isDefaultFallback) {
+        for (UserConfigProfile other : existing) {
+            if (other.id != saved.id && other.autoSwitch.isDefaultFallback) {
+                other.autoSwitch.isDefaultFallback = false;
+                writeProfileFile(other);
+            }
+        }
+    }
 
-    const QString path = profileFilePath(saved.id);
-    if (path.isEmpty()) {
-        return std::nullopt;
-    }
-    QSaveFile sf(path);
-    if (!sf.open(QIODevice::WriteOnly)) {
-        return std::nullopt;
-    }
-    sf.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    if (!sf.commit()) {
+    if (!writeProfileFile(saved)) {
         return std::nullopt;
     }
     return saved;
+}
+
+bool UserProfileStore::updateAutoSwitchRule(const QString &id, const ProfileAutoSwitchRule &rule) const {
+    auto loaded = loadProfile(id);
+    if (!loaded.has_value()) {
+        return false;
+    }
+    const ProfileAutoSwitchRule clean = sanitizeRule(rule);
+    loaded->autoSwitch = clean;
+
+    if (clean.isDefaultFallback) {
+        for (UserConfigProfile other : listProfiles()) {
+            if (other.id != loaded->id && other.autoSwitch.isDefaultFallback) {
+                other.autoSwitch.isDefaultFallback = false;
+                writeProfileFile(other);
+            }
+        }
+    }
+    return writeProfileFile(*loaded);
 }
 
 bool UserProfileStore::deleteProfile(const QString &id) const {

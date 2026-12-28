@@ -60,6 +60,16 @@ AppConfig ConfigStore::load() const {
         cfg.windowY = win.value(QStringLiteral("y")).toInt(-1);
     }
     cfg.screenName = win.value(QStringLiteral("screen")).toString();
+    cfg.lockPosition = win.value(QStringLiteral("locked")).toBool(false);
+    const QJsonObject tray = root.value(QStringLiteral("tray")).toObject();
+    cfg.trayIconMode = sanitizeEnum(
+        tray.value(QStringLiteral("icon_mode")).toString(),
+        {QStringLiteral("default"), QStringLiteral("lowest"), QStringLiteral("device")},
+        QStringLiteral("default"));
+    cfg.trayDeviceId = tray.value(QStringLiteral("device_id")).toString().trimmed();
+    const QJsonObject profObj = root.value(QStringLiteral("profiles")).toObject();
+    cfg.autoSwitchProfiles = profObj.value(QStringLiteral("auto_switch")).toBool(false);
+    cfg.activeProfileId = profObj.value(QStringLiteral("active_id")).toString().trimmed();
     cfg.minimalMode = (root.value(QStringLiteral("display_mode")).toString().trimmed().toLower()
                        == QLatin1String("minimal"));
 
@@ -105,6 +115,13 @@ AppearanceConfig ConfigStore::parseAppearance(const QJsonObject &ap) {
     if (ap.contains(QStringLiteral("glass_opacity")) && ap.value(QStringLiteral("glass_opacity")).isDouble()) {
         out.glassOpacity = std::clamp(ap.value(QStringLiteral("glass_opacity")).toDouble(0.60), 0.15, 0.90);
     }
+    out.layoutMode = sanitizeEnum(
+        ap.value(QStringLiteral("layout_mode")).toString(),
+        {QStringLiteral("horizontal"), QStringLiteral("vertical"), QStringLiteral("grid")},
+        QStringLiteral("horizontal"));
+    if (ap.contains(QStringLiteral("widget_scale")) && ap.value(QStringLiteral("widget_scale")).isDouble()) {
+        out.widgetScale = std::clamp(ap.value(QStringLiteral("widget_scale")).toDouble(1.0), 0.80, 1.40);
+    }
     return out;
 }
 
@@ -119,6 +136,11 @@ QJsonObject ConfigStore::serializeAppearance(const AppearanceConfig &appearance)
     ap.insert(QStringLiteral("custom_color_1"), sanitizeHexColor(appearance.customColor1, QStringLiteral("#62b87e")));
     ap.insert(QStringLiteral("custom_color_2"), sanitizeHexColor(appearance.customColor2, QStringLiteral("#38bdf8")));
     ap.insert(QStringLiteral("glass_opacity"), std::clamp(appearance.glassOpacity, 0.15, 0.90));
+    ap.insert(QStringLiteral("layout_mode"),
+              sanitizeEnum(appearance.layoutMode,
+                           {QStringLiteral("horizontal"), QStringLiteral("vertical"), QStringLiteral("grid")},
+                           QStringLiteral("horizontal")));
+    ap.insert(QStringLiteral("widget_scale"), std::clamp(appearance.widgetScale, 0.80, 1.40));
     return ap;
 }
 
@@ -174,14 +196,32 @@ bool ConfigStore::saveAtomic(const AppConfig &config) const {
     win.insert(QStringLiteral("x"), config.windowX);
     win.insert(QStringLiteral("y"), config.windowY);
     win.insert(QStringLiteral("screen"), config.screenName);
+    win.insert(QStringLiteral("locked"), config.lockPosition);
 
     const QJsonArray devArr = serializeDevices(config.devices);
     const QJsonObject ap = serializeAppearance(config.appearance);
+
+    QJsonObject tray;
+    tray.insert(QStringLiteral("icon_mode"),
+                sanitizeEnum(config.trayIconMode,
+                             {QStringLiteral("default"), QStringLiteral("lowest"), QStringLiteral("device")},
+                             QStringLiteral("default")));
+    if (!config.trayDeviceId.trimmed().isEmpty()) {
+        tray.insert(QStringLiteral("device_id"), config.trayDeviceId.trimmed());
+    }
+
+    QJsonObject profObj;
+    profObj.insert(QStringLiteral("auto_switch"), config.autoSwitchProfiles);
+    if (!config.activeProfileId.trimmed().isEmpty()) {
+        profObj.insert(QStringLiteral("active_id"), config.activeProfileId.trimmed());
+    }
 
     QJsonObject root;
     root.insert(QStringLiteral("version"), 1);
     root.insert(QStringLiteral("display_mode"),
                 config.minimalMode ? QStringLiteral("minimal") : QStringLiteral("detailed"));
+    root.insert(QStringLiteral("tray"), tray);
+    root.insert(QStringLiteral("profiles"), profObj);
     root.insert(QStringLiteral("appearance"), ap);
     root.insert(QStringLiteral("window"), win);
     root.insert(QStringLiteral("devices"), devArr);

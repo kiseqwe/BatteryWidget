@@ -21,6 +21,11 @@ class DeviceManager : public QAbstractListModel {
     Q_PROPERTY(int count READ rowCount NOTIFY countChanged)
     Q_PROPERTY(QString traySummary READ traySummary NOTIFY traySummaryChanged)
     Q_PROPERTY(bool minimalMode READ minimalMode WRITE setMinimalMode NOTIFY minimalModeChanged)
+    Q_PROPERTY(bool lockPosition READ lockPosition WRITE setLockPosition NOTIFY lockPositionChanged)
+    Q_PROPERTY(QString trayIconMode READ trayIconMode NOTIFY trayIconConfigChanged)
+    Q_PROPERTY(QString trayDeviceId READ trayDeviceId NOTIFY trayIconConfigChanged)
+    Q_PROPERTY(bool autoSwitchProfiles READ autoSwitchProfiles WRITE setAutoSwitchProfiles NOTIFY autoSwitchProfilesChanged)
+    Q_PROPERTY(QString activeProfileId READ activeProfileId NOTIFY activeProfileChanged)
     Q_PROPERTY(bool anyCharging READ anyCharging NOTIFY anyChargingChanged)
 
 public:
@@ -83,9 +88,20 @@ public:
     AppConfig currentConfig() const;
     AppearanceConfig appearance() const;
     void setAppearance(const AppearanceConfig &appearance);
+    void setLayoutMode(const QString &layoutMode);
+    void setWidgetScale(double scale);
+    bool lockPosition() const;
+    Q_INVOKABLE void setLockPosition(bool locked);
+    QString trayIconMode() const;
+    QString trayDeviceId() const;
+    void setTrayIconConfig(const QString &mode, const QString &deviceId = QString());
+    bool autoSwitchProfiles() const;
+    void setAutoSwitchProfiles(bool enabled);
+    QString activeProfileId() const;
+    void notifyProfilesChanged();
     bool minimalMode() const;
     Q_INVOKABLE void setMinimalMode(bool minimal);
-    void applyUserProfile(const UserConfigProfile &profile);
+    void applyUserProfile(const UserConfigProfile &profile, bool manual = true);
     bool anyCharging() const;
     void saveWindowGeometry(int x, int y, const QString &screenName);
     QString traySummary() const;
@@ -97,6 +113,12 @@ signals:
     void countChanged();
     void traySummaryChanged();
     void minimalModeChanged();
+    void lockPositionChanged();
+    void trayIconConfigChanged();
+    void autoSwitchProfilesChanged();
+    void activeProfileChanged();
+    void profileAppliedManually(const QString &profileId);
+    void profilesChanged();
     void appearanceChanged();
     void anyChargingChanged();
     void discoveryReady(const QList<bw::DiscoveredDevice> &devices);

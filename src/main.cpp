@@ -1,10 +1,14 @@
 #include "core/ConfigStore.h"
 #include "core/DeviceManager.h"
 #include "core/DischargeCycleTracker.h"
+#include "core/ProfileAutoSwitcher.h"
 #include "core/ProfileRegistry.h"
 #include "core/ThemeEngine.h"
+#include "providers/AsusRogHidProvider.h"
 #include "providers/AuroraHidProvider.h"
 #include "providers/CompxHidProvider.h"
+#include "providers/CorsairHidProvider.h"
+#include "providers/GloriousEndgameHidProvider.h"
 #include "providers/HidTemplateProvider.h"
 #include "providers/HyperXHidProvider.h"
 #include "providers/KeychronHidProvider.h"
@@ -12,6 +16,8 @@
 #include "providers/LogitechHidppProvider.h"
 #include "providers/RazerHidProvider.h"
 #include "providers/RongyuanHidProvider.h"
+#include "providers/SonyHidProvider.h"
+#include "providers/SteelSeriesHidProvider.h"
 #include "providers/UPowerProvider.h"
 #include "providers/UsbWiredProvider.h"
 #include "ui/AddDeviceDialog.h"
@@ -170,6 +176,11 @@ int runCliProbe(int argc, char *argv[], bool debug) {
         std::make_shared<bw::LogitechHidppProvider>(hidTransport),
         std::make_shared<bw::RazerHidProvider>(hidTransport),
         std::make_shared<bw::HyperXHidProvider>(hidTransport),
+        std::make_shared<bw::SteelSeriesHidProvider>(hidTransport),
+        std::make_shared<bw::CorsairHidProvider>(hidTransport),
+        std::make_shared<bw::AsusRogHidProvider>(hidTransport),
+        std::make_shared<bw::GloriousEndgameHidProvider>(hidTransport),
+        std::make_shared<bw::SonyHidProvider>(hidTransport),
         std::make_shared<bw::AuroraHidProvider>(hidTransport),
         std::make_shared<bw::KeychronHidProvider>(hidTransport),
         std::make_shared<bw::RongyuanHidProvider>(hidTransport),
@@ -314,6 +325,11 @@ int main(int argc, char *argv[]) {
     auto logitechProvider = std::make_shared<bw::LogitechHidppProvider>(hidTransport);
     auto razerProvider = std::make_shared<bw::RazerHidProvider>(hidTransport);
     auto hyperxProvider = std::make_shared<bw::HyperXHidProvider>(hidTransport);
+    auto steelseriesProvider = std::make_shared<bw::SteelSeriesHidProvider>(hidTransport);
+    auto corsairProvider = std::make_shared<bw::CorsairHidProvider>(hidTransport);
+    auto asusRogProvider = std::make_shared<bw::AsusRogHidProvider>(hidTransport);
+    auto gloriousEggProvider = std::make_shared<bw::GloriousEndgameHidProvider>(hidTransport);
+    auto sonyProvider = std::make_shared<bw::SonyHidProvider>(hidTransport);
     auto auroraProvider = std::make_shared<bw::AuroraHidProvider>(hidTransport);
     auto keychronProvider = std::make_shared<bw::KeychronHidProvider>(hidTransport);
     auto rongyuanProvider = std::make_shared<bw::RongyuanHidProvider>(hidTransport);
@@ -323,6 +339,8 @@ int main(int argc, char *argv[]) {
 
     bw::DeviceManager deviceManager(configStore, cycleTracker,
                                     {compxProvider, logitechProvider, razerProvider, hyperxProvider,
+                                     steelseriesProvider, corsairProvider, asusRogProvider,
+                                     gloriousEggProvider, sonyProvider,
                                      auroraProvider, keychronProvider, rongyuanProvider,
                                      templateProvider, upowerProvider, usbWiredProvider});
     deviceManager.initialize();
@@ -335,6 +353,9 @@ int main(int argc, char *argv[]) {
 
     bw::DesktopWidgetWindow desktopWindow(&deviceManager, &themeEngine);
     bw::TrayController tray(&deviceManager);
+    bw::ProfileAutoSwitcher autoSwitcher(&deviceManager);
+    QObject::connect(&autoSwitcher, &bw::ProfileAutoSwitcher::profileAutoSwitched,
+                     &tray, &bw::TrayController::showProfileAutoSwitched);
 
     QPointer<bw::AddDeviceDialog> dialog;
     auto openSettingsTab = [&](int tabIndex) {
@@ -364,12 +385,14 @@ int main(int argc, char *argv[]) {
     QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::profilesRequested, &app, [&]() { openSettingsTab(3); });
     QObject::connect(&tray, &bw::TrayController::quitRequested, &app, &QCoreApplication::quit);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [&]() {
+        autoSwitcher.stop();
         desktopWindow.close();
         deviceManager.shutdown();
     });
 
     desktopWindow.show();
     tray.show();
+    autoSwitcher.start();
 
     return app.exec();
 }

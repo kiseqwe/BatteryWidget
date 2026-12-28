@@ -15,6 +15,7 @@
 #include <QFile>
 #include <QFrame>
 #include <QGridLayout>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QLabel>
@@ -25,6 +26,7 @@
 #include <QPainterPath>
 #include <QPointer>
 #include <QRegularExpression>
+#include <QScreen>
 #include <QScrollArea>
 #include <QSet>
 #include <QStyle>
@@ -105,9 +107,11 @@ QIcon makeSolidDotIcon(const QColor &c) {
 
 class AppearancePreviewWidget : public QWidget {
 public:
-    explicit AppearancePreviewWidget(ThemeEngine *engine, QWidget *parent = nullptr)
-        : QWidget(parent), m_engine(engine) {
-        setFixedHeight(112);
+    explicit AppearancePreviewWidget(DeviceManager *deviceManager,
+                                     ThemeEngine *engine,
+                                     QWidget *parent = nullptr)
+        : QWidget(parent), m_deviceManager(deviceManager), m_engine(engine) {
+        setFixedHeight(124);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         setMouseTracking(true);
         setCursor(Qt::PointingHandCursor);
@@ -127,13 +131,31 @@ public:
             }
             update();
         });
+
+        auto onStateChanged = [this]() {
+            syncPreviewHeight();
+            update();
+        };
+        if (m_deviceManager) {
+            connect(m_deviceManager, &DeviceManager::appearanceChanged, this, onStateChanged);
+            connect(m_deviceManager, &DeviceManager::minimalModeChanged, this, onStateChanged);
+            connect(m_deviceManager, &DeviceManager::lockPositionChanged, this, [this]() { update(); });
+            connect(m_deviceManager, &QAbstractItemModel::dataChanged, this, [this]() { update(); });
+            connect(m_deviceManager, &QAbstractItemModel::rowsInserted, this, onStateChanged);
+            connect(m_deviceManager, &QAbstractItemModel::rowsRemoved, this, onStateChanged);
+            connect(m_deviceManager, &QAbstractItemModel::modelReset, this, onStateChanged);
+        }
+        if (m_engine) {
+            connect(m_engine, &ThemeEngine::themeChanged, this, onStateChanged);
+        }
+        syncPreviewHeight();
     }
 
 protected:
     void mouseMoveEvent(QMouseEvent *event) override {
         const QRectF cardRect = previewCardRect();
         m_hovered = cardRect.contains(event->position());
-        if (m_hovered) {
+        if (m_hovered && cardRect.width() > 1.0 && cardRect.height() > 1.0) {
             m_tiltNorm = QPointF(
                 std::clamp((event->position().x() - cardRect.center().x()) / (cardRect.width() * 0.5), -1.0, 1.0),
                 std::clamp((event->position().y() - cardRect.center().y()) / (cardRect.height() * 0.5), -1.0, 1.0));
@@ -152,7 +174,7 @@ protected:
     void mousePressEvent(QMouseEvent *event) override {
         if (event->button() == Qt::LeftButton && m_engine && m_engine->isLiquidGlass()) {
             const QRectF cardRect = previewCardRect();
-            if (cardRect.contains(event->position())) {
+            if (cardRect.contains(event->position()) && cardRect.width() > 1.0 && cardRect.height() > 1.0) {
                 m_rippleOriginNorm = QPointF(
                     std::clamp((event->position().x() - cardRect.x()) / cardRect.width(), 0.0, 1.0),
                     std::clamp((event->position().y() - cardRect.y()) / cardRect.height(), 0.0, 1.0));
@@ -173,6 +195,7 @@ protected:
         }
         QPainter p(this);
         p.setRenderHint(QPainter::Antialiasing, true);
+        p.setRenderHint(QPainter::TextAntialiasing, true);
         p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
         const QRectF outerRect = QRectF(rect()).adjusted(0.5, 0.5, -0.5, -0.5);
@@ -194,24 +217,29 @@ protected:
         }
         p.drawImage(rect(), m_backdrop);
 
-        // Miniature widget capsule centered
-        const QRectF cardRect = previewCardRect();
+        const QList<PreviewDevice> devices = collectDevices();
+        const PreviewMetrics metrics = computeMetrics(devices);
+        const QRectF cardRect = metrics.cardRect;
+        const double renderScale = metrics.renderScale;
         const bool isLiquid = m_engine->isLiquidGlass();
+        const bool isLight = m_engine->isLight();
+        const double baseRadius = isLiquid ? LiquidGlassRenderer::kLiquidRadius : LiquidGlassRenderer::kClassicRadius;
+        const double scaledRadius = std::min({baseRadius * renderScale, cardRect.width() * 0.5, cardRect.height() * 0.5});
 
         if (isLiquid) {
             LiquidGlassParams gp;
             gp.dpr = std::max(1.0, devicePixelRatioF());
             gp.pixelSize = QSize(std::max(2, static_cast<int>(std::lround(cardRect.width() * gp.dpr))),
                                  std::max(2, static_cast<int>(std::lround(cardRect.height() * gp.dpr))));
-            gp.cornerRadius = LiquidGlassRenderer::kLiquidRadius;
+            gp.cornerRadius = scaledRadius;
             gp.refraction = m_engine->refraction();
             gp.glassOpacity = m_engine->glassOpacity();
-            gp.isLight = m_engine->isLight();
+            gp.isLight = isLight;
             gp.surfaceColor = m_engine->surfaceColor();
             gp.borderColor1 = m_engine->borderColor1();
             gp.borderColor2 = m_engine->borderColor2();
             gp.neutralBorderColor = m_engine->neutralBorderColor();
-            gp.borderWidth = m_engine->borderWidth();
+            gp.borderWidth = m_engine->borderWidth() * std::clamp(renderScale, 0.85, 1.35);
             gp.borderOpacity = m_engine->borderGradientEnabled() ? m_engine->borderOpacity() : 0.0;
             gp.ambientOpacity = m_engine->borderGradientEnabled() ? m_engine->ambientTintOpacity() : 0.0;
             gp.hoverLevel = m_hovered ? 1.0 : 0.0;
@@ -234,7 +262,7 @@ protected:
             LiquidGlassRenderer::paintGlassSurface(p, cardRect, gp, refracted.isNull() ? nullptr : &refracted);
         } else {
             QPainterPath cardPath;
-            cardPath.addRoundedRect(cardRect, 14.0, 14.0);
+            cardPath.addRoundedRect(cardRect, scaledRadius, scaledRadius);
 
             QColor surf = m_engine->surfaceColor();
             surf.setAlphaF(static_cast<float>(m_engine->glassOpacity()));
@@ -263,60 +291,567 @@ protected:
                 c2.setAlphaF(static_cast<float>(m_engine->borderOpacity()));
                 bGrad.setColorAt(0.0, c1);
                 bGrad.setColorAt(1.0, c2);
-                QPen bPen(QBrush(bGrad), m_engine->borderWidth());
+                const double bw = m_engine->borderWidth();
+                QPen bPen(QBrush(bGrad), bw);
                 bPen.setJoinStyle(Qt::RoundJoin);
                 p.setPen(bPen);
-                const double inset = m_engine->borderWidth() * 0.5;
-                p.drawRoundedRect(cardRect.adjusted(inset, inset, -inset, -inset), 13.5, 13.5);
+                const double inset = bw * 0.5;
+                p.drawRoundedRect(cardRect.adjusted(inset, inset, -inset, -inset),
+                                  std::max(0.0, scaledRadius - inset),
+                                  std::max(0.0, scaledRadius - inset));
             }
         }
 
-        const QColor iconTint(QStringLiteral("#") + m_engine->iconTintHex());
-        auto drawMiniSlot = [&](double cx, const QString &icon, const QString &label, bool wired) {
-            const double cy = cardRect.top() + 34.0;
-            const double r = 19.0;
-            p.setPen(QPen(m_engine->ringTrackColor(), 3.2));
+        // Paint widget content in base logical coordinates scaled cleanly into cardRect
+        const double pad = 2.0 * renderScale;
+        const QRectF contentRect = cardRect.adjusted(pad, pad, -pad, -pad);
+        QPainterPath contentClip;
+        contentClip.addRoundedRect(contentRect, std::max(0.0, scaledRadius - pad), std::max(0.0, scaledRadius - pad));
+        p.save();
+        p.setClipPath(contentClip);
+        p.translate(contentRect.topLeft());
+        p.scale(renderScale, renderScale);
+
+        const QRectF baseContent(0.0, 0.0, contentRect.width() / renderScale, contentRect.height() / renderScale);
+        const bool minimal = isMinimalMode();
+        const QString layout = currentLayoutMode();
+
+        if (devices.size() == 1) {
+            paintSinglePreview(p, baseContent, devices[0], minimal);
+        } else if (!minimal && layout == QLatin1String("vertical")) {
+            paintVerticalDetailedPreview(p, baseContent, devices);
+        } else {
+            paintMultiPreview(p, baseContent, devices, layout, minimal);
+        }
+        p.restore();
+
+        // Subtle padlock badge on hover when widget position is locked
+        if (m_hovered && m_deviceManager && m_deviceManager->lockPosition()) {
+            const double sz = 20.0 * renderScale;
+            const QRectF pill(cardRect.right() - sz - 7.0 * renderScale,
+                              cardRect.top() + 7.0 * renderScale, sz, sz);
+            p.save();
+            p.setOpacity(0.88);
+            p.setBrush(isLight ? QColor(255, 255, 255, 215) : QColor(12, 18, 28, 210));
+            QColor rim = m_engine->borderGradientEnabled()
+                             ? m_engine->borderColor1()
+                             : (isLight ? QColor(20, 30, 45, 95) : QColor(255, 255, 255, 115));
+            rim.setAlpha(155);
+            p.setPen(QPen(rim, std::max(1.0, 1.1 * renderScale)));
+            p.drawEllipse(pill);
+
+            const QPointF c = pill.center();
+            const double u = renderScale;
+            const QColor iconCol = isLight ? QColor(28, 36, 48, 235) : QColor(240, 246, 252, 235);
+            p.setPen(QPen(iconCol, std::max(1.0, 1.3 * u), Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.setBrush(Qt::NoBrush);
-            p.drawEllipse(QPointF(cx, cy), r, r);
-
-            if (wired) {
-                QColor wc = m_engine->ringWiredColor();
-                wc.setAlphaF(m_engine->isLight() ? 0.55f : 0.42f);
-                p.setPen(QPen(wc, 3.0));
-                p.drawEllipse(QPointF(cx, cy), r, r);
-            } else {
-                QPen arcPen(m_engine->chargingColor(), 3.2, Qt::SolidLine, Qt::RoundCap);
-                p.setPen(arcPen);
-                p.drawArc(QRectF(cx - r, cy - r, r * 2, r * 2), 90 * 16, -static_cast<int>(0.85 * 360 * 16));
-            }
-
-            const QPixmap pm = renderTintedSvg(icon, iconTint, 16);
-            p.drawPixmap(QPointF(cx - 8.0, cy - 8.0), pm);
-
-            QFont f = font();
-            f.setPixelSize(10);
-            f.setWeight(QFont::Medium);
-            p.setFont(f);
-            p.setPen(wired ? m_engine->fgPrimary() : m_engine->chargingTextColor());
-            p.drawText(QRectF(cx - 26.0, cardRect.top() + 57.0, 52.0, 16.0), Qt::AlignCenter, label);
-        };
-
-        drawMiniSlot(cardRect.left() + 46.0, QStringLiteral("mouse"), QStringLiteral("95%"), false);
-        drawMiniSlot(cardRect.left() + 116.0, QStringLiteral("keyboard"), QStringLiteral("USB"), true);
-        drawMiniSlot(cardRect.left() + 186.0, QStringLiteral("webcam"), QStringLiteral("USB"), true);
+            QPainterPath shackle;
+            shackle.moveTo(c.x() - 2.6 * u, c.y() - 0.5 * u);
+            shackle.lineTo(c.x() - 2.6 * u, c.y() - 2.3 * u);
+            shackle.arcTo(QRectF(c.x() - 2.6 * u, c.y() - 4.8 * u, 5.2 * u, 5.0 * u), 180.0, -180.0);
+            shackle.lineTo(c.x() + 2.6 * u, c.y() - 0.5 * u);
+            p.drawPath(shackle);
+            p.setBrush(iconCol);
+            p.setPen(Qt::NoPen);
+            p.drawRoundedRect(QRectF(c.x() - 4.0 * u, c.y() - 0.6 * u, 8.0 * u, 5.4 * u), 1.5 * u, 1.5 * u);
+            p.restore();
+        }
 
         p.restore();
 
-        p.setPen(QPen(m_engine->isLight() ? QColor(0xc8, 0xd0, 0xda) : QColor(0x2f, 0x34, 0x3a), 1.0));
+        p.setPen(QPen(isLight ? QColor(0xc8, 0xd0, 0xda) : QColor(0x2f, 0x34, 0x3a), 1.0));
         p.setBrush(Qt::NoBrush);
         p.drawRoundedRect(outerRect, 12, 12);
     }
 
 private:
-    QRectF previewCardRect() const {
-        return QRectF((width() - 232.0) / 2.0, (height() - 84.0) / 2.0, 232.0, 84.0);
+    struct PreviewDevice {
+        QString name;
+        QString icon = QStringLiteral("generic");
+        int batteryPercent = -1;
+        bool hasBattery = false;
+        bool isCharging = false;
+        bool isSleeping = false;
+        bool isDisconnected = false;
+        bool isWiredOnly = false;
+        QString hubHost;
+        QString pollingText;
+        QString dpiText;
+        QString activeTimeCompact;
+    };
+
+    struct PreviewMetrics {
+        QRectF cardRect;
+        double renderScale = 1.0;
+    };
+
+    QString currentLayoutMode() const {
+        if (!m_deviceManager) {
+            return QStringLiteral("horizontal");
+        }
+        const QString m = m_deviceManager->appearance().layoutMode;
+        if (m == QLatin1String("vertical") || m == QLatin1String("grid")) {
+            return m;
+        }
+        return QStringLiteral("horizontal");
     }
 
+    double currentUiScale() const {
+        if (!m_deviceManager) {
+            return 1.0;
+        }
+        return std::clamp(m_deviceManager->appearance().widgetScale, 0.80, 1.40);
+    }
+
+    bool isMinimalMode() const {
+        return m_deviceManager && m_deviceManager->minimalMode();
+    }
+
+    QList<PreviewDevice> collectDevices() const {
+        QList<PreviewDevice> list;
+        if (m_deviceManager && m_deviceManager->rowCount() > 0) {
+            const int count = m_deviceManager->rowCount();
+            list.reserve(count);
+            for (int i = 0; i < count; ++i) {
+                const QModelIndex idx = m_deviceManager->index(i, 0);
+                PreviewDevice d;
+                d.name = m_deviceManager->data(idx, DeviceManager::NameRole).toString();
+                d.icon = m_deviceManager->data(idx, DeviceManager::IconRole).toString();
+                d.batteryPercent = m_deviceManager->data(idx, DeviceManager::BatteryPercentRole).toInt();
+                d.hasBattery = m_deviceManager->data(idx, DeviceManager::HasBatteryRole).toBool();
+                d.isCharging = m_deviceManager->data(idx, DeviceManager::IsChargingRole).toBool();
+                d.isSleeping = m_deviceManager->data(idx, DeviceManager::IsSleepingRole).toBool();
+                d.isDisconnected = m_deviceManager->data(idx, DeviceManager::IsDisconnectedRole).toBool();
+                d.isWiredOnly = m_deviceManager->data(idx, DeviceManager::IsWiredOnlyRole).toBool();
+                d.hubHost = m_deviceManager->data(idx, DeviceManager::HubHostRole).toString();
+                d.pollingText = m_deviceManager->data(idx, DeviceManager::PollingTextRole).toString();
+                d.dpiText = m_deviceManager->data(idx, DeviceManager::DpiTextRole).toString();
+                d.activeTimeCompact = m_deviceManager->data(idx, DeviceManager::ActiveTimeCompactRole).toString();
+                list.append(std::move(d));
+            }
+            return list;
+        }
+
+        // Fallback sample devices when user hasn't added any yet
+        PreviewDevice d1;
+        d1.name = QStringLiteral("Mouse");
+        d1.icon = QStringLiteral("mouse");
+        d1.batteryPercent = 95;
+        d1.hasBattery = true;
+        d1.isCharging = true;
+        d1.pollingText = QStringLiteral("1000 Hz");
+        d1.activeTimeCompact = QStringLiteral("2г 10хв");
+
+        PreviewDevice d2;
+        d2.name = QStringLiteral("Keyboard");
+        d2.icon = QStringLiteral("keyboard");
+        d2.isWiredOnly = true;
+
+        PreviewDevice d3;
+        d3.name = QStringLiteral("Webcam");
+        d3.icon = QStringLiteral("webcam");
+        d3.isWiredOnly = true;
+
+        return {d1, d2, d3};
+    }
+
+    QSizeF baseCardSize(const QList<PreviewDevice> &devices) const {
+        const int count = devices.size();
+        const bool minimal = isMinimalMode();
+        if (count <= 1) {
+            return QSizeF(minimal ? 86.0 : 246.0, 92.0);
+        }
+        const QString layout = currentLayoutMode();
+        if (layout == QLatin1String("vertical")) {
+            return QSizeF(minimal ? 90.0 : 272.0,
+                          minimal ? (count * 80.0 + 18.0) : (count * 60.0 + 18.0));
+        }
+        if (layout == QLatin1String("grid")) {
+            const int rows = (count + 1) / 2;
+            const double w = minimal ? 168.0 : 176.0;
+            const double h = minimal ? (rows * 76.0 + std::max(0, rows - 1) * 6.0 + 20.0)
+                                     : (rows * 88.0 + std::max(0, rows - 1) * 6.0 + 20.0);
+            return QSizeF(w, h);
+        }
+        const double w = minimal ? std::max(164.0, count * 74.0 + 18.0)
+                                 : std::max(170.0, count * 76.0 + 18.0);
+        return QSizeF(w, minimal ? 94.0 : 104.0);
+    }
+
+    void syncPreviewHeight() {
+        const QList<PreviewDevice> devices = collectDevices();
+        const QSizeF base = baseCardSize(devices);
+        const double desired = base.height() * currentUiScale() + 30.0;
+        const int targetH = std::clamp(static_cast<int>(std::lround(desired)), 120, 240);
+        if (minimumHeight() != targetH || maximumHeight() != targetH) {
+            setFixedHeight(targetH);
+        }
+    }
+
+    PreviewMetrics computeMetrics(const QList<PreviewDevice> &devices) const {
+        const QSizeF base = baseCardSize(devices);
+        const double uiScale = currentUiScale();
+        const double availW = std::max(60.0, static_cast<double>(width()) - 32.0);
+        const double availH = std::max(60.0, static_cast<double>(height()) - 24.0);
+        const double fitW = availW / std::max(1.0, base.width());
+        const double fitH = availH / std::max(1.0, base.height());
+        const double renderScale = std::max(0.35, std::min({uiScale, fitW, fitH}));
+        const double cardW = base.width() * renderScale;
+        const double cardH = base.height() * renderScale;
+        const QRectF cardRect((width() - cardW) * 0.5, (height() - cardH) * 0.5, cardW, cardH);
+        return {cardRect, renderScale};
+    }
+
+    QRectF previewCardRect() const {
+        return computeMetrics(collectDevices()).cardRect;
+    }
+
+    QColor ringColorFor(const PreviewDevice &dev) const {
+        if (!dev.hasBattery) {
+            return m_engine->ringTrackColor();
+        }
+        if (dev.isCharging) {
+            return m_engine->chargingColor();
+        }
+        if (dev.batteryPercent > 30) {
+            return m_engine->ringDefaultColor();
+        }
+        const bool light = m_engine->isLight();
+        if (dev.batteryPercent > 15) {
+            return light ? QColor(0xb4, 0x7a, 0x16) : QColor(0xc9, 0x9f, 0x45);
+        }
+        return light ? QColor(0xb8, 0x3b, 0x35) : QColor(0xcc, 0x5a, 0x54);
+    }
+
+    void paintPreviewRing(QPainter &p, const QRectF &ringBox, const PreviewDevice &dev) const {
+        const double w = ringBox.width();
+        const double h = ringBox.height();
+        const double cx = ringBox.center().x();
+        const double cy = ringBox.center().y();
+        const double strokeW = std::max(3.5, w * 0.074);
+        const double r = (std::min(w, h) - strokeW) * 0.5 - 1.5;
+        const bool isLight = m_engine->isLight();
+        const QColor baseTint = isLight ? QColor(20, 26, 34) : QColor(255, 255, 255);
+        const double dimOpacity = dev.isDisconnected ? 0.45 : (dev.isSleeping ? 0.60 : 1.0);
+
+        p.save();
+        p.setOpacity(p.opacity() * dimOpacity);
+        const QRectF arcRect(cx - r, cy - r, r * 2.0, r * 2.0);
+
+        if (dev.isWiredOnly) {
+            QColor fillCol = baseTint;
+            fillCol.setAlphaF(dev.isDisconnected ? 0.02f : 0.04f);
+            p.setPen(Qt::NoPen);
+            p.setBrush(fillCol);
+            const double innerR = r - strokeW * 0.35;
+            p.drawEllipse(QPointF(cx, cy), innerR, innerR);
+
+            QColor strokeCol = dev.isDisconnected ? baseTint : m_engine->ringWiredColor();
+            strokeCol.setAlphaF(dev.isDisconnected ? 0.16f : (isLight ? 0.48f : 0.36f));
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(strokeCol, strokeW * 0.88));
+            p.drawEllipse(QPointF(cx, cy), r, r);
+        } else {
+            p.setBrush(Qt::NoBrush);
+            p.setPen(QPen(m_engine->ringTrackColor(), strokeW));
+            p.drawEllipse(QPointF(cx, cy), r, r);
+
+            if (dev.hasBattery && dev.batteryPercent > 0) {
+                const double pctFrac = std::clamp(dev.batteryPercent / 100.0, 0.0, 1.0);
+                QPen arcPen(ringColorFor(dev), strokeW, Qt::SolidLine, Qt::RoundCap);
+                p.setPen(arcPen);
+                p.drawArc(arcRect, 90 * 16, static_cast<int>(std::lround(-360.0 * pctFrac * 16.0)));
+            }
+        }
+
+        const int iconSz = std::max(10, static_cast<int>(std::lround(w * 0.39)));
+        const QColor iconTint(QStringLiteral("#") + m_engine->iconTintHex());
+        const QPixmap pm = renderTintedSvg(dev.icon, iconTint, iconSz);
+        if (!pm.isNull()) {
+            p.save();
+            p.setOpacity(p.opacity() * 0.90);
+            p.drawPixmap(QRectF(cx - iconSz * 0.5, cy - iconSz * 0.5, iconSz, iconSz), pm, pm.rect());
+            p.restore();
+        }
+
+        if (dev.isCharging) {
+            const int boltSz = std::max(8, static_cast<int>(std::lround(w * 0.28)));
+            QSvgRenderer boltRend(QStringLiteral(":/icons/bolt.svg"));
+            if (boltRend.isValid()) {
+                const QRectF boltRect(ringBox.right() - boltSz - 1.0, ringBox.bottom() - boltSz - 1.0, boltSz, boltSz);
+                boltRend.render(&p, boltRect);
+            }
+        }
+        p.restore();
+    }
+
+    QFont makePreviewFont(int px, QFont::Weight weight) const {
+        QFont f = font();
+        f.setPixelSize(px);
+        f.setWeight(weight);
+        return f;
+    }
+
+    void paintSinglePreview(QPainter &p, const QRectF &content, const PreviewDevice &dev, bool minimal) const {
+        const QFont pctFont = makePreviewFont(minimal ? 12 : 11, QFont::Medium);
+        const QFontMetricsF pctFm(pctFont);
+        const double ringSz = 50.0;
+        const double ringX = minimal ? std::round((content.width() - ringSz) * 0.5) : 12.0;
+        const double totalRingH = ringSz + 4.0 + pctFm.height();
+        const double ringY = content.y() + (content.height() - totalRingH) * 0.5;
+
+        paintPreviewRing(p, QRectF(ringX, ringY, ringSz, ringSz), dev);
+
+        QString pctText;
+        if (dev.isWiredOnly) {
+            pctText = dev.isDisconnected ? QStringLiteral("—") : QStringLiteral("USB");
+        } else {
+            pctText = dev.hasBattery ? QStringLiteral("%1%").arg(dev.batteryPercent) : QStringLiteral("—");
+        }
+        p.setFont(pctFont);
+        p.setPen(dev.isCharging ? m_engine->chargingTextColor()
+                                : ((dev.isSleeping || dev.isDisconnected) ? m_engine->fgSecondary() : m_engine->fgPrimary()));
+        p.drawText(QRectF(ringX - 6.0, ringY + ringSz + 4.0, ringSz + 12.0, pctFm.height()),
+                   Qt::AlignHCenter | Qt::AlignVCenter, pctText);
+
+        if (!minimal) {
+            const double infoX = 76.0;
+            const double infoW = std::max(40.0, content.width() - infoX - 10.0);
+            const QFont nameFont = makePreviewFont(13, QFont::Medium);
+            const QFont statusFont = makePreviewFont(11, QFont::Normal);
+            const QFontMetricsF nameFm(nameFont);
+            const QFontMetricsF statusFm(statusFont);
+
+            const double totalH = nameFm.height() + 5.0 + statusFm.height();
+            double y = content.y() + (content.height() - totalH) * 0.5;
+
+            p.setFont(nameFont);
+            p.setPen(m_engine->fgPrimary());
+            p.drawText(QRectF(infoX, y, infoW, nameFm.height()),
+                       Qt::AlignLeft | Qt::AlignVCenter,
+                       nameFm.elidedText(dev.name, Qt::ElideRight, infoW));
+            y += nameFm.height() + 5.0;
+
+            QString statusText;
+            if (dev.isWiredOnly) {
+                statusText = dev.isDisconnected ? QStringLiteral("Відключено") : QStringLiteral("Підключено");
+            } else if (dev.isCharging) {
+                statusText = (dev.hasBattery && dev.batteryPercent >= 100) ? QStringLiteral("Заряджено") : QStringLiteral("Заряджається");
+            } else if (dev.isDisconnected) {
+                statusText = QStringLiteral("Відключено");
+            } else if (dev.isSleeping) {
+                statusText = QStringLiteral("Спить");
+            } else {
+                statusText = dev.activeTimeCompact.isEmpty() ? QStringLiteral("Активно") : (QStringLiteral("Активно: ") + dev.activeTimeCompact);
+            }
+            p.setFont(statusFont);
+            p.setPen(dev.isCharging ? m_engine->chargingTextColor() : m_engine->fgSecondary());
+            p.drawText(QRectF(infoX, y, infoW, statusFm.height()),
+                       Qt::AlignLeft | Qt::AlignVCenter,
+                       statusFm.elidedText(statusText, Qt::ElideRight, infoW));
+        }
+    }
+
+    void paintVerticalDetailedPreview(QPainter &p, const QRectF &content, const QList<PreviewDevice> &devices) const {
+        const QFont nameFont = makePreviewFont(12, QFont::Medium);
+        const QFont chipFont = makePreviewFont(9, QFont::Medium);
+        const QFont subFont = makePreviewFont(10, QFont::Normal);
+        const QFont pctFont = makePreviewFont(13, QFont::Bold);
+        const QFontMetricsF nameFm(nameFont);
+        const QFontMetricsF chipFm(chipFont);
+        const QFontMetricsF subFm(subFont);
+        const QFontMetricsF pctFm(pctFont);
+        const bool isLiquid = m_engine->isLiquidGlass();
+        const bool isLight = m_engine->isLight();
+
+        const int count = devices.size();
+        const double rowW = std::max(40.0, content.width() - 12.0);
+        const double rowH = 56.0;
+        const double sp = 4.0;
+        const double totalH = count * rowH + std::max(0, count - 1) * sp;
+        const double startX = content.x() + (content.width() - rowW) * 0.5;
+        const double startY = content.y() + (content.height() - totalH) * 0.5;
+
+        for (int i = 0; i < count; ++i) {
+            const PreviewDevice &dev = devices[i];
+            const QRectF row(startX, startY + i * (rowH + sp), rowW, rowH);
+
+            const double ringSz = 42.0;
+            const double ringX = row.x() + 8.0;
+            const double ringY = row.y() + (row.height() - ringSz) * 0.5;
+            paintPreviewRing(p, QRectF(ringX, ringY, ringSz, ringSz), dev);
+
+            QString pctText;
+            if (dev.isWiredOnly) {
+                pctText = dev.isDisconnected ? QStringLiteral("—") : QStringLiteral("USB");
+            } else {
+                pctText = dev.hasBattery ? QStringLiteral("%1%").arg(dev.batteryPercent) : QStringLiteral("—");
+            }
+            const double pctColW = std::max(38.0, pctFm.horizontalAdvance(pctText) + 4.0);
+            const QRectF pctRect(row.right() - pctColW - 10.0, row.y(), pctColW, row.height());
+            p.setFont(pctFont);
+            p.setPen(dev.isCharging ? m_engine->chargingTextColor()
+                                    : ((dev.isSleeping || dev.isDisconnected) ? m_engine->fgSecondary() : m_engine->fgPrimary()));
+            p.drawText(pctRect, Qt::AlignRight | Qt::AlignVCenter, pctText);
+
+            const double metaX = ringX + ringSz + 10.0;
+            const double metaW = std::max(40.0, pctRect.left() - metaX - 8.0);
+            const double subH = std::max(17.0, subFm.height());
+            const double totalMetaH = nameFm.height() + 4.0 + subH;
+            double my = row.y() + (row.height() - totalMetaH) * 0.5;
+
+            p.setFont(nameFont);
+            p.setPen((dev.isSleeping || dev.isDisconnected) ? m_engine->fgSecondary() : m_engine->fgPrimary());
+            p.drawText(QRectF(metaX, my, metaW, nameFm.height()),
+                       Qt::AlignLeft | Qt::AlignVCenter,
+                       nameFm.elidedText(dev.name, Qt::ElideRight, metaW));
+            my += nameFm.height() + 4.0;
+
+            double sx = metaX;
+            QString chipText;
+            if (dev.isWiredOnly) {
+                chipText = !dev.hubHost.isEmpty() ? dev.hubHost : QStringLiteral("USB");
+            } else if (!dev.pollingText.isEmpty()) {
+                chipText = dev.pollingText;
+            } else if (!dev.dpiText.isEmpty()) {
+                chipText = dev.dpiText;
+            }
+            if (!chipText.isEmpty()) {
+                p.setFont(chipFont);
+                const double maxChipW = std::min(metaW * 0.56, 84.0);
+                const double chipW = std::min(maxChipW, chipFm.horizontalAdvance(chipText) + (isLiquid ? 12.0 : 10.0));
+                const QRectF chipRect(sx, my + (subH - 17.0) * 0.5, chipW, 17.0);
+                if (isLiquid) {
+                    LiquidGlassRenderer::paintLiquidPill(p, chipRect, isLight, 0.0);
+                } else {
+                    p.setPen(QPen(m_engine->chipBorder(), 1.0));
+                    p.setBrush(m_engine->chipBg());
+                    p.drawRoundedRect(chipRect.adjusted(0.5, 0.5, -0.5, -0.5), 5.0, 5.0);
+                }
+                p.setPen(m_engine->fgMuted());
+                p.drawText(chipRect, Qt::AlignCenter, chipFm.elidedText(chipText, Qt::ElideRight, chipW - 8.0));
+                sx += chipW + 6.0;
+            }
+
+            QString subText;
+            if (dev.isWiredOnly) {
+                subText = dev.isDisconnected ? QStringLiteral("Офлайн") : QStringLiteral("Підключено");
+            } else if (dev.isCharging) {
+                subText = (dev.hasBattery && dev.batteryPercent >= 100) ? QStringLiteral("Заряджено") : QStringLiteral("Заряджається");
+            } else if (dev.isDisconnected) {
+                subText = QStringLiteral("Офлайн");
+            } else if (dev.isSleeping) {
+                subText = QStringLiteral("Спить");
+            } else {
+                subText = dev.activeTimeCompact;
+            }
+            const double subAvailW = std::max(8.0, (metaX + metaW) - sx);
+            p.setFont(subFont);
+            p.setPen(dev.isCharging ? m_engine->chargingTextColor() : m_engine->fgSecondary());
+            p.drawText(QRectF(sx, my, subAvailW, subH),
+                       Qt::AlignLeft | Qt::AlignVCenter,
+                       subFm.elidedText(subText, Qt::ElideRight, subAvailW));
+        }
+    }
+
+    void paintMultiPreview(QPainter &p,
+                           const QRectF &content,
+                           const QList<PreviewDevice> &devices,
+                           const QString &layout,
+                           bool minimal) const {
+        const QFont pctFont = makePreviewFont(minimal ? 12 : 11, QFont::Medium);
+        const QFont capFont = makePreviewFont(10, QFont::Normal);
+        const QFontMetricsF pctFm(pctFont);
+        const QFontMetricsF capFm(capFont);
+        const int count = devices.size();
+        const double ringSz = minimal ? 50.0 : 46.0;
+
+        auto slotRectFor = [&](int index) -> QRectF {
+            if (layout == QLatin1String("vertical")) {
+                const double slotW = 72.0;
+                const double slotH = 74.0;
+                const double sp = 6.0;
+                const double totalH = count * slotH + std::max(0, count - 1) * sp;
+                const double startX = content.x() + (content.width() - slotW) * 0.5;
+                const double startY = content.y() + (content.height() - totalH) * 0.5;
+                return QRectF(startX, startY + index * (slotH + sp), slotW, slotH);
+            }
+            if (layout == QLatin1String("grid")) {
+                const int rows = (count + 1) / 2;
+                const int row = index / 2;
+                const int col = index % 2;
+                const int colsInRow = (row == rows - 1 && (count % 2 == 1)) ? 1 : 2;
+                const double slotW = minimal ? 70.0 : 74.0;
+                const double slotH = minimal ? 76.0 : 88.0;
+                const double gapX = 8.0;
+                const double gapY = 6.0;
+                const double totalH = rows * slotH + std::max(0, rows - 1) * gapY;
+                const double rowW = colsInRow * slotW + std::max(0, colsInRow - 1) * gapX;
+                const double startX = content.x() + (content.width() - rowW) * 0.5;
+                const double startY = content.y() + (content.height() - totalH) * 0.5;
+                return QRectF(startX + col * (slotW + gapX), startY + row * (slotH + gapY), slotW, slotH);
+            }
+            const double slotW = 68.0;
+            const double slotH = minimal ? 78.0 : 88.0;
+            const double sp = minimal ? 6.0 : 8.0;
+            const double totalW = count * slotW + std::max(0, count - 1) * sp;
+            const double startX = content.x() + (content.width() - totalW) * 0.5;
+            const double startY = content.y() + (content.height() - slotH) * 0.5;
+            return QRectF(startX + index * (slotW + sp), startY, slotW, slotH);
+        };
+
+        for (int i = 0; i < count; ++i) {
+            const PreviewDevice &dev = devices[i];
+            const QRectF slot = slotRectFor(i);
+
+            const double spacing = minimal ? 4.0 : 3.0;
+            const double capH = minimal ? 0.0 : capFm.height();
+            const double totalH = ringSz + spacing + pctFm.height() + (capH > 0.5 ? (spacing + capH) : 0.0);
+            double y = slot.y() + (slot.height() - totalH) * 0.5;
+
+            const double ringX = slot.x() + (slot.width() - ringSz) * 0.5;
+            paintPreviewRing(p, QRectF(ringX, y, ringSz, ringSz), dev);
+            y += ringSz + spacing;
+
+            QString pctText;
+            if (dev.isWiredOnly) {
+                pctText = dev.isDisconnected ? QStringLiteral("—") : QStringLiteral("USB");
+            } else {
+                pctText = dev.hasBattery ? QStringLiteral("%1%").arg(dev.batteryPercent) : QStringLiteral("—");
+            }
+            p.setFont(pctFont);
+            p.setPen(dev.isCharging ? m_engine->chargingTextColor()
+                                    : ((dev.isSleeping || dev.isDisconnected) ? m_engine->fgSecondary() : m_engine->fgPrimary()));
+            p.drawText(QRectF(slot.x(), y, slot.width(), pctFm.height()), Qt::AlignHCenter | Qt::AlignVCenter, pctText);
+            y += pctFm.height() + spacing;
+
+            if (!minimal) {
+                QString capText;
+                if (dev.isWiredOnly) {
+                    capText = dev.isDisconnected ? QStringLiteral("Офлайн") : dev.name;
+                } else if (dev.isCharging) {
+                    capText = QStringLiteral("Заряд");
+                } else if (dev.isDisconnected) {
+                    capText = QStringLiteral("Офлайн");
+                } else if (dev.isSleeping) {
+                    capText = QStringLiteral("Спить");
+                } else if (!dev.pollingText.isEmpty()) {
+                    QString shortHz = dev.pollingText;
+                    shortHz.replace(QStringLiteral(" Hz"), QString());
+                    capText = shortHz + QStringLiteral(" · ") + dev.activeTimeCompact;
+                } else {
+                    capText = dev.activeTimeCompact;
+                }
+                p.setFont(capFont);
+                p.setPen(dev.isCharging ? m_engine->chargingTextColor() : m_engine->fgSecondary());
+                p.drawText(QRectF(slot.x() + 1.0, y, slot.width() - 2.0, capFm.height()),
+                           Qt::AlignHCenter | Qt::AlignVCenter,
+                           capFm.elidedText(capText, Qt::ElideRight, slot.width() - 2.0));
+            }
+        }
+    }
+
+    DeviceManager *m_deviceManager = nullptr;
     ThemeEngine *m_engine = nullptr;
     QImage m_backdrop;
     QString m_backdropKey;
@@ -385,6 +920,21 @@ QString providerShortTag(const DeviceConfig &dc) {
     }
     if (dc.provider == QLatin1String("hyperx_hid")) {
         return QStringLiteral("HyperX HID");
+    }
+    if (dc.provider == QLatin1String("steelseries_hid")) {
+        return QStringLiteral("SteelSeries HID");
+    }
+    if (dc.provider == QLatin1String("corsair_hid")) {
+        return QStringLiteral("Corsair HID");
+    }
+    if (dc.provider == QLatin1String("asus_rog_hid")) {
+        return QStringLiteral("ASUS ROG HID");
+    }
+    if (dc.provider == QLatin1String("glorious_egg_hid")) {
+        return QStringLiteral("Glorious / Endgame Gear");
+    }
+    if (dc.provider == QLatin1String("sony_hid")) {
+        return QStringLiteral("Sony 2.4 GHz HID");
     }
     if (dc.provider == QLatin1String("aurora_hid")) {
         return QStringLiteral("Aurora / WLmouse");
@@ -831,6 +1381,32 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager,
                     populateTracked();
                 }
             });
+    if (m_deviceManager) {
+        connect(m_deviceManager, &DeviceManager::appearanceChanged, this, [this]() {
+            syncAppearanceControls();
+            updateProfileSnapshotSummary();
+        });
+        connect(m_deviceManager, &DeviceManager::lockPositionChanged, this, [this]() {
+            syncAppearanceControls();
+        });
+        connect(m_deviceManager, &DeviceManager::trayIconConfigChanged, this, [this]() {
+            syncAppearanceControls();
+        });
+        connect(m_deviceManager, &DeviceManager::countChanged, this, [this]() {
+            syncAppearanceControls();
+        });
+        connect(m_deviceManager, &DeviceManager::autoSwitchProfilesChanged, this, [this]() {
+            syncAutoSwitchButton();
+        });
+        connect(m_deviceManager, &DeviceManager::activeProfileChanged, this, [this]() {
+            if (isVisible()) {
+                populateProfiles();
+            }
+        });
+        connect(m_deviceManager, &DeviceManager::minimalModeChanged, this, [this]() {
+            updateProfileSnapshotSummary();
+        });
+    }
     if (m_themeEngine) {
         connect(m_themeEngine, &ThemeEngine::themeChanged, this, [this]() {
             const bool nowLight = m_themeEngine->isLight();
@@ -937,7 +1513,7 @@ void AddDeviceDialog::applyThemeStyle() {
                 font-size: 10px;
                 font-weight: 500;
             }
-            QLabel#pillBadge[pillVariant="ok"] {
+            QLabel#pillBadge[pillVariant="ok"], QLabel#pillBadge[pillVariant="positive"] {
                 background-color: #e3f5ea;
                 border: 1px solid #9ad3b0;
                 color: #166534;
@@ -1736,6 +2312,16 @@ void AddDeviceDialog::populateAvailable() {
             item.badgeText = QStringLiteral("Razer HID");
         } else if (dev.provider == QLatin1String("hyperx_hid")) {
             item.badgeText = QStringLiteral("HyperX HID");
+        } else if (dev.provider == QLatin1String("steelseries_hid")) {
+            item.badgeText = QStringLiteral("SteelSeries HID");
+        } else if (dev.provider == QLatin1String("corsair_hid")) {
+            item.badgeText = QStringLiteral("Corsair HID");
+        } else if (dev.provider == QLatin1String("asus_rog_hid")) {
+            item.badgeText = QStringLiteral("ASUS ROG HID");
+        } else if (dev.provider == QLatin1String("glorious_egg_hid")) {
+            item.badgeText = QStringLiteral("Glorious / Endgame Gear");
+        } else if (dev.provider == QLatin1String("sony_hid")) {
+            item.badgeText = QStringLiteral("Sony 2.4 GHz HID");
         } else if (dev.provider == QLatin1String("aurora_hid")) {
             item.badgeText = QStringLiteral("Aurora / WLmouse");
         } else if (dev.provider == QLatin1String("keychron_hid")) {
@@ -2018,7 +2604,7 @@ void AddDeviceDialog::buildAppearancePage(QWidget *parent) {
     vbox->setAlignment(Qt::AlignTop);
 
     // 1. Live preview strip
-    m_previewWidget = new AppearancePreviewWidget(m_themeEngine, container);
+    m_previewWidget = new AppearancePreviewWidget(m_deviceManager, m_themeEngine, container);
     vbox->addWidget(m_previewWidget);
 
     // 2. Glass material card (Liquid Glass vs Classic + Refraction + Density)
@@ -2121,6 +2707,163 @@ void AddDeviceDialog::buildAppearancePage(QWidget *parent) {
     opLay->addWidget(m_opacityValueLabel);
     glassVBox->addLayout(opLay);
     vbox->addWidget(glassCard);
+
+    // 2b. Layout, scale & position lock card
+    auto *layoutCard = new QFrame(container);
+    layoutCard->setObjectName(QStringLiteral("deviceCard"));
+    auto *layoutVBox = new QVBoxLayout(layoutCard);
+    layoutVBox->setContentsMargins(14, 10, 14, 11);
+    layoutVBox->setSpacing(9);
+
+    auto *layoutHdrRow = new QHBoxLayout();
+    layoutHdrRow->setSpacing(6);
+    auto *layoutTitle = new QLabel(QStringLiteral("Макет і розмір"), layoutCard);
+    layoutTitle->setObjectName(QStringLiteral("cardTitle"));
+    layoutHdrRow->addWidget(layoutTitle);
+    layoutHdrRow->addStretch();
+
+    const QList<QPair<QString, QString>> layoutModes = {
+        {QStringLiteral("horizontal"), QStringLiteral("Горизонтальний")},
+        {QStringLiteral("vertical"),   QStringLiteral("Вертикальний")},
+        {QStringLiteral("grid"),       QStringLiteral("Сітка 2×N")},
+    };
+    for (const auto &[key, label] : layoutModes) {
+        auto *btn = new QPushButton(label, layoutCard);
+        btn->setObjectName(QStringLiteral("filterChip"));
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, key]() {
+            AppearanceConfig cfg = m_deviceManager->appearance();
+            cfg.layoutMode = key;
+            updateAppearance(cfg);
+        });
+        m_layoutModeButtons.insert(key, btn);
+        layoutHdrRow->addWidget(btn);
+    }
+    layoutVBox->addLayout(layoutHdrRow);
+
+    auto *scaleLay = new QHBoxLayout();
+    scaleLay->setSpacing(12);
+    auto *scaleTitle = new QLabel(QStringLiteral("Масштаб"), layoutCard);
+    scaleTitle->setObjectName(QStringLiteral("fieldLabel"));
+    scaleTitle->setFixedWidth(104);
+    m_scaleSlider = new QSlider(Qt::Horizontal, layoutCard);
+    m_scaleSlider->setRange(80, 140);
+    m_scaleSlider->setSingleStep(5);
+    m_scaleSlider->setPageStep(10);
+    m_scaleSlider->setCursor(Qt::PointingHandCursor);
+    m_scaleValueLabel = createPill(QStringLiteral("100%"), QStringLiteral("neutral"), layoutCard);
+    m_scaleValueLabel->setMinimumWidth(46);
+    m_scaleValueLabel->setAlignment(Qt::AlignCenter);
+
+    connect(m_scaleSlider, &QSlider::valueChanged, this, [this](int val) {
+        if (m_syncingAppearance) {
+            return;
+        }
+        if (m_scaleValueLabel) {
+            m_scaleValueLabel->setText(QStringLiteral("%1%").arg(val));
+        }
+        AppearanceConfig cfg = m_deviceManager->appearance();
+        cfg.widgetScale = val / 100.0;
+        updateAppearance(cfg);
+    });
+
+    scaleLay->addWidget(scaleTitle);
+    scaleLay->addWidget(m_scaleSlider, 1);
+    scaleLay->addWidget(m_scaleValueLabel);
+    layoutVBox->addLayout(scaleLay);
+
+    auto *lockLay = new QHBoxLayout();
+    lockLay->setSpacing(10);
+    auto *lockTitle = new QLabel(QStringLiteral("Позиція віджета"), layoutCard);
+    lockTitle->setObjectName(QStringLiteral("fieldLabel"));
+    auto *lockHint = new QLabel(QStringLiteral("Кліки по веб-хабах лишаються активними"), layoutCard);
+    lockHint->setObjectName(QStringLiteral("cardSubtitle"));
+    m_lockPositionBtn = new QPushButton(QStringLiteral("Вільно перетягується"), layoutCard);
+    m_lockPositionBtn->setObjectName(QStringLiteral("filterChip"));
+    m_lockPositionBtn->setCheckable(true);
+    m_lockPositionBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_lockPositionBtn, &QPushButton::clicked, this, [this](bool checked) {
+        if (m_syncingAppearance || !m_deviceManager) {
+            return;
+        }
+        m_deviceManager->setLockPosition(checked);
+    });
+    lockLay->addWidget(lockTitle);
+    lockLay->addWidget(lockHint, 1);
+    lockLay->addWidget(m_lockPositionBtn);
+    layoutVBox->addLayout(lockLay);
+    vbox->addWidget(layoutCard);
+
+    // 2c. System tray live % indicator card
+    auto *trayCard = new QFrame(container);
+    trayCard->setObjectName(QStringLiteral("deviceCard"));
+    auto *trayVBox = new QVBoxLayout(trayCard);
+    trayVBox->setContentsMargins(14, 10, 14, 11);
+    trayVBox->setSpacing(9);
+
+    auto *trayHdrRow = new QHBoxLayout();
+    trayHdrRow->setSpacing(6);
+    auto *trayTitle = new QLabel(QStringLiteral("Іконка в треї"), trayCard);
+    trayTitle->setObjectName(QStringLiteral("cardTitle"));
+    trayHdrRow->addWidget(trayTitle);
+    trayHdrRow->addStretch();
+
+    const QList<QPair<QString, QString>> trayModes = {
+        {QStringLiteral("default"), QStringLiteral("Стандартна")},
+        {QStringLiteral("lowest"),  QStringLiteral("Найменший заряд")},
+        {QStringLiteral("device"),  QStringLiteral("Обраний девайс")},
+    };
+    for (const auto &[key, label] : trayModes) {
+        auto *btn = new QPushButton(label, trayCard);
+        btn->setObjectName(QStringLiteral("filterChip"));
+        btn->setCheckable(true);
+        btn->setCursor(Qt::PointingHandCursor);
+        connect(btn, &QPushButton::clicked, this, [this, key]() {
+            if (!m_deviceManager || m_syncingAppearance) {
+                return;
+            }
+            QString devId = m_deviceManager->trayDeviceId();
+            if (key == QLatin1String("device") && devId.isEmpty() && m_trayDeviceCombo && m_trayDeviceCombo->count() > 0) {
+                devId = m_trayDeviceCombo->currentData().toString();
+            }
+            m_deviceManager->setTrayIconConfig(key, devId);
+            syncAppearanceControls();
+        });
+        m_trayIconModeButtons.insert(key, btn);
+        trayHdrRow->addWidget(btn);
+    }
+    trayVBox->addLayout(trayHdrRow);
+
+    m_trayDeviceRow = new QWidget(trayCard);
+    auto *trayDevLay = new QHBoxLayout(m_trayDeviceRow);
+    trayDevLay->setContentsMargins(0, 0, 0, 0);
+    trayDevLay->setSpacing(10);
+    auto *trayDevLbl = new QLabel(QStringLiteral("Показувати заряд"), m_trayDeviceRow);
+    trayDevLbl->setObjectName(QStringLiteral("fieldLabel"));
+    m_trayDeviceCombo = new QComboBox(m_trayDeviceRow);
+    m_trayDeviceCombo->setCursor(Qt::PointingHandCursor);
+    connect(m_trayDeviceCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        if (m_syncingAppearance || !m_deviceManager || index < 0) {
+            return;
+        }
+        const QString devId = m_trayDeviceCombo->itemData(index).toString();
+        if (!devId.isEmpty()) {
+            m_deviceManager->setTrayIconConfig(QStringLiteral("device"), devId);
+        }
+    });
+    trayDevLay->addWidget(trayDevLbl);
+    trayDevLay->addWidget(m_trayDeviceCombo, 1);
+    trayVBox->addWidget(m_trayDeviceRow);
+
+    auto *trayHint = new QLabel(
+        QStringLiteral("Кільце з відсотком заряду в системному треї · колір залежить від рівня й зарядки"),
+        trayCard);
+    trayHint->setObjectName(QStringLiteral("cardSubtitle"));
+    trayHint->setWordWrap(true);
+    trayVBox->addWidget(trayHint);
+
+    vbox->addWidget(trayCard);
 
     // 3. Theme card (System / Wallpaper / Dark / Light)
     auto *themeCard = new QFrame(container);
@@ -2365,6 +3108,9 @@ void AddDeviceDialog::syncAppearanceControls() {
     for (auto it = m_glassStyleButtons.begin(); it != m_glassStyleButtons.end(); ++it) {
         it.value()->setChecked(it.key() == cfg.glassStyle);
     }
+    for (auto it = m_layoutModeButtons.begin(); it != m_layoutModeButtons.end(); ++it) {
+        it.value()->setChecked(it.key() == cfg.layoutMode);
+    }
     for (auto it = m_borderStyleButtons.begin(); it != m_borderStyleButtons.end(); ++it) {
         it.value()->setChecked(it.key() == cfg.borderStyle);
     }
@@ -2461,6 +3207,56 @@ void AddDeviceDialog::syncAppearanceControls() {
         m_opacityValueLabel->setText(QStringLiteral("%1%").arg(pct));
     }
 
+    const int scalePct = std::clamp(static_cast<int>(std::lround(cfg.widgetScale * 100.0)), 80, 140);
+    if (m_scaleSlider) {
+        m_scaleSlider->setValue(scalePct);
+    }
+    if (m_scaleValueLabel) {
+        m_scaleValueLabel->setText(QStringLiteral("%1%").arg(scalePct));
+    }
+    if (m_lockPositionBtn) {
+        const bool locked = m_deviceManager->lockPosition();
+        m_lockPositionBtn->setChecked(locked);
+        m_lockPositionBtn->setText(locked ? QStringLiteral("Заблоковано") : QStringLiteral("Вільно перетягується"));
+    }
+
+    const QString trayMode = m_deviceManager->trayIconMode();
+    const QString trayDevId = m_deviceManager->trayDeviceId();
+    for (auto it = m_trayIconModeButtons.begin(); it != m_trayIconModeButtons.end(); ++it) {
+        it.value()->setChecked(it.key() == trayMode);
+    }
+    if (m_trayDeviceCombo) {
+        m_trayDeviceCombo->clear();
+        int selectedIdx = 0;
+        const int count = m_deviceManager->rowCount();
+        for (int i = 0; i < count; ++i) {
+            const QModelIndex idx = m_deviceManager->index(i, 0);
+            if (m_deviceManager->data(idx, DeviceManager::IsWiredOnlyRole).toBool()) {
+                continue;
+            }
+            const QString id = m_deviceManager->data(idx, DeviceManager::IdRole).toString();
+            const QString name = m_deviceManager->data(idx, DeviceManager::NameRole).toString();
+            const QString iconName = m_deviceManager->data(idx, DeviceManager::IconRole).toString();
+            const bool hasBat = m_deviceManager->data(idx, DeviceManager::HasBatteryRole).toBool();
+            const int pct = m_deviceManager->data(idx, DeviceManager::BatteryPercentRole).toInt();
+            const QString label = hasBat ? QStringLiteral("%1 (%2%)").arg(name).arg(pct) : name;
+            m_trayDeviceCombo->addItem(iconForType(iconTypeFromString(iconName), m_dialogIsLight), label, id);
+            if (id == trayDevId) {
+                selectedIdx = m_trayDeviceCombo->count() - 1;
+            }
+        }
+        if (m_trayDeviceCombo->count() > 0) {
+            m_trayDeviceCombo->setCurrentIndex(selectedIdx);
+            m_trayDeviceCombo->setEnabled(true);
+        } else {
+            m_trayDeviceCombo->addItem(QStringLiteral("Немає бездротових девайсів"), QString());
+            m_trayDeviceCombo->setEnabled(false);
+        }
+    }
+    if (m_trayDeviceRow) {
+        m_trayDeviceRow->setVisible(trayMode == QLatin1String("device"));
+    }
+
     m_syncingAppearance = false;
 }
 
@@ -2471,6 +3267,12 @@ QString themeModeLabel(const QString &mode) {
     if (mode == QLatin1String("dark"))      return QStringLiteral("Темна");
     if (mode == QLatin1String("light"))     return QStringLiteral("Світла");
     return QStringLiteral("Система");
+}
+
+QString layoutModeLabel(const QString &mode) {
+    if (mode == QLatin1String("vertical")) return QStringLiteral("Вертикальний");
+    if (mode == QLatin1String("grid"))     return QStringLiteral("Сітка 2×N");
+    return QStringLiteral("Горизонтальний");
 }
 
 QString borderSummaryLabel(const AppearanceConfig &ap) {
@@ -2524,6 +3326,41 @@ void AddDeviceDialog::buildProfilesPage(QWidget *parent) {
     topRow->addWidget(openDirBtn, 0, Qt::AlignVCenter);
     lay->addLayout(topRow);
 
+    // Global auto-switch bar
+    auto *autoCard = new QFrame(parent);
+    autoCard->setObjectName(QStringLiteral("deviceCard"));
+    auto *autoLay = new QHBoxLayout(autoCard);
+    autoLay->setContentsMargins(14, 10, 14, 10);
+    autoLay->setSpacing(10);
+
+    auto *autoTextCol = new QVBoxLayout();
+    autoTextCol->setSpacing(2);
+    auto *autoTitle = new QLabel(QStringLiteral("Автоперемикання профілів"), autoCard);
+    autoTitle->setObjectName(QStringLiteral("cardTitle"));
+    auto *autoSub = new QLabel(
+        QStringLiteral("Автоматично перемикає профіль за підключеними USB/HID пристроями або моніторами зі сповіщенням у треї"),
+        autoCard);
+    autoSub->setObjectName(QStringLiteral("cardSubtitle"));
+    autoSub->setWordWrap(true);
+    autoTextCol->addWidget(autoTitle);
+    autoTextCol->addWidget(autoSub);
+
+    m_autoSwitchProfilesBtn = new QPushButton(autoCard);
+    m_autoSwitchProfilesBtn->setObjectName(QStringLiteral("filterChip"));
+    m_autoSwitchProfilesBtn->setCheckable(true);
+    m_autoSwitchProfilesBtn->setCursor(Qt::PointingHandCursor);
+    connect(m_autoSwitchProfilesBtn, &QPushButton::clicked, this, [this](bool checked) {
+        if (m_deviceManager) {
+            m_deviceManager->setAutoSwitchProfiles(checked);
+            syncAutoSwitchButton();
+        }
+    });
+
+    autoLay->addLayout(autoTextCol, 1);
+    autoLay->addWidget(m_autoSwitchProfilesBtn, 0, Qt::AlignVCenter);
+    lay->addWidget(autoCard);
+    syncAutoSwitchButton();
+
     // Save current state card
     auto *saveCard = new QFrame(parent);
     saveCard->setObjectName(QStringLiteral("subtleCard"));
@@ -2566,6 +3403,7 @@ void AddDeviceDialog::buildProfilesPage(QWidget *parent) {
             return;
         }
         m_profileNameEdit->clear();
+        m_deviceManager->notifyProfilesChanged();
         updateTabCounters();
         populateProfiles();
         showProfileStatus(QStringLiteral("Профіль «%1» збережено (%2 дев.).")
@@ -2602,6 +3440,15 @@ void AddDeviceDialog::buildProfilesPage(QWidget *parent) {
     populateProfiles();
 }
 
+void AddDeviceDialog::syncAutoSwitchButton() {
+    if (!m_autoSwitchProfilesBtn || !m_deviceManager) {
+        return;
+    }
+    const bool enabled = m_deviceManager->autoSwitchProfiles();
+    m_autoSwitchProfilesBtn->setChecked(enabled);
+    m_autoSwitchProfilesBtn->setText(enabled ? QStringLiteral("Увімкнено") : QStringLiteral("Вимкнено"));
+}
+
 void AddDeviceDialog::showProfileStatus(const QString &text, bool isError) {
     if (!m_profileStatusLabel) {
         return;
@@ -2626,9 +3473,12 @@ void AddDeviceDialog::updateProfileSnapshotSummary() {
                                  ? QStringLiteral("0 девайсів")
                                  : QStringLiteral("%1 дев. (%2)").arg(devNames.size()).arg(devNames.join(QStringLiteral(", ")));
     const QString modePart = cfg.minimalMode ? QStringLiteral("Мінімалізм") : QStringLiteral("Детальний");
+    const int scalePct = std::clamp(static_cast<int>(std::lround(cfg.appearance.widgetScale * 100.0)), 80, 140);
     m_profileSnapshotSummary->setText(
-        QStringLiteral("Зараз запишеться: %1 · %2 · Тема: %3 · %4")
-            .arg(devsPart, modePart, themeModeLabel(cfg.appearance.themeMode), borderSummaryLabel(cfg.appearance)));
+        QStringLiteral("Зараз запишеться: %1 · %2 · %3 (%4%) · Тема: %5 · %6")
+            .arg(devsPart, modePart, layoutModeLabel(cfg.appearance.layoutMode))
+            .arg(scalePct)
+            .arg(themeModeLabel(cfg.appearance.themeMode), borderSummaryLabel(cfg.appearance)));
 }
 
 void AddDeviceDialog::populateProfiles() {
@@ -2668,6 +3518,7 @@ void AddDeviceDialog::populateProfiles() {
     }
 
     const QColor iconTint = m_dialogIsLight ? QColor(0x1d, 0x23, 0x2b) : QColor(0xe6, 0xeb, 0xf2);
+    const QString activeId = m_deviceManager ? m_deviceManager->activeProfileId() : QString();
 
     for (const UserConfigProfile &prof : profiles) {
         auto *card = new QFrame(this);
@@ -2678,7 +3529,7 @@ void AddDeviceDialog::populateProfiles() {
 
         // Header row: title + badges + action buttons
         auto *hdr = new QHBoxLayout();
-        hdr->setSpacing(8);
+        hdr->setSpacing(6);
 
         auto *leftCol = new QVBoxLayout();
         leftCol->setSpacing(5);
@@ -2688,6 +3539,30 @@ void AddDeviceDialog::populateProfiles() {
         auto *nameLbl = new QLabel(prof.name, card);
         nameLbl->setObjectName(QStringLiteral("cardTitle"));
         titleRow->addWidget(nameLbl);
+
+        if (!activeId.isEmpty() && prof.id == activeId) {
+            titleRow->addWidget(createPill(QStringLiteral("Активний"), QStringLiteral("positive"), card));
+        }
+        if (prof.autoSwitch.isDefaultFallback) {
+            titleRow->addWidget(createPill(QStringLiteral("За замовчуванням"), QStringLiteral("neutral"), card));
+        }
+        if (prof.autoSwitch.enabled && prof.autoSwitch.hasTriggers()) {
+            QStringList parts;
+            for (const QString &m : prof.autoSwitch.monitors) {
+                parts.append(m);
+            }
+            for (const QString &vp : prof.autoSwitch.usbVidPids) {
+                parts.append(QStringLiteral("USB ") + vp);
+            }
+            const QString modeSep = (prof.autoSwitch.matchMode == QLatin1String("all"))
+                                        ? QStringLiteral(" + ")
+                                        : QStringLiteral(" / ");
+            QString summary = parts.mid(0, 2).join(modeSep);
+            if (parts.size() > 2) {
+                summary += QStringLiteral(" +%1").arg(parts.size() - 2);
+            }
+            titleRow->addWidget(createPill(QStringLiteral("Авто: %1").arg(summary), QStringLiteral("positive"), card));
+        }
 
         if (!prof.updatedAtIso.isEmpty()) {
             const QDateTime dt = QDateTime::fromString(prof.updatedAtIso, Qt::ISODate).toLocalTime();
@@ -2708,6 +3583,8 @@ void AddDeviceDialog::populateProfiles() {
             badgeRow->addWidget(b);
         };
         addBadge(prof.minimalMode ? QStringLiteral("Мінімалізм") : QStringLiteral("Детальний"));
+        const int profScalePct = std::clamp(static_cast<int>(std::lround(prof.appearance.widgetScale * 100.0)), 80, 140);
+        addBadge(QStringLiteral("%1 · %2%").arg(layoutModeLabel(prof.appearance.layoutMode)).arg(profScalePct));
         addBadge(QStringLiteral("Тема: %1").arg(themeModeLabel(prof.appearance.themeMode)));
         addBadge(borderSummaryLabel(prof.appearance));
         badgeRow->addStretch();
@@ -2722,19 +3599,32 @@ void AddDeviceDialog::populateProfiles() {
             if (!m_deviceManager) {
                 return;
             }
-            m_deviceManager->applyUserProfile(prof);
+            m_deviceManager->applyUserProfile(prof, /*manual=*/true);
             updateTabCounters();
             populateTracked();
             populateAvailable();
             syncAppearanceControls();
             updateProfileSnapshotSummary();
+            populateProfiles();
             showProfileStatus(QStringLiteral("Профіль «%1» застосовано.").arg(prof.name));
+        });
+
+        const bool editingTriggers = (m_editingTriggersProfileId == prof.id);
+        auto *triggersBtn = new QPushButton(QStringLiteral("Тригери"), card);
+        triggersBtn->setObjectName(QStringLiteral("filterChip"));
+        triggersBtn->setCheckable(true);
+        triggersBtn->setChecked(editingTriggers);
+        triggersBtn->setCursor(Qt::PointingHandCursor);
+        triggersBtn->setToolTip(QStringLiteral("Налаштувати автоперемикання за USB-пристроями та моніторами"));
+        connect(triggersBtn, &QPushButton::clicked, this, [this, id = prof.id]() {
+            m_editingTriggersProfileId = (m_editingTriggersProfileId == id) ? QString() : id;
+            populateProfiles();
         });
 
         auto *overwriteBtn = new QPushButton(QStringLiteral("Оновити"), card);
         overwriteBtn->setObjectName(QStringLiteral("secondaryBtn"));
         overwriteBtn->setCursor(Qt::PointingHandCursor);
-        overwriteBtn->setToolTip(QStringLiteral("Перезаписати цей профіль поточними девайсами й виглядом віджета"));
+        overwriteBtn->setToolTip(QStringLiteral("Перезаписати цей профіль поточними девайсами й виглядом віджета (тригери зберігаються)"));
         connect(overwriteBtn, &QPushButton::clicked, this, [this, prof]() {
             if (!m_deviceManager) {
                 return;
@@ -2744,6 +3634,7 @@ void AddDeviceDialog::populateProfiles() {
                 showProfileStatus(QStringLiteral("Не вдалося оновити профіль."), true);
                 return;
             }
+            m_deviceManager->notifyProfilesChanged();
             populateProfiles();
             showProfileStatus(QStringLiteral("Профіль «%1» оновлено (%2 дев.).")
                                   .arg(updated->name)
@@ -2767,15 +3658,228 @@ void AddDeviceDialog::populateProfiles() {
                 showProfileStatus(QStringLiteral("Не вдалося видалити профіль «%1».").arg(prof.name), true);
                 return;
             }
+            if (m_editingTriggersProfileId == prof.id) {
+                m_editingTriggersProfileId.clear();
+            }
+            if (m_deviceManager) {
+                m_deviceManager->notifyProfilesChanged();
+            }
             updateTabCounters();
             populateProfiles();
             showProfileStatus(QStringLiteral("Профіль «%1» видалено.").arg(prof.name));
         });
 
         hdr->addWidget(applyBtn, 0, Qt::AlignVCenter);
+        hdr->addWidget(triggersBtn, 0, Qt::AlignVCenter);
         hdr->addWidget(overwriteBtn, 0, Qt::AlignVCenter);
         hdr->addWidget(deleteBtn, 0, Qt::AlignVCenter);
         cv->addLayout(hdr);
+
+        // Inline auto-switch trigger editor when expanded
+        if (editingTriggers) {
+            auto *trigBox = new QFrame(card);
+            trigBox->setObjectName(QStringLiteral("subtleCard"));
+            auto *trigLay = new QVBoxLayout(trigBox);
+            trigLay->setContentsMargins(12, 10, 12, 10);
+            trigLay->setSpacing(9);
+
+            // Row 1: enable auto-switch + default fallback toggles
+            auto *flagsRow = new QHBoxLayout();
+            flagsRow->setSpacing(6);
+            auto *enableRuleBtn = new QPushButton(QStringLiteral("Автоперемикання активне"), trigBox);
+            enableRuleBtn->setObjectName(QStringLiteral("filterChip"));
+            enableRuleBtn->setCheckable(true);
+            enableRuleBtn->setChecked(prof.autoSwitch.hasTriggers() ? prof.autoSwitch.enabled : true);
+            enableRuleBtn->setCursor(Qt::PointingHandCursor);
+
+            auto *fallbackBtn = new QPushButton(QStringLiteral("Профіль за замовчуванням (fallback)"), trigBox);
+            fallbackBtn->setObjectName(QStringLiteral("filterChip"));
+            fallbackBtn->setCheckable(true);
+            fallbackBtn->setChecked(prof.autoSwitch.isDefaultFallback);
+            fallbackBtn->setCursor(Qt::PointingHandCursor);
+            fallbackBtn->setToolTip(QStringLiteral("Повертатися на цей профіль, якщо жоден інший тригер не підійшов"));
+
+            flagsRow->addWidget(enableRuleBtn);
+            flagsRow->addWidget(fallbackBtn);
+            flagsRow->addStretch();
+            trigLay->addLayout(flagsRow);
+
+            // Row 2: match mode (ANY / ALL)
+            auto *modeRow = new QHBoxLayout();
+            modeRow->setSpacing(6);
+            auto *modeLbl = new QLabel(QStringLiteral("Умова:"), trigBox);
+            modeLbl->setObjectName(QStringLiteral("fieldLabel"));
+            auto *anyBtn = new QPushButton(QStringLiteral("Будь-яка умова (АБО)"), trigBox);
+            anyBtn->setObjectName(QStringLiteral("filterChip"));
+            anyBtn->setCheckable(true);
+            anyBtn->setCursor(Qt::PointingHandCursor);
+            auto *allBtn = new QPushButton(QStringLiteral("Усі умови разом (І)"), trigBox);
+            allBtn->setObjectName(QStringLiteral("filterChip"));
+            allBtn->setCheckable(true);
+            allBtn->setCursor(Qt::PointingHandCursor);
+            auto *modeGrp = new QButtonGroup(trigBox);
+            modeGrp->setExclusive(true);
+            modeGrp->addButton(anyBtn);
+            modeGrp->addButton(allBtn);
+            const bool isAll = (prof.autoSwitch.matchMode == QLatin1String("all"));
+            anyBtn->setChecked(!isAll);
+            allBtn->setChecked(isAll);
+            modeRow->addWidget(modeLbl);
+            modeRow->addWidget(anyBtn);
+            modeRow->addWidget(allBtn);
+            modeRow->addStretch();
+            trigLay->addLayout(modeRow);
+
+            // Row 3: Connected monitors (+ any saved offline monitors)
+            auto *monHdr = new QLabel(QStringLiteral("Монітори (оберіть потрібні):"), trigBox);
+            monHdr->setObjectName(QStringLiteral("fieldLabel"));
+            trigLay->addWidget(monHdr);
+
+            auto *monRow = new QHBoxLayout();
+            monRow->setSpacing(6);
+            QSet<QString> savedMonitors(prof.autoSwitch.monitors.begin(), prof.autoSwitch.monitors.end());
+            QSet<QString> seenMonitors;
+            auto monButtons = std::make_shared<QList<QPair<QString, QPushButton *>>>();
+
+            for (QScreen *scr : QGuiApplication::screens()) {
+                if (!scr || scr->name().trimmed().isEmpty()) {
+                    continue;
+                }
+                const QString mName = scr->name().trimmed();
+                if (seenMonitors.contains(mName)) {
+                    continue;
+                }
+                seenMonitors.insert(mName);
+                const QSize res = scr->size();
+                auto *mb = new QPushButton(QStringLiteral("%1 (%2×%3)").arg(mName).arg(res.width()).arg(res.height()), trigBox);
+                mb->setObjectName(QStringLiteral("filterChip"));
+                mb->setCheckable(true);
+                mb->setChecked(savedMonitors.contains(mName));
+                mb->setCursor(Qt::PointingHandCursor);
+                monButtons->append({mName, mb});
+                monRow->addWidget(mb);
+            }
+            for (const QString &mName : prof.autoSwitch.monitors) {
+                if (seenMonitors.contains(mName)) {
+                    continue;
+                }
+                seenMonitors.insert(mName);
+                auto *mb = new QPushButton(QStringLiteral("%1 (відкл.)").arg(mName), trigBox);
+                mb->setObjectName(QStringLiteral("filterChip"));
+                mb->setCheckable(true);
+                mb->setChecked(true);
+                mb->setCursor(Qt::PointingHandCursor);
+                monButtons->append({mName, mb});
+                monRow->addWidget(mb);
+            }
+            monRow->addStretch();
+            trigLay->addLayout(monRow);
+
+            // Row 4: Connected USB / HID devices (+ any saved offline VID:PIDs)
+            auto *usbHdr = new QLabel(QStringLiteral("USB / HID пристрої (оберіть тригери):"), trigBox);
+            usbHdr->setObjectName(QStringLiteral("fieldLabel"));
+            trigLay->addWidget(usbHdr);
+
+            auto *usbGrid = new QGridLayout();
+            usbGrid->setSpacing(6);
+            QSet<QString> savedUsb(prof.autoSwitch.usbVidPids.begin(), prof.autoSwitch.usbVidPids.end());
+            QSet<QString> seenUsb;
+            auto usbButtons = std::make_shared<QList<QPair<QString, QPushButton *>>>();
+
+            auto addUsbChip = [&](const QString &vidPid, const QString &label, bool checked) {
+                const int idx = usbButtons->size();
+                auto *ub = new QPushButton(label, trigBox);
+                ub->setObjectName(QStringLiteral("filterChip"));
+                ub->setCheckable(true);
+                ub->setChecked(checked);
+                ub->setCursor(Qt::PointingHandCursor);
+                ub->setToolTip(QStringLiteral("VID:PID %1").arg(vidPid));
+                usbButtons->append({vidPid, ub});
+                usbGrid->addWidget(ub, idx / 2, idx % 2);
+            };
+
+            if (m_deviceManager) {
+                for (const SystemHardwareDevice &hw : m_deviceManager->enumerateAllUsbAndHid()) {
+                    const QString vp = hw.vidPid.trimmed().toLower();
+                    if (vp.isEmpty() || seenUsb.contains(vp)) {
+                        continue;
+                    }
+                    seenUsb.insert(vp);
+                    QString shortName = hw.displayName.trimmed();
+                    if (shortName.size() > 26) {
+                        shortName = shortName.left(25) + QStringLiteral("…");
+                    }
+                    addUsbChip(vp, QStringLiteral("%1 · %2").arg(shortName, vp), savedUsb.contains(vp));
+                }
+            }
+            for (const QString &vp : prof.autoSwitch.usbVidPids) {
+                const QString clean = vp.trimmed().toLower();
+                if (clean.isEmpty() || seenUsb.contains(clean)) {
+                    continue;
+                }
+                seenUsb.insert(clean);
+                addUsbChip(clean, QStringLiteral("USB %1 (відкл.)").arg(clean), true);
+            }
+            if (usbButtons->isEmpty()) {
+                auto *noUsb = new QLabel(QStringLiteral("Підключених USB/HID пристроїв не знайдено"), trigBox);
+                noUsb->setObjectName(QStringLiteral("cardSubtitle"));
+                usbGrid->addWidget(noUsb, 0, 0);
+            }
+            trigLay->addLayout(usbGrid);
+
+            // Row 5: Save / Cancel buttons
+            auto *actRow = new QHBoxLayout();
+            actRow->setSpacing(8);
+            actRow->addStretch();
+            auto *cancelTrigBtn = new QPushButton(QStringLiteral("Скасувати"), trigBox);
+            cancelTrigBtn->setObjectName(QStringLiteral("secondaryBtn"));
+            cancelTrigBtn->setCursor(Qt::PointingHandCursor);
+            connect(cancelTrigBtn, &QPushButton::clicked, this, [this]() {
+                m_editingTriggersProfileId.clear();
+                populateProfiles();
+            });
+
+            auto *saveTrigBtn = new QPushButton(QStringLiteral("Зберегти тригери"), trigBox);
+            saveTrigBtn->setObjectName(QStringLiteral("primaryBtn"));
+            saveTrigBtn->setCursor(Qt::PointingHandCursor);
+            connect(saveTrigBtn, &QPushButton::clicked, this,
+                    [this, profId = prof.id, profName = prof.name,
+                     enableRuleBtn, fallbackBtn, allBtn, monButtons, usbButtons]() {
+                        ProfileAutoSwitchRule rule;
+                        rule.enabled = enableRuleBtn->isChecked();
+                        rule.isDefaultFallback = fallbackBtn->isChecked();
+                        rule.matchMode = allBtn->isChecked() ? QStringLiteral("all") : QStringLiteral("any");
+                        for (const auto &[mName, btn] : *monButtons) {
+                            if (btn->isChecked()) {
+                                rule.monitors.append(mName);
+                            }
+                        }
+                        for (const auto &[vp, btn] : *usbButtons) {
+                            if (btn->isChecked()) {
+                                rule.usbVidPids.append(vp);
+                            }
+                        }
+                        if (!rule.hasTriggers()) {
+                            rule.enabled = false;
+                        }
+                        if (!m_profileStore.updateAutoSwitchRule(profId, rule)) {
+                            showProfileStatus(QStringLiteral("Не вдалося зберегти тригери для «%1».").arg(profName), true);
+                            return;
+                        }
+                        m_editingTriggersProfileId.clear();
+                        if (m_deviceManager) {
+                            m_deviceManager->notifyProfilesChanged();
+                        }
+                        populateProfiles();
+                        showProfileStatus(QStringLiteral("Тригери для «%1» збережено.").arg(profName));
+                    });
+
+            actRow->addWidget(cancelTrigBtn);
+            actRow->addWidget(saveTrigBtn);
+            trigLay->addLayout(actRow);
+
+            cv->addWidget(trigBox);
+        }
 
         // Saved devices breakdown inside the profile
         auto *devBox = new QFrame(card);

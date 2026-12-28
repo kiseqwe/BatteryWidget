@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(BatteryWidget VERSION 1.4.5 LANGUAGES CXX)
+project(BatteryWidget VERSION 1.5.2 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,8 @@ add_library(battery_core STATIC
     src/core/LiquidGlassRenderer.cpp
     src/core/UserProfileStore.h
     src/core/UserProfileStore.cpp
+    src/core/ProfileAutoSwitcher.h
+    src/core/ProfileAutoSwitcher.cpp
     src/core/WebHubLauncher.h
     src/core/WebHubLauncher.cpp
     src/providers/CompxProtocol.h
@@ -53,6 +55,16 @@ add_library(battery_core STATIC
     src/providers/KeychronHidProvider.cpp
     src/providers/RongyuanHidProvider.h
     src/providers/RongyuanHidProvider.cpp
+    src/providers/SteelSeriesHidProvider.h
+    src/providers/SteelSeriesHidProvider.cpp
+    src/providers/CorsairHidProvider.h
+    src/providers/CorsairHidProvider.cpp
+    src/providers/AsusRogHidProvider.h
+    src/providers/AsusRogHidProvider.cpp
+    src/providers/GloriousEndgameHidProvider.h
+    src/providers/GloriousEndgameHidProvider.cpp
+    src/providers/SonyHidProvider.h
+    src/providers/SonyHidProvider.cpp
     src/providers/HidTemplateProvider.h
     src/providers/HidTemplateProvider.cpp
     src/providers/UPowerProvider.h
