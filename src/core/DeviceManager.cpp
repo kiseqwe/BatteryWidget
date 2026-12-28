@@ -6,6 +6,7 @@
 #include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
+#include <atomic>
 
 namespace bw {
 
@@ -54,6 +55,8 @@ public:
     explicit PollWorker(std::vector<std::shared_ptr<IDeviceProvider>> providers)
         : m_providers(std::move(providers)) {}
 
+    void requestStop() { m_stopRequested.store(true, std::memory_order_relaxed); }
+
 public slots:
     void start() {
         m_timer = new QTimer(this);
@@ -64,6 +67,7 @@ public slots:
     }
 
     void stop() {
+        requestStop();
         if (m_timer) {
             m_timer->stop();
         }
@@ -75,12 +79,22 @@ public slots:
     }
 
     void pollAll(bool forceSettings) {
+        if (m_stopRequested.load(std::memory_order_relaxed)) {
+            return;
+        }
         QList<DeviceConfig> snapshot;
         {
             QMutexLocker lock(&m_mu);
             snapshot = m_targets;
         }
         for (const DeviceConfig &cfg : snapshot) {
+            if (m_stopRequested.load(std::memory_order_relaxed)) {
+                return;
+            }
+            // UPower is event-driven via D-Bus signals (spec §4.1); do not poll it every 5s
+            if (cfg.provider == QLatin1String("upower")) {
+                continue;
+            }
             for (const auto &prov : m_providers) {
                 if (prov->providerType() == cfg.provider) {
                     if (auto reading = prov->pollDevice(cfg.sourceId, forceSettings)) {
@@ -92,14 +106,27 @@ public slots:
         }
     }
 
+    void discoverAllAsync() {
+        QList<DiscoveredDevice> out;
+        for (const auto &prov : m_providers) {
+            if (m_stopRequested.load(std::memory_order_relaxed)) {
+                return;
+            }
+            out.append(prov->discover());
+        }
+        emit discoveryFinished(out);
+    }
+
 signals:
     void readingReady(const QString &deviceId, const bw::DeviceReading &reading);
+    void discoveryFinished(const QList<bw::DiscoveredDevice> &devices);
 
 private:
     std::vector<std::shared_ptr<IDeviceProvider>> m_providers;
     QMutex m_mu;
     QList<DeviceConfig> m_targets;
     QTimer *m_timer = nullptr;
+    std::atomic<bool> m_stopRequested{false};
 };
 
 DeviceManager::DeviceManager(std::shared_ptr<ConfigStore> configStore,
@@ -111,6 +138,8 @@ DeviceManager::DeviceManager(std::shared_ptr<ConfigStore> configStore,
       m_cycleTracker(std::move(cycleTracker)),
       m_providers(std::move(providers)) {
     qRegisterMetaType<bw::DeviceReading>("bw::DeviceReading");
+    qRegisterMetaType<bw::DiscoveredDevice>("bw::DiscoveredDevice");
+    qRegisterMetaType<QList<bw::DiscoveredDevice>>("QList<bw::DiscoveredDevice>");
 }
 
 DeviceManager::~DeviceManager() {
@@ -257,7 +286,7 @@ void DeviceManager::initialize() {
     emit countChanged();
     emit traySummaryChanged();
 
-    // Wire event-driven UPower signals if present
+    // Wire event-driven UPower signals if present and do one-shot initial read for tracked UPower devices
     for (const auto &prov : m_providers) {
         if (auto *up = dynamic_cast<UPowerProvider *>(prov.get())) {
             connect(up, &UPowerProvider::deviceUpdated,
@@ -265,13 +294,20 @@ void DeviceManager::initialize() {
             up->startWatching();
         }
     }
+    for (const DeviceConfig &dc : m_config.devices) {
+        if (dc.provider == QLatin1String("upower")) {
+            pollUPowerOnce(dc);
+        }
+    }
 
-    // Start background worker thread for HID polling
+    // Start background worker thread for HID polling and async discovery
     m_worker = new PollWorker(m_providers);
     m_worker->moveToThread(&m_workerThread);
     connect(&m_workerThread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_worker, &PollWorker::readingReady,
             this, &DeviceManager::onReadingArrived, Qt::QueuedConnection);
+    connect(m_worker, &PollWorker::discoveryFinished,
+            this, &DeviceManager::discoveryReady, Qt::QueuedConnection);
     syncWorkerTargets();
     m_workerThread.start();
     QMetaObject::invokeMethod(m_worker, "start", Qt::QueuedConnection);
@@ -291,10 +327,11 @@ void DeviceManager::shutdown() {
 
     if (m_workerThread.isRunning()) {
         if (m_worker) {
+            m_worker->requestStop();
             QMetaObject::invokeMethod(m_worker, "stop", Qt::QueuedConnection);
         }
         m_workerThread.quit();
-        m_workerThread.wait(3000);
+        m_workerThread.wait();
         m_worker = nullptr;
     }
 
@@ -310,6 +347,14 @@ QList<DiscoveredDevice> DeviceManager::discoverAll() {
         out.append(prov->discover());
     }
     return out;
+}
+
+void DeviceManager::requestDiscovery() {
+    if (m_worker && m_workerThread.isRunning()) {
+        QMetaObject::invokeMethod(m_worker, "discoverAllAsync", Qt::QueuedConnection);
+    } else {
+        emit discoveryReady(discoverAll());
+    }
 }
 
 bool DeviceManager::addDevice(const DeviceConfig &cfg) {
@@ -329,7 +374,11 @@ bool DeviceManager::addDevice(const DeviceConfig &cfg) {
     syncWorkerTargets();
     emit countChanged();
     emit traySummaryChanged();
-    triggerPollNow(true);
+    if (cfg.provider == QLatin1String("upower")) {
+        pollUPowerOnce(cfg);
+    } else {
+        triggerPollNow(true);
+    }
     return true;
 }
 
@@ -500,6 +549,17 @@ void DeviceManager::syncWorkerTargets() {
 void DeviceManager::persistConfig() {
     if (m_configStore) {
         m_configStore->saveAtomic(m_config);
+    }
+}
+
+void DeviceManager::pollUPowerOnce(const DeviceConfig &cfg) {
+    for (const auto &prov : m_providers) {
+        if (prov->providerType() == QLatin1String("upower")) {
+            if (auto reading = prov->pollDevice(cfg.sourceId, false)) {
+                onReadingArrived(cfg.id, *reading);
+            }
+            break;
+        }
     }
 }
 

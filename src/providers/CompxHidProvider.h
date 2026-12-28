@@ -7,6 +7,7 @@
 #include <QMap>
 #include <chrono>
 #include <memory>
+#include <mutex>
 
 namespace bw {
 
@@ -20,6 +21,8 @@ public:
                                             bool forceSettingsRefresh = false) override;
 
 private:
+    std::optional<DeviceReading> pollDeviceLocked(const QString &sourceId, bool forceSettingsRefresh);
+
     struct PollMeta {
         DeviceState lastState = DeviceState::Disconnected;
         std::chrono::steady_clock::time_point lastSettingsPoll{};
@@ -28,6 +31,7 @@ private:
 
     const ProfileRegistry &m_registry;
     std::shared_ptr<IHidTransport> m_transport;
+    mutable std::mutex m_mutex;
     QMap<QString, PollMeta> m_meta;
 };
 

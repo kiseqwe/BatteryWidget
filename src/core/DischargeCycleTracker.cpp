@@ -143,14 +143,16 @@ void DischargeCycleTracker::updateReading(const QString &deviceId,
             }
             entry.highJumpStreak = 0;
         } else if (reading.state == DeviceState::Active) {
-            // Explicit charging -> Active transition
-            if (entry.lastState == DeviceState::Charging) {
-                const int pre = entry.preChargeLevel.value_or(level);
+            // Explicit charging session ended (direct Charging->Active or via Sleeping/Disconnected)
+            if (entry.preChargeLevel.has_value()) {
+                const int pre = *entry.preChargeLevel;
                 if (level >= pre + kChargingResetMinDelta || level >= kChargingResetHighLevel) {
                     snap.cycleStartedAt = nowUtc;
                     snap.cycleStartLevel = level;
                     snap.minLevelInCycle = level;
                     snap.activeSeconds = 0;
+                } else if (level < snap.minLevelInCycle) {
+                    snap.minLevelInCycle = level;
                 }
                 entry.preChargeLevel.reset();
                 entry.highJumpStreak = 0;

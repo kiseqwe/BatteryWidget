@@ -94,6 +94,32 @@ private slots:
         QCOMPARE(s2.activeDpiX, std::optional<int>{1600});
         QCOMPARE(s2.activeDpiY, std::optional<int>{800});
     }
+
+    void testCorruptStagesCrcDoesNotClobberActiveDpi() {
+        std::array<uint8_t, 48> img{};
+        auto putPair = [&](size_t at, uint8_t v) {
+            img[at] = v;
+            img[at + 1] = bw::compx::calcCrc(std::span<const uint8_t>(&v, 1));
+        };
+        auto putDpi = [&](size_t stage, uint32_t d) {
+            uint32_t r = d / 50 - 1;
+            uint8_t ex = static_cast<uint8_t>((((r >> 8) & 3) << 6) | (((r >> 8) & 3) << 2));
+            uint8_t trio[3] = {static_cast<uint8_t>(r & 0xFF), static_cast<uint8_t>(r & 0xFF), ex};
+            size_t at = 12 + stage * 4;
+            img[at] = trio[0]; img[at + 1] = trio[1]; img[at + 2] = trio[2];
+            img[at + 3] = bw::compx::calcCrc(trio);
+        };
+        putPair(0, 1);
+        putPair(2, 4);
+        putPair(4, 2); // active = stage 2 (1600)
+        putDpi(0, 400); putDpi(1, 800); putDpi(2, 1600); putDpi(3, 3200);
+
+        // Corrupt stages CRC byte -> must NOT clamp active=2 down to stage 0 (400 DPI)
+        img[3] ^= 0xFF;
+        auto s = bw::compx::parseEepromImage(img);
+        QVERIFY(!s.activeDpiX.has_value());
+        QVERIFY(!s.activeDpiY.has_value());
+    }
 };
 
 QTEST_MAIN(TestCompxProtocol)

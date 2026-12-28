@@ -47,6 +47,7 @@ private:
     QString m_screenName;
     bool m_hasSavedPos = false;
     bool m_layerConfigured = false;
+    bool m_awaitingFrameSwap = false;
 };
 
 } // namespace bw

@@ -233,6 +233,52 @@ private slots:
         QCOMPARE(bw::DischargeCycleTracker::formatDetailedDuration(67200), QStringLiteral("18 год 40 хв"));
         QCOMPARE(bw::DischargeCycleTracker::formatDetailedDuration(277200), QStringLiteral("3 дн. 5 год"));
     }
+
+    void testChargingThroughSleepToActiveResetsAndClearsPreCharge() {
+        QTemporaryDir dir;
+        bw::DischargeCycleTracker tracker(dir.filePath(QStringLiteral("state.json")));
+        const QDateTime t0(QDate(2026, 12, 28), QTime(10, 0, 0), QTimeZone::utc());
+
+        // Active at 20%, build up activeSeconds
+        bw::DeviceReading r;
+        r.state = bw::DeviceState::Active;
+        r.batteryPercent = 20;
+        tracker.updateReading(QStringLiteral("vgn"), r, t0);
+        tracker.updateReading(QStringLiteral("vgn"), r, t0.addSecs(20));
+        QCOMPARE(tracker.snapshot(QStringLiteral("vgn"))->activeSeconds, uint64_t{20});
+
+        // Charging to 80%, then mouse sleeps before waking Active at 80%
+        r.state = bw::DeviceState::Charging;
+        r.batteryPercent = 80;
+        tracker.updateReading(QStringLiteral("vgn"), r, t0.addSecs(30));
+
+        bw::DeviceReading sleep;
+        sleep.state = bw::DeviceState::Sleeping;
+        tracker.updateReading(QStringLiteral("vgn"), sleep, t0.addSecs(40));
+
+        r.state = bw::DeviceState::Active;
+        r.batteryPercent = 80;
+        tracker.updateReading(QStringLiteral("vgn"), r, t0.addSecs(50));
+
+        auto snap = tracker.snapshot(QStringLiteral("vgn"));
+        QVERIFY(snap.has_value());
+        QCOMPARE(snap->activeSeconds, uint64_t{0});
+        QCOMPARE(snap->cycleStartLevel, 80);
+
+        // Now discharge to 70%, brief +1% charge (71%) -> Sleeping -> Active(71%) -> must NOT reset,
+        // and preChargeLevel must NOT leak as stale 20% to cause a bogus reset later
+        r.batteryPercent = 70;
+        tracker.updateReading(QStringLiteral("vgn"), r, t0.addSecs(60));
+        tracker.updateReading(QStringLiteral("vgn"), r, t0.addSecs(70));
+        r.state = bw::DeviceState::Charging;
+        r.batteryPercent = 71;
+        tracker.updateReading(QStringLiteral("vgn"), r, t0.addSecs(80));
+        tracker.updateReading(QStringLiteral("vgn"), sleep, t0.addSecs(90));
+        r.state = bw::DeviceState::Active;
+        r.batteryPercent = 71;
+        tracker.updateReading(QStringLiteral("vgn"), r, t0.addSecs(100));
+        QCOMPARE(tracker.snapshot(QStringLiteral("vgn"))->cycleStartLevel, 80);
+    }
 };
 
 QTEST_MAIN(TestCycleTracker)

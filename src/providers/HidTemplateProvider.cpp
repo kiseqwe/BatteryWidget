@@ -12,6 +12,16 @@ namespace bw {
 
 namespace {
 
+int stateRank(DeviceState s) {
+    switch (s) {
+    case DeviceState::Charging:     return 3;
+    case DeviceState::Active:       return 2;
+    case DeviceState::Sleeping:     return 1;
+    case DeviceState::Disconnected: return 0;
+    }
+    return 0;
+}
+
 std::vector<uint8_t> buildTemplateRequest(const DeviceProfile &profile) {
     std::vector<uint8_t> req(profile.requestBytes.size());
     for (qsizetype i = 0; i < profile.requestBytes.size(); ++i) {
@@ -68,6 +78,10 @@ QString formatUdevHint(uint16_t vid, uint16_t pid) {
         .arg(pid, 4, 16, QLatin1Char('0'));
 }
 
+bool isFatalIoErrno(int err) {
+    return err == ENODEV || err == EIO || err == EBADF;
+}
+
 } // namespace
 
 HidTemplateProvider::HidTemplateProvider(const ProfileRegistry &registry,
@@ -75,6 +89,7 @@ HidTemplateProvider::HidTemplateProvider(const ProfileRegistry &registry,
     : m_registry(registry), m_transport(std::move(transport)) {}
 
 QList<DiscoveredDevice> HidTemplateProvider::discover() {
+    std::lock_guard<std::mutex> lock(m_mutex);
     QList<DiscoveredDevice> result;
     if (!m_transport) {
         return result;
@@ -107,7 +122,7 @@ QList<DiscoveredDevice> HidTemplateProvider::discover() {
             dev.permissionHint = formatUdevHint(matched.first().vendorId, matched.first().productId);
         } else {
             dev.connected = true;
-            if (auto r = pollDevice(profile.id, false)) {
+            if (auto r = pollDeviceLocked(profile.id)) {
                 dev.batteryPercent = r->batteryPercent;
             }
         }
@@ -117,6 +132,11 @@ QList<DiscoveredDevice> HidTemplateProvider::discover() {
 }
 
 std::optional<DeviceReading> HidTemplateProvider::pollDevice(const QString &sourceId, bool) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return pollDeviceLocked(sourceId);
+}
+
+std::optional<DeviceReading> HidTemplateProvider::pollDeviceLocked(const QString &sourceId) {
     if (!m_transport) {
         return std::nullopt;
     }
@@ -134,6 +154,12 @@ std::optional<DeviceReading> HidTemplateProvider::pollDevice(const QString &sour
     }
 
     const std::vector<uint8_t> req = buildTemplateRequest(profile);
+    std::optional<DeviceReading> best;
+    auto consider = [&](const DeviceReading &candidate) {
+        if (!best.has_value() || stateRank(candidate.state) > stateRank(best->state)) {
+            best = candidate;
+        }
+    };
 
     for (const HidNodeInfo &node : matched) {
         int err = 0;
@@ -144,43 +170,40 @@ std::optional<DeviceReading> HidTemplateProvider::pollDevice(const QString &sour
 
         std::array<uint8_t, 64> rxBuf{};
         int rxLen = 0;
+        bool fatalIo = false;
+        bool gotResponse = false;
 
         if (profile.transport == HidTransportMode::Feature) {
             if (!req.empty()) {
                 const int sr = handle->sendFeatureReport(req);
                 if (sr < 0) {
-                    if (-sr == ENODEV || -sr == EIO) {
-                        DeviceReading disc;
-                        disc.state = DeviceState::Disconnected;
-                        return disc;
-                    }
+                    fatalIo = isFatalIoErrno(-sr);
+                    DeviceReading r;
+                    r.state = fatalIo ? DeviceState::Disconnected : DeviceState::Sleeping;
+                    consider(r);
                     continue;
                 }
             }
             rxBuf[0] = req.empty() ? profile.match.first().reportId : req[0];
             rxLen = handle->getFeatureReport(rxBuf);
             if (rxLen < 0) {
-                if (-rxLen == ENODEV || -rxLen == EIO) {
-                    DeviceReading disc;
-                    disc.state = DeviceState::Disconnected;
-                    return disc;
-                }
-                DeviceReading slp;
-                slp.state = DeviceState::Sleeping;
-                return slp;
+                fatalIo = isFatalIoErrno(-rxLen);
+                DeviceReading r;
+                r.state = fatalIo ? DeviceState::Disconnected : DeviceState::Sleeping;
+                consider(r);
+                continue;
             }
+            gotResponse = (rxLen > 0);
         } else {
             const int w = handle->writeReport(req);
             if (w < 0) {
-                if (-w == ENODEV || -w == EIO) {
-                    DeviceReading disc;
-                    disc.state = DeviceState::Disconnected;
-                    return disc;
-                }
+                fatalIo = isFatalIoErrno(-w);
+                DeviceReading r;
+                r.state = fatalIo ? DeviceState::Disconnected : DeviceState::Sleeping;
+                consider(r);
                 continue;
             }
             const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(500);
-            bool gotMatch = false;
             int steps = 0;
             while (steps++ < 16) {
                 const auto now = std::chrono::steady_clock::now();
@@ -191,33 +214,38 @@ std::optional<DeviceReading> HidTemplateProvider::pollDevice(const QString &sour
                     std::chrono::duration_cast<std::chrono::milliseconds>(deadline - now).count());
                 rxLen = handle->readReport(rxBuf, std::clamp(leftMs, 1, 120));
                 if (rxLen < 0) {
-                    if (-rxLen == ENODEV || -rxLen == EIO) {
-                        DeviceReading disc;
-                        disc.state = DeviceState::Disconnected;
-                        return disc;
-                    }
+                    fatalIo = isFatalIoErrno(-rxLen);
                     break;
                 }
                 if (rxLen == 0) {
-                    break; // timeout -> Sleeping
+                    break;
                 }
                 if (matchesResponseBytes(profile, std::span<const uint8_t>(rxBuf.data(), static_cast<size_t>(rxLen)))) {
-                    gotMatch = true;
+                    gotResponse = true;
                     break;
                 }
             }
-            if (!gotMatch) {
-                DeviceReading slp;
-                slp.state = DeviceState::Sleeping;
-                return slp;
-            }
+        }
+
+        if (fatalIo) {
+            DeviceReading disc;
+            disc.state = DeviceState::Disconnected;
+            consider(disc);
+            continue;
+        }
+        if (!gotResponse) {
+            DeviceReading slp;
+            slp.state = DeviceState::Sleeping;
+            consider(slp);
+            continue;
         }
 
         const auto span = std::span<const uint8_t>(rxBuf.data(), static_cast<size_t>(std::max(0, rxLen)));
         if (!matchesResponseBytes(profile, span)) {
             DeviceReading slp;
             slp.state = DeviceState::Sleeping;
-            return slp;
+            consider(slp);
+            continue;
         }
 
         if (profile.onlineOffset.has_value() && profile.onlineValue.has_value()) {
@@ -225,14 +253,16 @@ std::optional<DeviceReading> HidTemplateProvider::pollDevice(const QString &sour
             if (off >= span.size() || span[off] != *profile.onlineValue) {
                 DeviceReading slp;
                 slp.state = DeviceState::Sleeping;
-                return slp;
+                consider(slp);
+                continue;
             }
         }
 
         if (profile.batteryOffset < 0 || static_cast<size_t>(profile.batteryOffset) >= span.size()) {
             DeviceReading slp;
             slp.state = DeviceState::Sleeping;
-            return slp;
+            consider(slp);
+            continue;
         }
 
         const int pct = std::clamp<int>(span[static_cast<size_t>(profile.batteryOffset)], 0, 100);
@@ -249,11 +279,11 @@ std::optional<DeviceReading> HidTemplateProvider::pollDevice(const QString &sour
             }
         }
 
-        // Guard against bogus 0% / 0 mV packet
         if (pct == 0 && mv.has_value() && *mv == 0) {
             DeviceReading slp;
             slp.state = DeviceState::Sleeping;
-            return slp;
+            consider(slp);
+            continue;
         }
 
         bool charging = false;
@@ -268,12 +298,15 @@ std::optional<DeviceReading> HidTemplateProvider::pollDevice(const QString &sour
         reading.state = charging ? DeviceState::Charging : DeviceState::Active;
         reading.batteryPercent = pct;
         reading.voltageMv = mv;
-        return reading;
+        consider(reading);
     }
 
-    DeviceReading disc;
-    disc.state = DeviceState::Disconnected;
-    return disc;
+    if (!best.has_value()) {
+        DeviceReading disc;
+        disc.state = DeviceState::Disconnected;
+        return disc;
+    }
+    return best;
 }
 
 } // namespace bw

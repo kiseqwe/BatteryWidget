@@ -40,11 +40,15 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
     m_view->rootContext()->setContextProperty(QStringLiteral("windowController"), this);
     m_view->setSource(QUrl(QStringLiteral("qrc:/qml/MainWidget.qml")));
 
-    // Prepare rich hover tooltip widget (positioned via LayerShell Overlay on Wayland)
+    // Prepare rich hover tooltip widget (positioned via LayerShell Overlay on Wayland; no Qt::ToolTip conflict)
     m_tooltip = std::make_unique<QLabel>();
-    m_tooltip->setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
+    m_tooltip->setWindowFlags(Qt::Window | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus);
     m_tooltip->setAttribute(Qt::WA_TranslucentBackground, true);
     m_tooltip->setAttribute(Qt::WA_ShowWithoutActivating, true);
+
+    connect(m_view.get(), &QQuickWindow::frameSwapped, this, [this]() {
+        m_awaitingFrameSwap = false;
+    });
     m_tooltip->setTextFormat(Qt::RichText);
     m_tooltip->setStyleSheet(QStringLiteral(
         "QLabel {"
@@ -120,9 +124,14 @@ void DesktopWidgetWindow::close() {
 
 void DesktopWidgetWindow::beginDrag(double, double) {
     hideHoverTooltip();
+    m_awaitingFrameSwap = false;
 }
 
 void DesktopWidgetWindow::dragBy(double dx, double dy) {
+    // Gate Wayland setMargins updates to once per compositor frame to prevent 1K-4K Hz mouse oscillation
+    if (m_awaitingFrameSwap) {
+        return;
+    }
     const int idx = static_cast<int>(std::lround(dx));
     const int idy = static_cast<int>(std::lround(dy));
     if (idx == 0 && idy == 0) {
@@ -131,10 +140,12 @@ void DesktopWidgetWindow::dragBy(double dx, double dy) {
     m_x += idx;
     m_y += idy;
     m_hasSavedPos = true;
+    m_awaitingFrameSwap = true;
     applyPositionAndMargins();
 }
 
 void DesktopWidgetWindow::endDrag() {
+    m_awaitingFrameSwap = false;
     QScreen *s = resolveTargetScreen();
     m_screenName = s ? s->name() : QString();
     m_deviceManager->saveWindowGeometry(m_x, m_y, m_screenName);
@@ -183,7 +194,7 @@ void DesktopWidgetWindow::updateBlurMask() {
     KWindowEffects::enableBlurBehind(m_view.get(), true, region);
 }
 
-void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double, double) {
+void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX, double localY) {
     hideHoverTooltip();
     auto *menu = new QMenu();
     menu->setAttribute(Qt::WA_DeleteOnClose);
@@ -199,7 +210,12 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double, doubl
     QAction *addAct = menu->addAction(QStringLiteral("Додати девайс…"));
     connect(addAct, &QAction::triggered, this, &DesktopWidgetWindow::addDeviceRequested);
 
-    menu->popup(QCursor::pos());
+    menu->winId();
+    if (QWindow *menuWin = menu->windowHandle()) {
+        menuWin->setTransientParent(m_view.get());
+    }
+    const QPoint localPt(static_cast<int>(std::lround(localX)), static_cast<int>(std::lround(localY)));
+    menu->popup(m_view->mapToGlobal(localPt));
 }
 
 void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
@@ -267,6 +283,7 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double) {
             layerTip->setExclusiveZone(-1);
             layerTip->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityNone);
             layerTip->setActivateOnShow(false);
+            layerTip->setDesiredSize(m_tooltip->size());
             layerTip->setMargins(QMargins(tipX, tipY, 0, 0));
             if (QScreen *s = resolveTargetScreen()) {
                 layerTip->setScreen(s);

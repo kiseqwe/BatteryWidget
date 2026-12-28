@@ -23,11 +23,17 @@ public:
 
     std::optional<bw::DeviceReading> pollDevice(const QString &sourceId, bool) override {
         std::lock_guard lock(m_mu);
+        m_pollCount++;
         auto it = m_readings.constFind(sourceId);
         if (it == m_readings.constEnd()) {
             return std::nullopt;
         }
         return it.value();
+    }
+
+    int pollCount() const {
+        std::lock_guard lock(m_mu);
+        return m_pollCount;
     }
 
     void setDiscovered(QList<bw::DiscoveredDevice> list) {
@@ -43,6 +49,7 @@ public:
 private:
     QString m_type;
     mutable std::mutex m_mu;
+    int m_pollCount = 0;
     QList<bw::DiscoveredDevice> m_discovered;
     QMap<QString, bw::DeviceReading> m_readings;
 };
@@ -181,6 +188,51 @@ private slots:
         QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::PollingTextRole).toString(), QStringLiteral("1K Hz"));
         QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::DpiTextRole).toString(), QStringLiteral("1600 DPI"));
         QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::StateLabelRole).toString(), QStringLiteral("Спить"));
+        mgr.shutdown();
+    }
+
+    void testUPowerNotPolledByWorkerAndAsyncDiscoveryWorks() {
+        QTemporaryDir dir;
+        auto cfgStore = std::make_shared<bw::ConfigStore>(dir.filePath(QStringLiteral("config.json")));
+        auto tracker = std::make_shared<bw::DischargeCycleTracker>(dir.filePath(QStringLiteral("state.json")));
+        auto upower = std::make_shared<MockProvider>(QStringLiteral("upower"));
+
+        bw::DiscoveredDevice hs;
+        hs.id = QStringLiteral("upower:headset");
+        hs.defaultName = QStringLiteral("Headset");
+        hs.icon = bw::IconType::Headphones;
+        hs.provider = QStringLiteral("upower");
+        hs.sourceId = QStringLiteral("/org/freedesktop/UPower/devices/headset");
+        hs.connected = true;
+        upower->setDiscovered({hs});
+
+        bw::DeviceReading r;
+        r.state = bw::DeviceState::Active;
+        r.batteryPercent = 88;
+        upower->setReading(hs.sourceId, r);
+
+        bw::AppConfig initial;
+        initial.devices.append({hs.id, hs.provider, hs.sourceId, hs.defaultName, hs.icon});
+        QVERIFY(cfgStore->saveAtomic(initial));
+
+        bw::DeviceManager mgr(cfgStore, tracker, {upower});
+        mgr.initialize();
+        QCOMPARE(mgr.data(mgr.index(0), bw::DeviceManager::BatteryPercentRole).toInt(), 88);
+
+        const int countAfterInit = upower->pollCount();
+        // Triggering worker poll must NOT poll UPower repeatedly (event-driven per spec §4.1)
+        mgr.triggerPollNow(false);
+        mgr.triggerPollNow(true);
+        QTest::qWait(150);
+        QCOMPARE(upower->pollCount(), countAfterInit);
+
+        // Async discovery signal delivers results without blocking GUI thread
+        QSignalSpy discSpy(&mgr, &bw::DeviceManager::discoveryReady);
+        mgr.requestDiscovery();
+        QTRY_COMPARE_WITH_TIMEOUT(discSpy.count(), 1, 2000);
+        const auto list = discSpy.takeFirst().at(0).value<QList<bw::DiscoveredDevice>>();
+        QCOMPARE(list.size(), 1);
+        QCOMPARE(list[0].id, hs.id);
         mgr.shutdown();
     }
 };

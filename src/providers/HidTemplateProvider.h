@@ -5,6 +5,7 @@
 #include "providers/IHidTransport.h"
 
 #include <memory>
+#include <mutex>
 
 namespace bw {
 
@@ -18,8 +19,11 @@ public:
                                             bool forceSettingsRefresh = false) override;
 
 private:
+    std::optional<DeviceReading> pollDeviceLocked(const QString &sourceId);
+
     const ProfileRegistry &m_registry;
     std::shared_ptr<IHidTransport> m_transport;
+    mutable std::mutex m_mutex;
 };
 
 } // namespace bw

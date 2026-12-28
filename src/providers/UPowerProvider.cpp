@@ -189,9 +189,19 @@ void UPowerProvider::subscribeDevice(const QString &objectPath) {
 }
 
 void UPowerProvider::onDeviceAdded(const QDBusObjectPath &path) {
-    subscribeDevice(path.path());
-    if (auto reading = pollDevice(path.path(), false)) {
-        emit deviceUpdated(path.path(), *reading);
+    const QString objPath = path.path();
+    if (objPath.endsWith(QLatin1String("DisplayDevice"))) {
+        return;
+    }
+    const QVariantMap props = readDeviceProperties(objPath);
+    const uint32_t type = props.value(QStringLiteral("Type")).toUInt();
+    const bool present = props.value(QStringLiteral("IsPresent"), false).toBool();
+    if (type == 0 || type == 1 || !present) {
+        return;
+    }
+    subscribeDevice(objPath);
+    if (auto reading = parseUPowerProperties(props)) {
+        emit deviceUpdated(objPath, *reading);
     }
     emit devicesChanged();
 }
@@ -210,7 +220,15 @@ void UPowerProvider::onPropertiesChanged(const QString &interfaceName,
     if (interfaceName != QLatin1String(kUPowerDeviceIface)) {
         return;
     }
-    // Re-read watched UPower paths (typically 0-3 peripherals, cheap local D-Bus call)
+    if (calledFromDBus()) {
+        const QString senderPath = message().path();
+        if (!senderPath.isEmpty()) {
+            if (auto reading = pollDevice(senderPath, false)) {
+                emit deviceUpdated(senderPath, *reading);
+            }
+            return;
+        }
+    }
     for (const QString &path : std::as_const(m_watchedPaths)) {
         if (auto reading = pollDevice(path, false)) {
             emit deviceUpdated(path, *reading);

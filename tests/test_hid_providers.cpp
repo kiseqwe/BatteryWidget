@@ -399,6 +399,57 @@ private slots:
         QCOMPARE(rFeat->state, bw::DeviceState::Charging);
         QCOMPARE(rFeat->batteryPercent, std::optional<int>{91});
     }
+
+    void testHidTemplateMultiNodeArbitration() {
+        QTemporaryDir dir;
+        QFile f(dir.filePath(QStringLiteral("multi.json")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({
+            "id": "tpl-multi",
+            "name": "Tpl Multi",
+            "icon": "mouse",
+            "protocol": "hid_template",
+            "transport": "output",
+            "match": [
+                { "vendor_id": "1111", "product_ids": ["2222", "2223"], "report_id": 8 }
+            ],
+            "request_hex": "08 04 00 00 00 00 00 00 00 00 00 00 00 00 00 00",
+            "checksum": "compx_55",
+            "response_min_len": 17,
+            "response_match_bytes": { "0": 8, "1": 4 },
+            "battery_offset": 6,
+            "charging_offset": 7
+        })");
+        f.close();
+
+        bw::ProfileRegistry reg;
+        QVERIFY(reg.loadFromDirectories({dir.path()}));
+
+        auto transport = std::make_shared<FakeHidTransport>();
+        transport->nodes.append({QStringLiteral("/dev/hidraw10"), 0x1111, 0x2222,
+                                 QStringLiteral("Dongle"), makeDescWithReportId(8), true});
+        transport->nodes.append({QStringLiteral("/dev/hidraw11"), 0x1111, 0x2223,
+                                 QStringLiteral("Cable"), makeDescWithReportId(8), true});
+
+        // Node 0 times out (Sleeping), Node 1 responds Charging 88% -> must arbitrate to Charging 88%
+        transport->openers[QStringLiteral("/dev/hidraw10")] = [](int *) {
+            return std::make_unique<FakeHidHandle>(); // empty rxQueue -> timeout (Sleeping)
+        };
+        transport->openers[QStringLiteral("/dev/hidraw11")] = [](int *) {
+            auto h = std::make_unique<FakeHidHandle>();
+            h->onWrite = [](std::span<const uint8_t>, std::deque<QByteArray> &rx) {
+                // 88% (0x58), charging=1
+                rx.push_back(QByteArray::fromHex("08040000000258010f5000000000000000"));
+            };
+            return h;
+        };
+
+        bw::HidTemplateProvider provider(reg, transport);
+        auto r = provider.pollDevice(QStringLiteral("tpl-multi"));
+        QVERIFY(r.has_value());
+        QCOMPARE(r->state, bw::DeviceState::Charging);
+        QCOMPARE(r->batteryPercent, std::optional<int>{88});
+    }
 };
 
 QTEST_MAIN(TestHidProviders)

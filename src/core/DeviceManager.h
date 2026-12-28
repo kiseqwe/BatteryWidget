@@ -57,6 +57,7 @@ public:
     void shutdown();
 
     QList<DiscoveredDevice> discoverAll();
+    Q_INVOKABLE void requestDiscovery();
     bool addDevice(const DeviceConfig &cfg);
     bool removeDevice(const QString &deviceId);
     bool updateDeviceMeta(const QString &deviceId, const QString &displayName, IconType icon);
@@ -74,6 +75,7 @@ public:
 signals:
     void countChanged();
     void traySummaryChanged();
+    void discoveryReady(const QList<bw::DiscoveredDevice> &devices);
 
 private slots:
     void onReadingArrived(const QString &deviceId, const bw::DeviceReading &reading);
@@ -90,6 +92,7 @@ private:
     void emitRowChanged(int row);
     void syncWorkerTargets();
     void persistConfig();
+    void pollUPowerOnce(const DeviceConfig &cfg);
 
     std::shared_ptr<ConfigStore> m_configStore;
     std::shared_ptr<DischargeCycleTracker> m_cycleTracker;

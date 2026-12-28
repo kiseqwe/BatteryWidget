@@ -123,6 +123,7 @@ CompxHidProvider::CompxHidProvider(const ProfileRegistry &registry,
     : m_registry(registry), m_transport(std::move(transport)) {}
 
 QList<DiscoveredDevice> CompxHidProvider::discover() {
+    std::lock_guard<std::mutex> lock(m_mutex);
     QList<DiscoveredDevice> result;
     if (!m_transport) {
         return result;
@@ -159,7 +160,7 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
                                                 matched.first().node.productId);
         } else {
             dev.connected = true;
-            if (auto reading = pollDevice(profile.id, false)) {
+            if (auto reading = pollDeviceLocked(profile.id, false)) {
                 dev.batteryPercent = reading->batteryPercent;
             }
         }
@@ -170,6 +171,12 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
 
 std::optional<DeviceReading> CompxHidProvider::pollDevice(const QString &sourceId,
                                                           bool forceSettingsRefresh) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return pollDeviceLocked(sourceId, forceSettingsRefresh);
+}
+
+std::optional<DeviceReading> CompxHidProvider::pollDeviceLocked(const QString &sourceId,
+                                                                bool forceSettingsRefresh) {
     if (!m_transport) {
         return std::nullopt;
     }

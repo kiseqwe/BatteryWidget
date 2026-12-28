@@ -151,3 +151,5 @@ struct CycleSnapshot {
 } // namespace bw
 
 Q_DECLARE_METATYPE(bw::DeviceReading)
+Q_DECLARE_METATYPE(bw::DiscoveredDevice)
+Q_DECLARE_METATYPE(QList<bw::DiscoveredDevice>)

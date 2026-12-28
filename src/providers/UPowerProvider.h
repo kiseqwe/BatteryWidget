@@ -2,6 +2,7 @@
 
 #include "providers/IDeviceProvider.h"
 
+#include <QDBusContext>
 #include <QDBusObjectPath>
 #include <QObject>
 #include <QSet>
@@ -9,7 +10,7 @@
 
 namespace bw {
 
-class UPowerProvider : public QObject, public IDeviceProvider {
+class UPowerProvider : public QObject, protected QDBusContext, public IDeviceProvider {
     Q_OBJECT
 public:
     explicit UPowerProvider(QObject *parent = nullptr);

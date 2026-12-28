@@ -15,13 +15,14 @@ public:
     void refreshLists();
 
 private:
-    void populateDiscovered();
+    void populateDiscovered(const QList<DiscoveredDevice> &discovered);
     void populateTracked();
     static void clearLayout(QLayout *layout);
 
     DeviceManager *m_deviceManager = nullptr;
     QVBoxLayout *m_discoveredLayout = nullptr;
     QVBoxLayout *m_trackedLayout = nullptr;
+    QList<DiscoveredDevice> m_lastDiscovered;
 };
 
 } // namespace bw

@@ -111,9 +111,13 @@ EepromSettings parseEepromImage(std::span<const uint8_t> eeprom48) {
         out.pollingRateHz = rateCodeToHz(*rateCode);
     }
 
-    const int stages = std::clamp<int>(readPair(2).value_or(1), 1, 8);
+    const auto stagesOpt = readPair(2);
     const auto activeOpt = readPair(4);
-    const int active = activeOpt.has_value() ? std::clamp<int>(*activeOpt, 0, stages - 1) : -1;
+    const bool validStages = stagesOpt.has_value() && *stagesOpt >= 1 && *stagesOpt <= 8;
+    const int stages = validStages ? static_cast<int>(*stagesOpt) : 0;
+    const int active = (validStages && activeOpt.has_value() && *activeOpt < stages)
+                           ? static_cast<int>(*activeOpt)
+                           : -1;
 
     for (int i = 0; i < stages; ++i) {
         const size_t at = 12 + static_cast<size_t>(i) * 4;

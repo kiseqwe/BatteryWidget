@@ -84,7 +84,15 @@ configure_file(
     ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.desktop
     @ONLY
 )
+set(BW_DESKTOP_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/battery-widget")
+configure_file(
+    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/battery-widget.desktop.in
+    ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.install.desktop
+    @ONLY
+)
 
 install(TARGETS battery-widget RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY profiles/ DESTINATION ${CMAKE_INSTALL_DATADIR}/battery-widget/profiles FILES_MATCHING PATTERN "*.json")
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.install.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+        RENAME battery-widget.desktop)

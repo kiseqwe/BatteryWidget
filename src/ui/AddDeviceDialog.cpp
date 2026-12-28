@@ -90,6 +90,12 @@ AddDeviceDialog::AddDeviceDialog(DeviceManager *deviceManager, QWidget *parent)
     footer->addWidget(closeBtn);
     root->addLayout(footer);
 
+    connect(m_deviceManager, &DeviceManager::discoveryReady,
+            this, [this](const QList<DiscoveredDevice> &devices) {
+                m_lastDiscovered = devices;
+                populateDiscovered(m_lastDiscovered);
+            });
+
     refreshLists();
 }
 
@@ -103,11 +109,15 @@ void AddDeviceDialog::clearLayout(QLayout *layout) {
 }
 
 void AddDeviceDialog::refreshLists() {
-    populateDiscovered();
+    clearLayout(m_discoveredLayout);
+    auto *loadingLbl = new QLabel(QStringLiteral("Пошук пристроїв…"), this);
+    loadingLbl->setEnabled(false);
+    m_discoveredLayout->addWidget(loadingLbl);
     populateTracked();
+    m_deviceManager->requestDiscovery();
 }
 
-void AddDeviceDialog::populateDiscovered() {
+void AddDeviceDialog::populateDiscovered(const QList<DiscoveredDevice> &discovered) {
     clearLayout(m_discoveredLayout);
 
     const QList<DeviceConfig> tracked = m_deviceManager->trackedDevices();
@@ -116,7 +126,6 @@ void AddDeviceDialog::populateDiscovered() {
         trackedIds.insert(dc.id);
     }
 
-    const QList<DiscoveredDevice> discovered = m_deviceManager->discoverAll();
     if (discovered.isEmpty()) {
         auto *emptyLbl = new QLabel(
             QStringLiteral("Нових підключених бездротових пристроїв не знайдено.\n"
