@@ -26,9 +26,12 @@
 #include <QSocketNotifier>
 
 #include <csignal>
+#include <cstdio>
+#include <cstring>
 #include <memory>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <vector>
 
 namespace {
 
@@ -76,9 +79,164 @@ bool acquireSingleInstance(QLocalServer &server) {
     return server.listen(serverName);
 }
 
+QString stateToCliString(bw::DeviceState state) {
+    switch (state) {
+    case bw::DeviceState::Active:       return QStringLiteral("активний");
+    case bw::DeviceState::Charging:     return QStringLiteral("заряджається");
+    case bw::DeviceState::Sleeping:     return QStringLiteral("спить");
+    case bw::DeviceState::Disconnected: return QStringLiteral("відключено");
+    }
+    return QStringLiteral("невідомо");
+}
+
+void printCliHelp() {
+    std::printf(
+        "BatteryWidget — віджет заряду бездротових і провідних периферійних пристроїв\n\n"
+        "Використання:\n"
+        "  battery-widget                  Запустити віджет на робочому столі\n"
+        "  battery-widget --once           Одноразово перевірити заряд усіх знайдених девайсів і вийти\n"
+        "  battery-widget --probe          Синонім --once\n"
+        "  battery-widget --once --debug   Перевірити з детальним протокольним логом HID у stderr\n"
+        "  battery-widget -h, --help       Показати цю довідку\n\n"
+        "Змінні середовища:\n"
+        "  BW_DEBUG=1                      Увімкнути детальний HID-лог (працює в CLI і GUI)\n");
+}
+
+int runCliProbe(int argc, char *argv[], bool debug) {
+    if (debug) {
+        qputenv("BW_DEBUG", "1");
+    }
+
+    QCoreApplication app(argc, argv);
+    app.setApplicationName(QStringLiteral("BatteryWidget"));
+    app.setOrganizationName(QStringLiteral("BatteryWidget"));
+
+    bw::ProfileRegistry profiles;
+    const QString exeDir = QCoreApplication::applicationDirPath();
+    profiles.loadFromDirectories({
+        QStringLiteral(":/profiles"),
+        exeDir + QStringLiteral("/../share/battery-widget/profiles"),
+        exeDir + QStringLiteral("/profiles"),
+        bw::ProfileRegistry::userProfilesDir(),
+    });
+
+    auto hidTransport = std::make_shared<bw::LinuxHidTransport>();
+    if (debug) {
+        const auto nodes = hidTransport->enumerateNodes();
+        std::fprintf(stderr, "[probe] знайдено %d /dev/hidraw вузлів:\n", static_cast<int>(nodes.size()));
+        for (const auto &n : nodes) {
+            std::fprintf(stderr, "  %s  %04x:%04x  [%s]  desc=%dB  \"%s\"\n",
+                         n.devPath.toUtf8().constData(),
+                         n.vendorId,
+                         n.productId,
+                         n.readableWritable ? "rw" : "NO-PERM",
+                         static_cast<int>(n.reportDescriptor.size()),
+                         n.hidName.toUtf8().constData());
+        }
+    }
+
+    const std::vector<std::shared_ptr<bw::IDeviceProvider>> providers{
+        std::make_shared<bw::CompxHidProvider>(profiles, hidTransport),
+        std::make_shared<bw::LogitechHidppProvider>(hidTransport),
+        std::make_shared<bw::RazerHidProvider>(hidTransport),
+        std::make_shared<bw::HyperXHidProvider>(hidTransport),
+        std::make_shared<bw::AuroraHidProvider>(hidTransport),
+        std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport),
+        std::make_shared<bw::UPowerProvider>(),
+    };
+
+    int foundCount = 0;
+    int okCount = 0;
+
+    for (const auto &prov : providers) {
+        const QList<bw::DiscoveredDevice> devices = prov->discover();
+        for (const bw::DiscoveredDevice &dev : devices) {
+            ++foundCount;
+            if (dev.permissionDenied) {
+                std::printf("%s [%s | %s]: НЕМАЄ ПРАВ ДОСТУПУ\n",
+                            dev.defaultName.toUtf8().constData(),
+                            dev.provider.toUtf8().constData(),
+                            dev.sourceId.toUtf8().constData());
+                if (!dev.permissionHint.isEmpty()) {
+                    std::printf("  %s\n", dev.permissionHint.toUtf8().constData());
+                }
+                continue;
+            }
+
+            const auto reading = prov->pollDevice(dev.sourceId, true);
+            std::optional<int> pct = dev.batteryPercent;
+            std::optional<int> mv;
+            std::optional<int> hz;
+            std::optional<int> dpiX;
+            bw::DeviceState state = dev.connected ? bw::DeviceState::Active : bw::DeviceState::Disconnected;
+            if (reading.has_value()) {
+                state = reading->state;
+                if (reading->batteryPercent.has_value()) {
+                    pct = reading->batteryPercent;
+                }
+                mv = reading->voltageMv;
+                hz = reading->pollingRateHz;
+                dpiX = reading->activeDpiX;
+            }
+
+            QStringList details;
+            if (pct.has_value()) {
+                ++okCount;
+                QString batt = QStringLiteral("%1%").arg(*pct);
+                if (mv.has_value()) {
+                    batt += QStringLiteral(" (%1 mV)").arg(*mv);
+                }
+                details.append(batt);
+            } else {
+                details.append(QStringLiteral("немає даних"));
+            }
+            details.append(stateToCliString(state));
+            if (hz.has_value() && *hz > 0) {
+                details.append(QStringLiteral("%1 Hz").arg(*hz));
+            }
+            if (dpiX.has_value() && *dpiX > 0) {
+                details.append(QStringLiteral("%1 DPI").arg(*dpiX));
+            }
+
+            std::printf("%s [%s | %s]: %s\n",
+                        dev.defaultName.toUtf8().constData(),
+                        dev.provider.toUtf8().constData(),
+                        dev.sourceId.toUtf8().constData(),
+                        details.join(QStringLiteral(" · ")).toUtf8().constData());
+        }
+    }
+
+    if (foundCount == 0) {
+        std::printf("Підтримуваних бездротових пристроїв не знайдено.\n");
+        std::printf("Порада: запустіть із --debug, щоб побачити всі /dev/hidraw вузли.\n");
+        return 1;
+    }
+    return okCount > 0 ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char *argv[]) {
+    bool cliOnce = false;
+    bool cliDebug = false;
+    for (int i = 1; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
+            printCliHelp();
+            return 0;
+        }
+        if (std::strcmp(argv[i], "--once") == 0 || std::strcmp(argv[i], "--probe") == 0) {
+            cliOnce = true;
+        } else if (std::strcmp(argv[i], "--debug") == 0) {
+            cliDebug = true;
+        }
+    }
+    if (cliOnce) {
+        return runCliProbe(argc, argv, cliDebug);
+    }
+    if (cliDebug) {
+        qputenv("BW_DEBUG", "1");
+    }
+
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("BatteryWidget"));
     app.setOrganizationName(QStringLiteral("BatteryWidget"));

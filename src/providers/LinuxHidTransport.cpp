@@ -5,6 +5,8 @@
 #include <QStringList>
 
 #include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/hidraw.h>
 #include <poll.h>
@@ -14,6 +16,29 @@
 namespace bw {
 
 namespace {
+
+bool hidDebugEnabled() {
+    const QByteArray v = qgetenv("BW_DEBUG");
+    return !v.isEmpty() && v != "0";
+}
+
+QByteArray hexPreview(std::span<const uint8_t> data, size_t maxBytes = 24) {
+    QByteArray out;
+    const size_t n = std::min(data.size(), maxBytes);
+    out.reserve(static_cast<qsizetype>(n * 3 + 4));
+    for (size_t i = 0; i < n; ++i) {
+        if (i > 0) {
+            out.append(' ');
+        }
+        char buf[4];
+        std::snprintf(buf, sizeof(buf), "%02x", data[i]);
+        out.append(buf);
+    }
+    if (data.size() > maxBytes) {
+        out.append(" ...");
+    }
+    return out;
+}
 
 bool parseHidIdLine(const QString &ueventText, uint16_t &vid, uint16_t &pid, QString &hidName) {
     bool foundId = false;
@@ -41,7 +66,7 @@ bool parseHidIdLine(const QString &ueventText, uint16_t &vid, uint16_t &pid, QSt
 
 class PosixHidHandle : public IHidHandle {
 public:
-    explicit PosixHidHandle(int fd) : m_fd(fd) {}
+    PosixHidHandle(int fd, QString devPath) : m_fd(fd), m_devPath(std::move(devPath)) {}
     ~PosixHidHandle() override {
         if (m_fd >= 0) {
             ::close(m_fd);
@@ -54,6 +79,13 @@ public:
             return -EBADF;
         }
         const ssize_t n = ::write(m_fd, data.data(), data.size());
+        if (hidDebugEnabled()) {
+            const int err = (n < 0) ? errno : 0;
+            std::fprintf(stderr, "[hid] write %s (%zuB) -> %zd%s%s | %s\n",
+                         m_devPath.toUtf8().constData(), data.size(), n,
+                         err ? " errno=" : "", err ? std::strerror(err) : "",
+                         hexPreview(data).constData());
+        }
         if (n < 0) {
             return -errno;
         }
@@ -81,6 +113,14 @@ public:
             return -ENODEV;
         }
         const ssize_t n = ::read(m_fd, out.data(), out.size());
+        if (hidDebugEnabled()) {
+            const int err = (n < 0) ? errno : 0;
+            const size_t got = (n > 0) ? static_cast<size_t>(n) : 0;
+            std::fprintf(stderr, "[hid] read %s -> %zd%s%s | %s\n",
+                         m_devPath.toUtf8().constData(), n,
+                         err ? " errno=" : "", err ? std::strerror(err) : "",
+                         hexPreview(out.first(got)).constData());
+        }
         if (n < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 return 0;
@@ -95,6 +135,13 @@ public:
             return -EBADF;
         }
         const int r = ::ioctl(m_fd, HIDIOCSFEATURE(data.size()), const_cast<uint8_t *>(data.data()));
+        if (hidDebugEnabled()) {
+            const int err = (r < 0) ? errno : 0;
+            std::fprintf(stderr, "[hid] SFEATURE %s (%zuB) -> %d%s%s | %s\n",
+                         m_devPath.toUtf8().constData(), data.size(), r,
+                         err ? " errno=" : "", err ? std::strerror(err) : "",
+                         hexPreview(data).constData());
+        }
         if (r < 0) {
             return -errno;
         }
@@ -106,6 +153,18 @@ public:
             return -EBADF;
         }
         const int r = ::ioctl(m_fd, HIDIOCGFEATURE(buf.size()), buf.data());
+        if (hidDebugEnabled()) {
+            const int err = (r < 0) ? errno : 0;
+            const size_t got = (r > 0) ? std::min<size_t>(static_cast<size_t>(r), buf.size()) : 0;
+            // Skip spamming empty 0xFF poll replies from Realtek bridge unless error
+            const bool isEmptyAcbPoll = (got >= 2 && buf[0] == 0x06 && buf[1] == 0xFF);
+            if (!isEmptyAcbPoll) {
+                std::fprintf(stderr, "[hid] GFEATURE %s (%zuB) -> %d%s%s | %s\n",
+                             m_devPath.toUtf8().constData(), buf.size(), r,
+                             err ? " errno=" : "", err ? std::strerror(err) : "",
+                             hexPreview(buf.first(got)).constData());
+            }
+        }
         if (r < 0) {
             return -errno;
         }
@@ -117,6 +176,13 @@ public:
             return -EBADF;
         }
         const int r = ::ioctl(m_fd, HIDIOCSOUTPUT(data.size()), const_cast<uint8_t *>(data.data()));
+        if (hidDebugEnabled()) {
+            const int err = (r < 0) ? errno : 0;
+            std::fprintf(stderr, "[hid] SOUTPUT %s (%zuB) -> %d%s%s | %s\n",
+                         m_devPath.toUtf8().constData(), data.size(), r,
+                         err ? " errno=" : "", err ? std::strerror(err) : "",
+                         hexPreview(data).constData());
+        }
         if (r < 0) {
             return -errno;
         }
@@ -125,6 +191,7 @@ public:
 
 private:
     int m_fd = -1;
+    QString m_devPath;
 };
 
 } // namespace
@@ -167,15 +234,23 @@ std::unique_ptr<IHidHandle> LinuxHidTransport::openNode(const QString &devPath, 
     const QByteArray encoded = QFile::encodeName(devPath);
     const int fd = ::open(encoded.constData(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) {
+        const int err = errno;
+        if (hidDebugEnabled()) {
+            std::fprintf(stderr, "[hid] open %s failed: %s (%d)\n",
+                         devPath.toUtf8().constData(), std::strerror(err), err);
+        }
         if (errnoOut) {
-            *errnoOut = errno;
+            *errnoOut = err;
         }
         return nullptr;
+    }
+    if (hidDebugEnabled()) {
+        std::fprintf(stderr, "[hid] open %s ok (fd=%d)\n", devPath.toUtf8().constData(), fd);
     }
     if (errnoOut) {
         *errnoOut = 0;
     }
-    return std::make_unique<PosixHidHandle>(fd);
+    return std::make_unique<PosixHidHandle>(fd, devPath);
 }
 
 } // namespace bw

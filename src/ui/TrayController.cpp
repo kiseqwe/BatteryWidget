@@ -34,6 +34,13 @@ TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
         m_deviceManager->setMinimalMode(true);
     });
 
+    QAction *refreshAct = m_menu->addAction(QStringLiteral("Оновити зараз"));
+    connect(refreshAct, &QAction::triggered, this, [this]() {
+        if (m_deviceManager) {
+            m_deviceManager->triggerPollNow(true);
+        }
+    });
+
     QAction *addAct = m_menu->addAction(QStringLiteral("Девайси…"));
     connect(addAct, &QAction::triggered, this, &TrayController::addDeviceRequested);
 

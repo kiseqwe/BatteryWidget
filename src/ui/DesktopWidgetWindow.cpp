@@ -423,6 +423,13 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
         }
     }
 
+    QAction *refreshAct = menu->addAction(QStringLiteral("Оновити зараз"));
+    connect(refreshAct, &QAction::triggered, this, [this]() {
+        if (m_deviceManager) {
+            m_deviceManager->triggerPollNow(true);
+        }
+    });
+
     QAction *addAct = menu->addAction(QStringLiteral("Девайси…"));
     connect(addAct, &QAction::triggered, this, &DesktopWidgetWindow::addDeviceRequested);
 

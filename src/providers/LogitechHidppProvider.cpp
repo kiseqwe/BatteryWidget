@@ -6,7 +6,9 @@
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <thread>
 
 namespace bw {
@@ -14,6 +16,11 @@ namespace bw {
 namespace logitech {
 
 namespace {
+
+bool logiDebugEnabled() {
+    const QByteArray v = qgetenv("BW_DEBUG");
+    return !v.isEmpty() && v != "0";
+}
 
 constexpr uint8_t kSwId = 0x0A; // Software ID nibble in HID++ 2.0 requests (distinct from Solaar/kernel)
 
@@ -1011,9 +1018,16 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
     constexpr auto kNormalPollInterval = std::chrono::minutes(15);
     constexpr auto kMaxDeferWhileAudio = std::chrono::minutes(30);
     constexpr auto kRetryInterval = std::chrono::seconds(60);
+    constexpr auto kForceDebounce = std::chrono::seconds(2);
 
     G435Cache &cache = m_g435Cache[logitech::kPidG435Acb];
     const auto now = std::chrono::steady_clock::now();
+
+    if (forceRefresh && cache.hasPolledOnce &&
+        cache.lastReading.has_value() && cache.lastReading->batteryPercent.has_value() &&
+        (now - cache.lastSuccess) < kForceDebounce) {
+        return cache.lastReading;
+    }
 
     if (!forceRefresh && cache.hasPolledOnce) {
         const auto sinceSuccess = now - cache.lastSuccess;
@@ -1038,6 +1052,13 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
     cache.hasPolledOnce = true;
     cache.lastAttempt = now;
 
+    if (logitech::logiDebugEnabled()) {
+        std::fprintf(stderr, "[g435] polling 046d:0acb via %s (force=%d, audioBusy=%d)\n",
+                     node.devPath.toUtf8().constData(),
+                     forceRefresh ? 1 : 0,
+                     logitech::isG435AudioBusy(m_asoundDir) ? 1 : 0);
+    }
+
     auto handle = m_transport->openNode(node.devPath);
     if (!handle) {
         return cache.lastReading;
@@ -1046,12 +1067,18 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
     bool fatalIo = false;
     uint8_t ack = 0;
     if (!logitech::g435AcbBridge(*handle, 0x01, 0x03, {}, ack, fatalIo)) {
+        if (logitech::logiDebugEnabled()) {
+            std::fprintf(stderr, "[g435] enter bootloader failed (fatal=%d)\n", fatalIo ? 1 : 0);
+        }
         if (fatalIo) {
             DeviceReading disc;
             disc.state = DeviceState::Disconnected;
             return disc;
         }
         return cache.lastReading;
+    }
+    if (logitech::logiDebugEnabled()) {
+        std::fprintf(stderr, "[g435] enter bootloader ack=0x%02x\n", ack);
     }
 
     logitech::G435AcbSession session{*handle, 1, true};
@@ -1065,6 +1092,11 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
             return logitech::g435ParseRemoteValue(b, logitech::kG435RemoteGetConnect);
         },
         fatalIo);
+    if (logitech::logiDebugEnabled()) {
+        std::fprintf(stderr, "[g435] connect_status=%s (fatal=%d)\n",
+                     connected.has_value() ? std::to_string(*connected).c_str() : "none",
+                     fatalIo ? 1 : 0);
+    }
     if (fatalIo) {
         DeviceReading disc;
         disc.state = DeviceState::Disconnected;
@@ -1079,8 +1111,15 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
 
     const std::array<uint8_t, 2> battPayload{0x00, 0x31};
     auto rawMv = session.query(logitech::kG435CatOta, 1, battPayload, logitech::g435ParseBatteryRaw, fatalIo);
+    if (logitech::logiDebugEnabled()) {
+        std::fprintf(stderr, "[g435] battery_raw #1=%s\n",
+                     rawMv.has_value() ? std::to_string(*rawMv).c_str() : "none");
+    }
     if (!rawMv.has_value() || !logitech::g435IsBatteryMv(*rawMv)) {
         // Switch dongle to remote mode 1 so OTA GET_BATTERY reaches the headset
+        if (logitech::logiDebugEnabled()) {
+            std::fprintf(stderr, "[g435] setting remote_mode=1 and retrying GET_BATTERY\n");
+        }
         const std::array<uint8_t, 2> modePayload{logitech::kG435RemoteSetMode, 0x01};
         session.query(
             logitech::kG435CatWireless, 2, modePayload,
@@ -1088,6 +1127,10 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
             fatalIo);
         if (!fatalIo) {
             rawMv = session.query(logitech::kG435CatOta, 1, battPayload, logitech::g435ParseBatteryRaw, fatalIo);
+            if (logitech::logiDebugEnabled()) {
+                std::fprintf(stderr, "[g435] battery_raw #2=%s\n",
+                             rawMv.has_value() ? std::to_string(*rawMv).c_str() : "none");
+            }
         }
     }
 
@@ -1096,6 +1139,9 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
         r.state = DeviceState::Active;
         r.voltageMv = static_cast<int>(*rawMv);
         r.batteryPercent = logitech::g435MillivoltsToPercent(*rawMv);
+        if (logitech::logiDebugEnabled()) {
+            std::fprintf(stderr, "[g435] ok: %d%% (%d mV)\n", *r.batteryPercent, *r.voltageMv);
+        }
         cache.lastReading = r;
         cache.lastSuccess = std::chrono::steady_clock::now();
         return r;
