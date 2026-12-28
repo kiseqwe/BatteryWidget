@@ -19,6 +19,14 @@ add_library(battery_core STATIC
     src/core/ProfileRegistry.cpp
     src/providers/CompxProtocol.h
     src/providers/CompxProtocol.cpp
+    src/providers/IDeviceProvider.h
+    src/providers/IHidTransport.h
+    src/providers/LinuxHidTransport.h
+    src/providers/LinuxHidTransport.cpp
+    src/providers/CompxHidProvider.h
+    src/providers/CompxHidProvider.cpp
+    src/providers/HidTemplateProvider.h
+    src/providers/HidTemplateProvider.cpp
 )
 target_include_directories(battery_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(battery_core PUBLIC Qt6::Core)
@@ -37,3 +45,4 @@ endfunction()
 bw_add_test(test_compx_protocol tests/test_compx_protocol.cpp)
 bw_add_test(test_profile_registry tests/test_profile_registry.cpp)
 bw_add_test(test_cycle_tracker tests/test_cycle_tracker.cpp)
+bw_add_test(test_hid_providers tests/test_hid_providers.cpp)
