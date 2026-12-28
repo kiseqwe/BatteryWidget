@@ -83,7 +83,7 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager, QObject *
         m_awaitingFrameSwap = false;
     });
     connect(m_view.get(), &QQuickWindow::sceneGraphInitialized,
-            this, &DesktopWidgetWindow::updateBlurMask, Qt::QueuedConnection);
+            this, [this]() { updateBlurMask(true); }, Qt::QueuedConnection);
 }
 
 DesktopWidgetWindow::~DesktopWidgetWindow() {
@@ -194,8 +194,8 @@ void DesktopWidgetWindow::show() {
 
     applyPositionAndMargins();
     m_view->show();
-    updateBlurMask();
-    QTimer::singleShot(0, this, &DesktopWidgetWindow::updateBlurMask);
+    updateBlurMask(true);
+    QTimer::singleShot(0, this, [this]() { updateBlurMask(true); });
 }
 
 void DesktopWidgetWindow::close() {
@@ -282,12 +282,17 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
     m_view->requestUpdate();
 }
 
-void DesktopWidgetWindow::updateBlurMask() {
+void DesktopWidgetWindow::updateBlurMask(bool force) {
     const int bw = (m_blurWidth > 0) ? std::min(m_blurWidth, m_width) : m_width;
     const int bh = (m_blurHeight > 0) ? std::min(m_blurHeight, m_height) : m_height;
     if (!m_view || bw <= 0 || bh <= 0) {
         return;
     }
+    const QSize targetSize(bw, bh);
+    if (!force && targetSize == m_appliedBlurSize) {
+        return;
+    }
+    m_appliedBlurSize = targetSize;
     QPainterPath path;
     path.addRoundedRect(QRectF(0, 0, bw, bh), 14.0, 14.0);
     const QRegion region(path.toFillPolygon().toPolygon());

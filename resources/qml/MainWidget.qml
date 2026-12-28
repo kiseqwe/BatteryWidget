@@ -28,7 +28,7 @@ Item {
 
     readonly property int targetHeight: {
         if (isEmpty) return 78
-        if (isMinimal) return 94
+        if (isMinimal) return isSingle ? 92 : 94
         return isSingle ? 92 : 104
     }
 
@@ -45,11 +45,11 @@ Item {
     height: surfaceHeight
 
     function syncSurfaceTo(w, h) {
-        surfaceWidth = w
-        surfaceHeight = h
         if (windowController) {
             windowController.updateContentSize(w, h)
         }
+        surfaceWidth = w
+        surfaceHeight = h
     }
 
     function morphToTarget() {
@@ -79,8 +79,8 @@ Item {
         appearAnim.start()
     }
 
-    onTargetWidthChanged: morphToTarget()
-    onTargetHeightChanged: morphToTarget()
+    onTargetWidthChanged: Qt.callLater(morphToTarget)
+    onTargetHeightChanged: Qt.callLater(morphToTarget)
 
     ParallelAnimation {
         id: morphAnim
@@ -160,101 +160,75 @@ Item {
         }
 
         onWidthChanged: {
-            glassCanvas.requestPaint()
             if (root.initialized && windowController) {
                 windowController.updateBlurRect(Math.round(width), Math.round(height))
             }
         }
         onHeightChanged: {
-            glassCanvas.requestPaint()
             if (root.initialized && windowController) {
                 windowController.updateBlurRect(Math.round(width), Math.round(height))
             }
         }
-        onHoverLevelChanged: glassCanvas.requestPaint()
-        onChargingLevelChanged: glassCanvas.requestPaint()
 
-        // Understated KDE Breeze Dark smoked glass: pulls base color from SystemPalette,
-        // lets KWin backdrop blur shine softly through without flashy specular glare.
-        Canvas {
-            id: glassCanvas
+        // Understated KDE Breeze Dark smoked glass rendered with native GPU SceneGraph
+        // Rectangle layers (zero Canvas texture reallocation / zero flicker on Wayland resize).
+        Rectangle {
+            id: glassBody
             anchors.fill: parent
+            radius: root.cardRadius
             antialiasing: true
-            renderStrategy: Canvas.Cooperative
+            color: Qt.rgba(sysPal.window.r, sysPal.window.g, sysPal.window.b, 0.58 + 0.05 * card.hoverLevel)
+            clip: true
 
-            readonly property color baseColor: sysPal.window
-
-            onBaseColorChanged: requestPaint()
-            Component.onCompleted: requestPaint()
-
-            function roundedRectPath(ctx, x, y, w, h, r) {
-                var rr = Math.min(r, w / 2, h / 2)
-                ctx.beginPath()
-                ctx.moveTo(x + rr, y)
-                ctx.arcTo(x + w, y, x + w, y + h, rr)
-                ctx.arcTo(x + w, y + h, x, y + h, rr)
-                ctx.arcTo(x, y + h, x, y, rr)
-                ctx.arcTo(x, y, x + w, y, rr)
-                ctx.closePath()
+            // Whisper-subtle vertical glass depth
+            Rectangle {
+                anchors.fill: parent
+                radius: root.cardRadius
+                antialiasing: true
+                gradient: Gradient {
+                    GradientStop {
+                        position: 0.00
+                        color: Qt.rgba(1, 1, 1, 0.045 + 0.025 * card.hoverLevel)
+                    }
+                    GradientStop {
+                        position: 0.45
+                        color: "transparent"
+                    }
+                    GradientStop {
+                        position: 1.00
+                        color: Qt.rgba(0, 0, 0, 0.10)
+                    }
+                }
             }
 
-            onPaint: {
-                var ctx = getContext("2d")
-                ctx.reset()
-                var w = width
-                var h = height
-                if (w <= 2 || h <= 2) return
-                var r = root.cardRadius
-                var hl = card.hoverLevel
-                var cl = card.chargingLevel
-
-                var br = Math.round(baseColor.r * 255)
-                var bg = Math.round(baseColor.g * 255)
-                var bb = Math.round(baseColor.b * 255)
-
-                // 1. Clipped smoked system-glass body
-                ctx.save()
-                roundedRectPath(ctx, 0.5, 0.5, w - 1, h - 1, r)
-                ctx.clip()
-
-                var fillAlpha = 0.58 + 0.05 * hl
-                ctx.fillStyle = "rgba(" + br + "," + bg + "," + bb + "," + fillAlpha.toFixed(3) + ")"
-                ctx.fillRect(0, 0, w, h)
-
-                // Whisper-subtle vertical glass depth
-                var depthGrad = ctx.createLinearGradient(0, 0, 0, h)
-                depthGrad.addColorStop(0.00, "rgba(255, 255, 255, " + (0.045 + 0.025 * hl).toFixed(3) + ")")
-                depthGrad.addColorStop(0.45, "rgba(255, 255, 255, 0.00)")
-                depthGrad.addColorStop(1.00, "rgba(0, 0, 0, 0.10)")
-                ctx.fillStyle = depthGrad
-                ctx.fillRect(0, 0, w, h)
-
-                // Restrained ambient sage tint behind the ring while charging
-                if (cl > 0.005) {
-                    var glowX = root.isMinimal ? (w * 0.5) : Math.min(42, w * 0.5)
-                    var glowR = Math.max(w * 0.55, 86)
-                    var chargeWash = ctx.createRadialGradient(glowX, h * 0.48, 4, glowX, h * 0.48, glowR)
-                    chargeWash.addColorStop(0.00, "rgba(98, 184, 126, " + (0.095 * cl).toFixed(3) + ")")
-                    chargeWash.addColorStop(0.60, "rgba(98, 184, 126, " + (0.030 * cl).toFixed(3) + ")")
-                    chargeWash.addColorStop(1.00, "rgba(98, 184, 126, 0.00)")
-                    ctx.fillStyle = chargeWash
-                    ctx.fillRect(0, 0, w, h)
+            // Restrained ambient sage tint behind the ring while charging
+            Rectangle {
+                anchors.fill: parent
+                radius: root.cardRadius
+                antialiasing: true
+                opacity: card.chargingLevel
+                visible: opacity > 0.005
+                gradient: Gradient {
+                    orientation: root.isMinimal ? Gradient.Vertical : Gradient.Horizontal
+                    GradientStop { position: 0.00; color: Qt.rgba(98 / 255, 184 / 255, 126 / 255, 0.10) }
+                    GradientStop { position: 0.55; color: Qt.rgba(98 / 255, 184 / 255, 126 / 255, 0.025) }
+                    GradientStop { position: 1.00; color: "transparent" }
                 }
+            }
 
-                ctx.restore()
-
-                // 2. Quiet Breeze-style hairline border (gently brightens on hover / warms slightly on charge)
-                roundedRectPath(ctx, 0.5, 0.5, w - 1.0, h - 1.0, r)
-                var rimGrad = ctx.createLinearGradient(0, 0, 0, h)
-                var rTop = Math.round(255 - 125 * cl)
-                var gTop = Math.round(255 - 41 * cl)
-                var bTop = Math.round(255 - 97 * cl)
-                rimGrad.addColorStop(0.00, "rgba(" + rTop + "," + gTop + "," + bTop + "," + (0.14 + 0.08 * hl + 0.08 * cl).toFixed(3) + ")")
-                rimGrad.addColorStop(0.35, "rgba(255, 255, 255, " + (0.08 + 0.05 * hl).toFixed(3) + ")")
-                rimGrad.addColorStop(1.00, "rgba(255, 255, 255, " + (0.05 + 0.04 * hl).toFixed(3) + ")")
-                ctx.lineWidth = 1.0
-                ctx.strokeStyle = rimGrad
-                ctx.stroke()
+            // Quiet Breeze-style hairline border (gently brightens on hover / warms slightly on charge)
+            Rectangle {
+                anchors.fill: parent
+                radius: root.cardRadius
+                antialiasing: true
+                color: "transparent"
+                border.width: 1
+                border.color: Qt.rgba(
+                    (255 - 125 * card.chargingLevel) / 255,
+                    (255 - 41 * card.chargingLevel) / 255,
+                    (255 - 97 * card.chargingLevel) / 255,
+                    0.11 + 0.06 * card.hoverLevel + 0.07 * card.chargingLevel
+                )
             }
         }
 
@@ -362,7 +336,7 @@ Item {
 
                         DeviceRing {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            ringSize: root.isMinimal ? 52 : 50
+                            ringSize: 50
                             percent: model.batteryPercent
                             hasBattery: model.hasBattery
                             iconName: model.icon

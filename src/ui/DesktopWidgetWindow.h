@@ -38,7 +38,7 @@ signals:
 
 private:
     void applyPositionAndMargins();
-    void updateBlurMask();
+    void updateBlurMask(bool force = false);
     void setupWorkareaProbe();
     void updateWorkareaFromProbe();
     QScreen *resolveTargetScreen() const;
@@ -59,6 +59,7 @@ private:
     int m_height = 92;
     int m_blurWidth = 246;
     int m_blurHeight = 92;
+    QSize m_appliedBlurSize;
     QSize m_workareaSize;
     QString m_screenName;
     bool m_hasSavedPos = false;
