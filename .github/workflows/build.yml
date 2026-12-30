@@ -40,7 +40,7 @@ jobs:
         run: |
           cmake -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_PREFIX_PATH="$env:Qt6_DIR" `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
             -DCMAKE_INSTALL_PREFIX="$PWD/dist/BatteryWidget"
 
       - name: Build
@@ -51,7 +51,7 @@ jobs:
         shell: pwsh
         run: |
           cmake --install build
-          & "$env:Qt6_DIR\bin\windeployqt.exe" `
+          & "$env:QT_ROOT_DIR\bin\windeployqt.exe" `
             --release `
             --no-translations `
             --no-opengl-sw `

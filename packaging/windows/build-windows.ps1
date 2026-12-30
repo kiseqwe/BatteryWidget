@@ -1,6 +1,6 @@
 ﻿#Requires -Version 5.1
 param(
-    [string]$QtDir = $env:Qt6_DIR,
+    [string]$QtDir = $(if ($env:QT_ROOT_DIR) { $env:QT_ROOT_DIR } else { $env:Qt6_DIR }),
     [string]$BuildDir = "build-win",
     [string]$DistDir = "dist\BatteryWidget",
     [switch]$PackageZip,
