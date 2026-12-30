@@ -3,9 +3,18 @@
 #include <QDir>
 #include <QFile>
 #include <QMap>
+#include <QRegularExpression>
 #include <QSet>
 #include <QTextStream>
 #include <algorithm>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <setupapi.h>
+#include <devpropdef.h>
+#include <hidsdi.h>
+#include <vector>
+#endif
 
 namespace bw {
 
@@ -455,6 +464,46 @@ QString UsbWiredProvider::formatVidPid(uint16_t vid, uint16_t pid) {
         .arg(pid, 4, 16, QLatin1Char('0'));
 }
 
+bool UsbWiredProvider::parseWindowsDeviceInstanceVidPid(const QString &instanceId,
+                                                        uint16_t &vidOut,
+                                                        uint16_t &pidOut,
+                                                        bool *isBluetoothOut) {
+    const QString upper = instanceId.trimmed().toUpper();
+    if (isBluetoothOut) {
+        *isBluetoothOut = upper.startsWith(QLatin1String("BTHENUM\\")) ||
+                          upper.startsWith(QLatin1String("BTHLE\\")) ||
+                          upper.startsWith(QLatin1String("BTHLEDEVICE\\")) ||
+                          upper.contains(QLatin1String("00001812-0000-1000-8000-00805F9B34FB"));
+    }
+
+    // Standard USB / USB-HID format: VID_XXXX&PID_YYYY
+    static const QRegularExpression reUsb(QStringLiteral(R"(VID_([0-9A-F]{4})&PID_([0-9A-F]{4}))"));
+    if (const auto m = reUsb.match(upper); m.hasMatch()) {
+        uint16_t v = 0, p = 0;
+        if (parseHex16(m.captured(1), v) && parseHex16(m.captured(2), p)) {
+            vidOut = v;
+            pidOut = p;
+            return true;
+        }
+    }
+
+    // Bluetooth HID / GATT format: VID&02046D_PID&B034 or VID&0002054C_PID&0CE6
+    static const QRegularExpression reBt(QStringLiteral(R"(VID&[0-9A-F]{0,4}([0-9A-F]{4})_PID&([0-9A-F]{4}))"));
+    if (const auto m = reBt.match(upper); m.hasMatch()) {
+        uint16_t v = 0, p = 0;
+        if (parseHex16(m.captured(1), v) && parseHex16(m.captured(2), p)) {
+            vidOut = v;
+            pidOut = p;
+            if (isBluetoothOut) {
+                *isBluetoothOut = true;
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool UsbWiredProvider::isClaimedByProfile(uint16_t vid, uint16_t pid) const {
     for (const DeviceProfile &profile : m_registry.allProfiles()) {
         for (const HidMatchRule &rule : profile.match) {
@@ -468,6 +517,32 @@ bool UsbWiredProvider::isClaimedByProfile(uint16_t vid, uint16_t pid) const {
 
 bool UsbWiredProvider::isUsbDevicePresent(uint16_t vid, uint16_t pid) const {
     QDir root(m_sysfsUsbRoot);
+#ifdef Q_OS_WIN
+    if (!root.exists()) {
+        HDEVINFO devInfo = SetupDiGetClassDevsW(nullptr, L"USB", nullptr,
+                                                DIGCF_ALLCLASSES | DIGCF_PRESENT);
+        if (devInfo == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+        bool found = false;
+        SP_DEVINFO_DATA devData{};
+        devData.cbSize = sizeof(devData);
+        for (DWORD i = 0; SetupDiEnumDeviceInfo(devInfo, i, &devData); ++i) {
+            wchar_t instId[512]{};
+            if (!SetupDiGetDeviceInstanceIdW(devInfo, &devData, instId, 512, nullptr)) {
+                continue;
+            }
+            uint16_t dVid = 0, dPid = 0;
+            if (parseWindowsDeviceInstanceVidPid(QString::fromWCharArray(instId), dVid, dPid) &&
+                dVid == vid && dPid == pid) {
+                found = true;
+                break;
+            }
+        }
+        SetupDiDestroyDeviceInfoList(devInfo);
+        return found;
+    }
+#endif
     if (!root.exists()) {
         return false;
     }
@@ -491,6 +566,32 @@ bool UsbWiredProvider::isUsbDevicePresent(uint16_t vid, uint16_t pid) const {
 
 bool UsbWiredProvider::isHidDevicePresent(uint16_t vid, uint16_t pid) const {
     QDir root(m_sysfsHidrawRoot);
+#ifdef Q_OS_WIN
+    if (!root.exists()) {
+        HDEVINFO devInfo = SetupDiGetClassDevsW(nullptr, L"HID", nullptr,
+                                                DIGCF_ALLCLASSES | DIGCF_PRESENT);
+        if (devInfo == INVALID_HANDLE_VALUE) {
+            return false;
+        }
+        bool found = false;
+        SP_DEVINFO_DATA devData{};
+        devData.cbSize = sizeof(devData);
+        for (DWORD i = 0; SetupDiEnumDeviceInfo(devInfo, i, &devData); ++i) {
+            wchar_t instId[512]{};
+            if (!SetupDiGetDeviceInstanceIdW(devInfo, &devData, instId, 512, nullptr)) {
+                continue;
+            }
+            uint16_t dVid = 0, dPid = 0;
+            if (parseWindowsDeviceInstanceVidPid(QString::fromWCharArray(instId), dVid, dPid) &&
+                dVid == vid && dPid == pid) {
+                found = true;
+                break;
+            }
+        }
+        SetupDiDestroyDeviceInfoList(devInfo);
+        return found;
+    }
+#endif
     if (!root.exists()) {
         return false;
     }
@@ -586,6 +687,244 @@ QList<SystemHardwareDevice> UsbWiredProvider::enumerateAllUsbAndHid() const {
 
     // 1. Scan all non-hub USB devices from /sys/bus/usb/devices
     QDir usbRoot(m_sysfsUsbRoot);
+#ifdef Q_OS_WIN
+    if (!usbRoot.exists() && !QDir(m_sysfsHidrawRoot).exists()) {
+        constexpr DEVPROPKEY kPkeyBusReportedDesc = {
+            {0x540B947E, 0x8B40, 0x45BC, {0xA8, 0xA2, 0x6A, 0x0B, 0x89, 0x4C, 0xBD, 0xA2}}, 4};
+
+        auto readRegStr = [](HDEVINFO di, SP_DEVINFO_DATA *dd, DWORD prop) -> QString {
+            DWORD regType = 0;
+            DWORD req = 0;
+            SetupDiGetDeviceRegistryPropertyW(di, dd, prop, &regType, nullptr, 0, &req);
+            if (req < sizeof(wchar_t)) {
+                return {};
+            }
+            std::vector<BYTE> buf(req, 0);
+            if (!SetupDiGetDeviceRegistryPropertyW(di, dd, prop, &regType, buf.data(), req, nullptr)) {
+                return {};
+            }
+            return QString::fromWCharArray(reinterpret_cast<const wchar_t *>(buf.data())).trimmed();
+        };
+
+        auto readBusReportedDesc = [&](HDEVINFO di, SP_DEVINFO_DATA *dd) -> QString {
+            DEVPROPTYPE ptype = 0;
+            DWORD req = 0;
+            SetupDiGetDevicePropertyW(di, dd, &kPkeyBusReportedDesc, &ptype, nullptr, 0, &req, 0);
+            if (req < sizeof(wchar_t) || ptype != DEVPROP_TYPE_STRING) {
+                return {};
+            }
+            std::vector<BYTE> buf(req, 0);
+            if (!SetupDiGetDevicePropertyW(di, dd, &kPkeyBusReportedDesc, &ptype, buf.data(), req, nullptr, 0)) {
+                return {};
+            }
+            return QString::fromWCharArray(reinterpret_cast<const wchar_t *>(buf.data())).trimmed();
+        };
+
+        auto isGenericWinLabel = [](const QString &s) {
+            const QString lo = s.trimmed().toLower();
+            return lo.isEmpty() ||
+                   lo == QLatin1String("usb input device") ||
+                   lo == QLatin1String("usb composite device") ||
+                   lo == QLatin1String("hid-compliant device") ||
+                   lo == QLatin1String("hid-compliant vendor-defined device") ||
+                   lo == QLatin1String("hid-compliant mouse") ||
+                   lo == QLatin1String("hid-compliant system controller") ||
+                   lo == QLatin1String("hid-compliant consumer control device") ||
+                   lo == QLatin1String("hid keyboard device") ||
+                   lo == QLatin1String("microsoft") ||
+                   lo.startsWith(QLatin1String("(standard "));
+        };
+
+        // 1a. Enumerate present USB devices
+        if (HDEVINFO usbInfo = SetupDiGetClassDevsW(nullptr, L"USB", nullptr,
+                                                    DIGCF_ALLCLASSES | DIGCF_PRESENT);
+            usbInfo != INVALID_HANDLE_VALUE) {
+            SP_DEVINFO_DATA devData{};
+            devData.cbSize = sizeof(devData);
+            for (DWORD i = 0; SetupDiEnumDeviceInfo(usbInfo, i, &devData); ++i) {
+                wchar_t instIdBuf[512]{};
+                if (!SetupDiGetDeviceInstanceIdW(usbInfo, &devData, instIdBuf, 512, nullptr)) {
+                    continue;
+                }
+                uint16_t vid = 0, pid = 0;
+                if (!parseWindowsDeviceInstanceVidPid(QString::fromWCharArray(instIdBuf), vid, pid) ||
+                    (vid == 0 && pid == 0)) {
+                    continue;
+                }
+
+                const QString service = readRegStr(usbInfo, &devData, SPDRP_SERVICE).toLower();
+                const QString desc = readRegStr(usbInfo, &devData, SPDRP_DEVICEDESC);
+                const QString descLower = desc.toLower();
+                if (service == QLatin1String("usbhub") || service == QLatin1String("usbhub3") ||
+                    service == QLatin1String("usbxhci") || service == QLatin1String("usbehci") ||
+                    service == QLatin1String("usbuhci") || service == QLatin1String("usbohci") ||
+                    descLower.contains(QLatin1String("root hub")) ||
+                    descLower.contains(QLatin1String("generic usb hub")) ||
+                    descLower.contains(QLatin1String("superspeed usb hub"))) {
+                    continue;
+                }
+
+                const QString vidPid = formatVidPid(vid, pid);
+                EntryAccum &acc = byVidPid[vidPid];
+                acc.vid = vid;
+                acc.pid = pid;
+                acc.vidPid = vidPid;
+                acc.hasUsb = true;
+
+                const QString busDesc = readBusReportedDesc(usbInfo, &devData);
+                const QString friendly = readRegStr(usbInfo, &devData, SPDRP_FRIENDLYNAME);
+                const QString mfg = readRegStr(usbInfo, &devData, SPDRP_MFG);
+                const QString cls = readRegStr(usbInfo, &devData, SPDRP_CLASS).toLower();
+
+                if (!isGenericWinLabel(mfg) && acc.manufacturer.isEmpty()) {
+                    acc.manufacturer = mfg;
+                }
+                if (!isGenericWinLabel(busDesc) && acc.product.isEmpty()) {
+                    acc.product = busDesc;
+                } else if (!isGenericWinLabel(friendly) && acc.product.isEmpty()) {
+                    acc.product = friendly;
+                } else if (!isGenericWinLabel(desc) && acc.product.isEmpty()) {
+                    acc.product = desc;
+                }
+
+                if (cls == QLatin1String("hidclass")) {
+                    acc.hasHid = true;
+                    if (!acc.ifaceLabels.contains(QStringLiteral("HID"))) {
+                        acc.ifaceLabels.append(QStringLiteral("HID"));
+                    }
+                } else if (cls == QLatin1String("media") || cls == QLatin1String("audioendpoint")) {
+                    acc.hasAudioClass = true;
+                    if (!acc.ifaceLabels.contains(QStringLiteral("Audio"))) {
+                        acc.ifaceLabels.append(QStringLiteral("Audio"));
+                    }
+                } else if (cls == QLatin1String("camera") || cls == QLatin1String("image")) {
+                    acc.hasVideoClass = true;
+                    if (!acc.ifaceLabels.contains(QStringLiteral("Video"))) {
+                        acc.ifaceLabels.append(QStringLiteral("Video"));
+                    }
+                } else if (cls == QLatin1String("keyboard")) {
+                    acc.hasHid = true;
+                    acc.hasKeyboardProto = true;
+                } else if (cls == QLatin1String("mouse")) {
+                    acc.hasHid = true;
+                    acc.hasMouseProto = true;
+                }
+            }
+            SetupDiDestroyDeviceInfoList(usbInfo);
+        }
+
+        // 1b. Enumerate present HID devices (covers USB HID and Bluetooth HID)
+        if (HDEVINFO hidInfo = SetupDiGetClassDevsW(nullptr, L"HID", nullptr,
+                                                    DIGCF_ALLCLASSES | DIGCF_PRESENT);
+            hidInfo != INVALID_HANDLE_VALUE) {
+            SP_DEVINFO_DATA devData{};
+            devData.cbSize = sizeof(devData);
+            for (DWORD i = 0; SetupDiEnumDeviceInfo(hidInfo, i, &devData); ++i) {
+                wchar_t instIdBuf[512]{};
+                if (!SetupDiGetDeviceInstanceIdW(hidInfo, &devData, instIdBuf, 512, nullptr)) {
+                    continue;
+                }
+                const QString instId = QString::fromWCharArray(instIdBuf);
+                uint16_t vid = 0, pid = 0;
+                bool isBt = false;
+                if (!parseWindowsDeviceInstanceVidPid(instId, vid, pid, &isBt) ||
+                    (vid == 0 && pid == 0)) {
+                    continue;
+                }
+
+                const QString vidPid = formatVidPid(vid, pid);
+                EntryAccum &acc = byVidPid[vidPid];
+                acc.vid = vid;
+                acc.pid = pid;
+                acc.vidPid = vidPid;
+                acc.hasHid = true;
+                if (isBt) {
+                    acc.isBluetoothHid = true;
+                }
+
+                const QString cls = readRegStr(hidInfo, &devData, SPDRP_CLASS).toLower();
+                if (cls == QLatin1String("keyboard")) {
+                    acc.hasKeyboardProto = true;
+                } else if (cls == QLatin1String("mouse")) {
+                    acc.hasMouseProto = true;
+                }
+
+                const QString busDesc = readBusReportedDesc(hidInfo, &devData);
+                const QString friendly = readRegStr(hidInfo, &devData, SPDRP_FRIENDLYNAME);
+                const QString desc = readRegStr(hidInfo, &devData, SPDRP_DEVICEDESC);
+                if (!isGenericWinLabel(busDesc) && acc.hidName.isEmpty()) {
+                    acc.hidName = busDesc;
+                } else if (!isGenericWinLabel(friendly) && acc.hidName.isEmpty()) {
+                    acc.hidName = friendly;
+                } else if (!isGenericWinLabel(desc) && acc.hidName.isEmpty()) {
+                    acc.hidName = desc;
+                }
+            }
+            SetupDiDestroyDeviceInfoList(hidInfo);
+        }
+
+        // 1c. Enrich names & HID node labels via HidD_GetProductString
+        GUID hidGuid{};
+        HidD_GetHidGuid(&hidGuid);
+        if (HDEVINFO ifInfo = SetupDiGetClassDevsW(&hidGuid, nullptr, nullptr,
+                                                   DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
+            ifInfo != INVALID_HANDLE_VALUE) {
+            SP_DEVICE_INTERFACE_DATA ifData{};
+            ifData.cbSize = sizeof(ifData);
+            for (DWORD i = 0; SetupDiEnumDeviceInterfaces(ifInfo, nullptr, &hidGuid, i, &ifData); ++i) {
+                DWORD req = 0;
+                SetupDiGetDeviceInterfaceDetailW(ifInfo, &ifData, nullptr, 0, &req, nullptr);
+                if (req == 0) {
+                    continue;
+                }
+                std::vector<BYTE> detailBuf(req, 0);
+                auto *detail = reinterpret_cast<SP_DEVICE_INTERFACE_DETAIL_DATA_W *>(detailBuf.data());
+                detail->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
+                if (!SetupDiGetDeviceInterfaceDetailW(ifInfo, &ifData, detail, req, nullptr, nullptr)) {
+                    continue;
+                }
+                HANDLE h = CreateFileW(detail->DevicePath, 0,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                       nullptr, OPEN_EXISTING, 0, nullptr);
+                if (h == INVALID_HANDLE_VALUE) {
+                    continue;
+                }
+                HIDD_ATTRIBUTES attrs{};
+                attrs.Size = sizeof(attrs);
+                if (HidD_GetAttributes(h, &attrs) && (attrs.VendorID != 0 || attrs.ProductID != 0)) {
+                    const QString vidPid = formatVidPid(attrs.VendorID, attrs.ProductID);
+                    EntryAccum &acc = byVidPid[vidPid];
+                    acc.vid = attrs.VendorID;
+                    acc.pid = attrs.ProductID;
+                    acc.vidPid = vidPid;
+                    acc.hasHid = true;
+
+                    wchar_t prodBuf[256]{};
+                    wchar_t mfgBuf[256]{};
+                    if (HidD_GetProductString(h, prodBuf, sizeof(prodBuf))) {
+                        prodBuf[255] = L'\0';
+                        const QString p = QString::fromWCharArray(prodBuf).trimmed();
+                        if (!isGenericWinLabel(p) && acc.hidName.isEmpty()) {
+                            acc.hidName = p;
+                        }
+                    }
+                    if (HidD_GetManufacturerString(h, mfgBuf, sizeof(mfgBuf))) {
+                        mfgBuf[255] = L'\0';
+                        const QString m = QString::fromWCharArray(mfgBuf).trimmed();
+                        if (!isGenericWinLabel(m) && acc.manufacturer.isEmpty()) {
+                            acc.manufacturer = m;
+                        }
+                    }
+
+                    const QString colTag = QStringLiteral("hid%1").arg(acc.hidNodes.size());
+                    acc.hidNodes.append(colTag);
+                }
+                CloseHandle(h);
+            }
+            SetupDiDestroyDeviceInfoList(ifInfo);
+        }
+    }
+#endif
     if (usbRoot.exists()) {
         const QStringList entries = usbRoot.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const QString &entry : entries) {

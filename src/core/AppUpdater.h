@@ -30,6 +30,8 @@ public:
     bool isRunning() const;
 
     static QString currentCommit();
+    static QString currentVersion();
+    static int compareSemVer(const QString &a, const QString &b);
     static QString repositoryUrl();
     static QString defaultCacheRepoDir();
     static QString resolveInstallPrefix(const QString &appDirPath);
@@ -53,6 +55,8 @@ private:
         ConfigureCmake,
         BuildNinja,
         InstallCmake,
+        WinCheckRelease,
+        WinDownloadExtract,
     };
 
     void setState(State state, const QString &message);
@@ -71,6 +75,8 @@ private:
     bool m_usingCacheRepo = false;
     QString m_installPrefix;
     QString m_targetCommit;
+    QString m_winStagingDir;
+    QString m_winTargetTag;
 };
 
 } // namespace bw

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(BatteryWidget VERSION 1.5.2 LANGUAGES CXX)
+project(BatteryWidget VERSION 1.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,11 +7,15 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_AUTOMOC ON)
 set(CMAKE_AUTORCC ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets DBus Svg OPTIONAL_COMPONENTS Test)
-find_package(LayerShellQt REQUIRED)
-find_package(KF6WindowSystem REQUIRED)
+if(WIN32)
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets Svg OPTIONAL_COMPONENTS Test)
+else()
+    find_package(Qt6 REQUIRED COMPONENTS Core Gui Widgets DBus Svg OPTIONAL_COMPONENTS Test)
+    find_package(LayerShellQt REQUIRED)
+    find_package(KF6WindowSystem REQUIRED)
+endif()
 
-add_library(battery_core STATIC
+set(BW_CORE_SOURCES
     src/core/AppUpdater.h
     src/core/AppUpdater.cpp
     src/core/AutostartManager.h
@@ -39,8 +43,6 @@ add_library(battery_core STATIC
     src/providers/CompxProtocol.cpp
     src/providers/IDeviceProvider.h
     src/providers/IHidTransport.h
-    src/providers/LinuxHidTransport.h
-    src/providers/LinuxHidTransport.cpp
     src/providers/CompxHidProvider.h
     src/providers/CompxHidProvider.cpp
     src/providers/LogitechHidppProvider.h
@@ -67,11 +69,28 @@ add_library(battery_core STATIC
     src/providers/SonyHidProvider.cpp
     src/providers/HidTemplateProvider.h
     src/providers/HidTemplateProvider.cpp
-    src/providers/UPowerProvider.h
-    src/providers/UPowerProvider.cpp
     src/providers/UsbWiredProvider.h
     src/providers/UsbWiredProvider.cpp
 )
+
+if(WIN32)
+    list(APPEND BW_CORE_SOURCES
+        src/providers/WindowsHidTransport.h
+        src/providers/WindowsHidTransport.cpp
+        src/providers/WindowsPowerProvider.h
+        src/providers/WindowsPowerProvider.cpp
+    )
+else()
+    list(APPEND BW_CORE_SOURCES
+        src/providers/LinuxHidTransport.h
+        src/providers/LinuxHidTransport.cpp
+        src/providers/UPowerProvider.h
+        src/providers/UPowerProvider.cpp
+    )
+endif()
+
+add_library(battery_core STATIC ${BW_CORE_SOURCES})
+
 execute_process(
     COMMAND git rev-parse --short HEAD
     WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
@@ -87,10 +106,38 @@ target_include_directories(battery_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(battery_core PRIVATE
     BW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
     BW_GIT_COMMIT="${BW_GIT_COMMIT}"
+    BW_APP_VERSION="${PROJECT_VERSION}"
     BW_REPO_URL="https://github.com/kiseqwe/BatteryWidget.git"
 )
-target_link_libraries(battery_core PUBLIC Qt6::Core Qt6::Gui Qt6::DBus)
-target_compile_options(battery_core PRIVATE -Wall -Wextra -Wpedantic)
+
+if(WIN32)
+    target_compile_definitions(battery_core PUBLIC
+        NOMINMAX
+        WIN32_LEAN_AND_MEAN
+        UNICODE
+        _UNICODE
+    )
+    target_link_libraries(battery_core PUBLIC
+        Qt6::Core
+        Qt6::Gui
+        hid
+        setupapi
+        cfgmgr32
+        advapi32
+        user32
+        shell32
+        ole32
+        dwmapi
+    )
+else()
+    target_link_libraries(battery_core PUBLIC Qt6::Core Qt6::Gui Qt6::DBus)
+endif()
+
+if(MSVC)
+    target_compile_options(battery_core PRIVATE /W4 /utf-8 /Zc:__cplusplus /permissive-)
+else()
+    target_compile_options(battery_core PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests" AND Qt6Test_FOUND)
     enable_testing()
@@ -99,7 +146,11 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests" AND Qt6Test_FOUND)
         add_executable(${name} ${source})
         target_link_libraries(${name} PRIVATE battery_core Qt6::Test)
         target_compile_definitions(${name} PRIVATE BW_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
-        target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic)
+        if(MSVC)
+            target_compile_options(${name} PRIVATE /W4 /utf-8 /Zc:__cplusplus /permissive-)
+        else()
+            target_compile_options(${name} PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
         add_test(NAME ${name} COMMAND ${name})
     endfunction()
 
@@ -114,7 +165,7 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests" AND Qt6Test_FOUND)
     bw_add_test(test_app_updater tests/test_app_updater.cpp)
 endif()
 
-add_executable(battery-widget
+set(BW_APP_SOURCES
     src/main.cpp
     src/ui/DesktopWidgetWindow.h
     src/ui/DesktopWidgetWindow.cpp
@@ -126,42 +177,71 @@ add_executable(battery-widget
     src/ui/AddDeviceDialog.cpp
     resources/resources.qrc
 )
-target_link_libraries(battery-widget PRIVATE
-    battery_core
-    Qt6::Gui
-    Qt6::Widgets
-    Qt6::Svg
-    LayerShellQt::Interface
-    KF6::WindowSystem
-)
-target_compile_options(battery-widget PRIVATE -Wall -Wextra -Wpedantic)
+
+if(WIN32)
+    list(APPEND BW_APP_SOURCES packaging/windows/battery-widget.rc)
+    if(MSVC)
+        list(APPEND BW_APP_SOURCES packaging/windows/battery-widget.manifest)
+    endif()
+    add_executable(battery-widget WIN32 ${BW_APP_SOURCES})
+    target_link_libraries(battery-widget PRIVATE
+        battery_core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Svg
+        user32
+        dwmapi
+        shell32
+    )
+else()
+    add_executable(battery-widget ${BW_APP_SOURCES})
+    target_link_libraries(battery-widget PRIVATE
+        battery_core
+        Qt6::Gui
+        Qt6::Widgets
+        Qt6::Svg
+        LayerShellQt::Interface
+        KF6::WindowSystem
+    )
+endif()
+
+if(MSVC)
+    target_compile_options(battery-widget PRIVATE /W4 /utf-8 /Zc:__cplusplus /permissive-)
+else()
+    target_compile_options(battery-widget PRIVATE -Wall -Wextra -Wpedantic)
+endif()
 
 include(GNUInstallDirs)
-set(BW_DESKTOP_EXEC "${CMAKE_CURRENT_BINARY_DIR}/battery-widget")
-set(BW_DESKTOP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/app/battery-widget-256.png")
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/battery-widget.desktop.in
-    ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.desktop
-    @ONLY
-)
-set(BW_DESKTOP_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/battery-widget")
-set(BW_DESKTOP_ICON "${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/256x256/apps/battery-widget.png")
-configure_file(
-    ${CMAKE_CURRENT_SOURCE_DIR}/packaging/battery-widget.desktop.in
-    ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.install.desktop
-    @ONLY
-)
+if(WIN32)
+    install(TARGETS battery-widget RUNTIME DESTINATION .)
+    install(DIRECTORY profiles/ DESTINATION profiles FILES_MATCHING PATTERN "*.json")
+else()
+    set(BW_DESKTOP_EXEC "${CMAKE_CURRENT_BINARY_DIR}/battery-widget")
+    set(BW_DESKTOP_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/app/battery-widget-256.png")
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/packaging/battery-widget.desktop.in
+        ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.desktop
+        @ONLY
+    )
+    set(BW_DESKTOP_EXEC "${CMAKE_INSTALL_FULL_BINDIR}/battery-widget")
+    set(BW_DESKTOP_ICON "${CMAKE_INSTALL_FULL_DATADIR}/icons/hicolor/256x256/apps/battery-widget.png")
+    configure_file(
+        ${CMAKE_CURRENT_SOURCE_DIR}/packaging/battery-widget.desktop.in
+        ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.install.desktop
+        @ONLY
+    )
 
-install(TARGETS battery-widget RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(DIRECTORY profiles/ DESTINATION ${CMAKE_INSTALL_DATADIR}/battery-widget/profiles FILES_MATCHING PATTERN "*.json")
-foreach(_sz 32 48 64 128 256 512)
-    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/app/battery-widget-${_sz}.png
-            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_sz}x${_sz}/apps
-            RENAME battery-widget.png)
-endforeach()
-install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/app/battery-widget.svg
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
-        RENAME battery-widget.svg)
-install(FILES ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.install.desktop
-        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
-        RENAME battery-widget.desktop)
+    install(TARGETS battery-widget RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(DIRECTORY profiles/ DESTINATION ${CMAKE_INSTALL_DATADIR}/battery-widget/profiles FILES_MATCHING PATTERN "*.json")
+    foreach(_sz 32 48 64 128 256 512)
+        install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/app/battery-widget-${_sz}.png
+                DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/${_sz}x${_sz}/apps
+                RENAME battery-widget.png)
+    endforeach()
+    install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/resources/icons/app/battery-widget.svg
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps
+            RENAME battery-widget.svg)
+    install(FILES ${CMAKE_CURRENT_BINARY_DIR}/battery-widget.install.desktop
+            DESTINATION ${CMAKE_INSTALL_DATADIR}/applications
+            RENAME battery-widget.desktop)
+endif()

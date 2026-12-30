@@ -41,6 +41,8 @@ QFont makeUiFont(int pixelSize, QFont::Weight weight = QFont::Normal) {
     f.setFamilies({
         QStringLiteral("JetBrainsMono Nerd Font"),
         QStringLiteral("JetBrains Mono"),
+        QStringLiteral("Cascadia Mono"),
+        QStringLiteral("Consolas"),
         QStringLiteral("monospace"),
     });
     f.setPixelSize(pixelSize);

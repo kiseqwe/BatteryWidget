@@ -8,12 +8,17 @@
 #include <QGraphicsOpacityEffect>
 #include <QLabel>
 #include <QObject>
+#include <QPoint>
 #include <QPropertyAnimation>
 #include <QSize>
 #include <QString>
 #include <QWidget>
 #include <QWindow>
 #include <memory>
+
+#ifdef Q_OS_WIN
+class QAbstractNativeEventFilter;
+#endif
 
 namespace bw {
 
@@ -80,6 +85,11 @@ private:
     bool m_awaitingFrameSwap = false;
     bool m_tooltipHiding = false;
     QElapsedTimer m_dragThrottle;
+#ifdef Q_OS_WIN
+    std::unique_ptr<QAbstractNativeEventFilter> m_winEventFilter;
+    QPoint m_dragStartGlobalPos;
+    QPoint m_dragStartGlobalCardPos;
+#endif
 };
 
 } // namespace bw

@@ -4,8 +4,14 @@
 #include "core/UserProfileStore.h"
 #include "core/WebHubLauncher.h"
 
+#ifdef Q_OS_WIN
+#include <QAbstractNativeEventFilter>
+#include <functional>
+#include <windows.h>
+#else
 #include <KWindowEffects>
 #include <LayerShellQt/Window>
+#endif
 
 #include <QActionGroup>
 #include <QApplication>
@@ -22,6 +28,53 @@
 #include <cmath>
 
 namespace bw {
+
+#ifdef Q_OS_WIN
+namespace {
+
+class WinDesktopPinFilter : public QAbstractNativeEventFilter {
+public:
+    WinDesktopPinFilter(HWND targetHwnd, std::function<void()> onWorkareaChanged)
+        : m_targetHwnd(targetHwnd), m_onWorkareaChanged(std::move(onWorkareaChanged)) {}
+
+    void setTargetHwnd(HWND hwnd) { m_targetHwnd = hwnd; }
+
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *result) override {
+        if (eventType != QByteArrayLiteral("windows_generic_MSG") || !message) {
+            return false;
+        }
+        const auto *msg = static_cast<const MSG *>(message);
+        if (m_targetHwnd && msg->hwnd == m_targetHwnd) {
+            if (msg->message == WM_WINDOWPOSCHANGING) {
+                auto *wp = reinterpret_cast<WINDOWPOS *>(msg->lParam);
+                if (wp && !(wp->flags & SWP_NOZORDER)) {
+                    wp->hwndInsertAfter = HWND_BOTTOM;
+                }
+                return false;
+            }
+            if (msg->message == WM_MOUSEACTIVATE) {
+                if (result) {
+                    *result = MA_NOACTIVATE;
+                }
+                return true;
+            }
+        }
+        if (msg->message == WM_DISPLAYCHANGE ||
+            (msg->message == WM_SETTINGCHANGE && msg->wParam == SPI_SETWORKAREA)) {
+            if (m_onWorkareaChanged) {
+                m_onWorkareaChanged();
+            }
+        }
+        return false;
+    }
+
+private:
+    HWND m_targetHwnd = nullptr;
+    std::function<void()> m_onWorkareaChanged;
+};
+
+} // namespace
+#endif
 
 DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
                                          ThemeEngine *themeEngine,
@@ -85,8 +138,14 @@ void DesktopWidgetWindow::ensureTooltipCreated() {
         return;
     }
     m_tooltipContainer = std::make_unique<QWidget>();
+#ifdef Q_OS_WIN
+    m_tooltipContainer->setWindowFlags(
+        Qt::Tool | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint |
+        Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
+#else
     m_tooltipContainer->setWindowFlags(
         Qt::Window | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput);
+#endif
     m_tooltipContainer->setAttribute(Qt::WA_TranslucentBackground, true);
     m_tooltipContainer->setAttribute(Qt::WA_ShowWithoutActivating, true);
 
@@ -142,7 +201,7 @@ void DesktopWidgetWindow::applyTooltipTheme() {
                 "  border-radius: 12px;"
                 "  color: %8;"
                 "  padding: 9px 13px;"
-                "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", monospace;"
+                "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", \"Cascadia Mono\", \"Consolas\", monospace;"
                 "  font-size: 11px;"
                 "}")
                 .arg(topHi, botCol)
@@ -157,7 +216,7 @@ void DesktopWidgetWindow::applyTooltipTheme() {
                 "  border-radius: 10px;"
                 "  color: %9;"
                 "  padding: 9px 12px;"
-                "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", monospace;"
+                "  font-family: \"JetBrainsMono Nerd Font\", \"JetBrains Mono\", \"Cascadia Mono\", \"Consolas\", monospace;"
                 "  font-size: 11px;"
                 "}")
                 .arg(bg.red()).arg(bg.green()).arg(bg.blue()).arg(bgAlpha)
@@ -198,6 +257,9 @@ QSize DesktopWidgetWindow::targetWorkareaSize() const {
 }
 
 void DesktopWidgetWindow::setupWorkareaProbe() {
+#ifdef Q_OS_WIN
+    return;
+#else
     if (m_workareaProbe) {
         return;
     }
@@ -225,6 +287,7 @@ void DesktopWidgetWindow::setupWorkareaProbe() {
     connect(m_workareaProbe.get(), &QWindow::heightChanged,
             this, &DesktopWidgetWindow::updateWorkareaFromProbe);
     m_workareaProbe->show();
+#endif
 }
 
 void DesktopWidgetWindow::updateWorkareaFromProbe() {
@@ -252,6 +315,25 @@ void DesktopWidgetWindow::show() {
     m_view->setMaximumSize(QSize(m_surfaceWidth, m_surfaceHeight));
 
     if (!m_layerConfigured) {
+#ifdef Q_OS_WIN
+        m_view->setFlags(Qt::FramelessWindowHint | Qt::Tool | Qt::WindowDoesNotAcceptFocus);
+        const HWND hwnd = reinterpret_cast<HWND>(m_view->winId());
+        if (hwnd) {
+            LONG_PTR exStyle = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            exStyle |= WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            exStyle &= ~WS_EX_APPWINDOW;
+            SetWindowLongPtrW(hwnd, GWL_EXSTYLE, exStyle);
+
+            m_winEventFilter = std::make_unique<WinDesktopPinFilter>(hwnd, [this]() {
+                QMetaObject::invokeMethod(this, [this]() {
+                    applyPositionAndMargins();
+                }, Qt::QueuedConnection);
+            });
+            if (auto *app = QCoreApplication::instance()) {
+                app->installNativeEventFilter(m_winEventFilter.get());
+            }
+        }
+#else
         if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
             layerWin->setLayer(LayerShellQt::Window::LayerBottom);
             layerWin->setAnchors(LayerShellQt::Window::Anchors(
@@ -265,11 +347,18 @@ void DesktopWidgetWindow::show() {
                 layerWin->setScreen(s);
             }
         }
+#endif
         m_layerConfigured = true;
     }
 
     applyPositionAndMargins();
     m_view->show();
+#ifdef Q_OS_WIN
+    if (const HWND hwnd = reinterpret_cast<HWND>(m_view->winId())) {
+        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+#endif
     m_view->startAppearAnimation();
     updateBlurAndInputMask(true);
     QTimer::singleShot(0, this, [this]() { updateBlurAndInputMask(true); });
@@ -278,6 +367,14 @@ void DesktopWidgetWindow::show() {
 
 void DesktopWidgetWindow::close() {
     hideHoverTooltip();
+#ifdef Q_OS_WIN
+    if (m_winEventFilter) {
+        if (auto *app = QCoreApplication::instance()) {
+            app->removeNativeEventFilter(m_winEventFilter.get());
+        }
+        m_winEventFilter.reset();
+    }
+#endif
     if (m_workareaProbe) {
         m_workareaProbe->close();
     }
@@ -294,12 +391,40 @@ void DesktopWidgetWindow::beginDrag(double, double) {
     m_isDragging = true;
     m_awaitingFrameSwap = false;
     m_dragThrottle.restart();
+#ifdef Q_OS_WIN
+    const QScreen *scr = resolveTargetScreen();
+    const QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+    m_dragStartGlobalPos = QCursor::pos();
+    m_dragStartGlobalCardPos = avail.topLeft() + QPoint(m_x, m_y);
+#endif
 }
 
 void DesktopWidgetWindow::dragBy(double dx, double dy) {
     if (m_deviceManager && m_deviceManager->lockPosition()) {
         return;
     }
+#ifdef Q_OS_WIN
+    Q_UNUSED(dx);
+    Q_UNUSED(dy);
+    const QPoint globalCard = m_dragStartGlobalCardPos + (QCursor::pos() - m_dragStartGlobalPos);
+    const int cw = std::clamp(m_cardWidth, 1, m_surfaceWidth);
+    const int ch = std::clamp(m_cardHeight, 1, m_surfaceHeight);
+    QScreen *scr = QGuiApplication::screenAt(globalCard + QPoint(cw / 2, ch / 2));
+    if (!scr) {
+        scr = resolveTargetScreen();
+    }
+    if (scr && scr->name() != m_screenName) {
+        m_screenName = scr->name();
+        if (m_themeEngine) {
+            m_themeEngine->setScreenName(m_screenName);
+        }
+    }
+    const QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+    m_x = globalCard.x() - avail.x();
+    m_y = globalCard.y() - avail.y();
+    m_hasSavedPos = true;
+    applyPositionAndMargins();
+#else
     // Wait until KWin presents the previous setMargins commit (via compositorFramePresented)
     // so stale pre-move 1K-4K Hz pointer events can never double-count and oscillate the window.
     const QScreen *scr = resolveTargetScreen();
@@ -326,6 +451,7 @@ void DesktopWidgetWindow::dragBy(double dx, double dy) {
         // Clamped at workarea boundary — no surface move occurred
         m_awaitingFrameSwap = false;
     }
+#endif
 }
 
 void DesktopWidgetWindow::endDrag() {
@@ -352,9 +478,11 @@ void DesktopWidgetWindow::updateSurfaceSize(int w, int h) {
     m_view->setMinimumSize(QSize(m_surfaceWidth, m_surfaceHeight));
     m_view->setMaximumSize(QSize(m_surfaceWidth, m_surfaceHeight));
     m_view->resize(m_surfaceWidth, m_surfaceHeight);
+#ifndef Q_OS_WIN
     if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
         layerWin->setDesiredSize(QSize(m_surfaceWidth, m_surfaceHeight));
     }
+#endif
     applyPositionAndMargins();
     updateBlurAndInputMask(true);
 }
@@ -393,23 +521,25 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
     m_cardOffsetX = newOffX;
     m_cardOffsetY = newOffY;
 
+    const QScreen *scr = resolveTargetScreen();
+    const QRect scrGeom = scr ? scr->geometry() : QRect(0, 0, 1920, 1080);
+    const QRect avail = scr ? scr->availableGeometry() : scrGeom;
+
+#ifdef Q_OS_WIN
+    m_view->setPosition(avail.x() + surfX, avail.y() + surfY);
+#else
     if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
         layerWin->setMargins(QMargins(surfX, surfY, 0, 0));
     }
+#endif
     if (offsetChanged) {
         m_view->setCardOffset(m_cardOffsetX, m_cardOffsetY);
         updateBlurAndInputMask();
     }
 
     // Feed exact screen-space card rect to WidgetCanvasWindow for 1:1 optical wallpaper refraction
-    const QScreen *scr = resolveTargetScreen();
-    const QRect scrGeom = scr ? scr->geometry() : QRect(0, 0, 1920, 1080);
-    QPoint panelOffset(0, 0);
-    if (scr) {
-        const QRect avail = scr->availableGeometry();
-        panelOffset = QPoint(std::max(0, avail.x() - scrGeom.x()),
+    const QPoint panelOffset(std::max(0, avail.x() - scrGeom.x()),
                              std::max(0, avail.y() - scrGeom.y()));
-    }
     const QRect screenCardRect(m_x + panelOffset.x(), m_y + panelOffset.y(), cw, ch);
     m_view->setScreenBackdropGeometry(screenCardRect, scrGeom.size());
 }
@@ -428,6 +558,7 @@ void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {
 
     m_view->setMask(QRegion(cardRect));
 
+#ifndef Q_OS_WIN
     const bool isLiquid = !m_themeEngine || m_themeEngine->isLiquidGlass();
     const bool hasNativeRefraction =
         isLiquid && m_themeEngine && m_themeEngine->refraction() > 0.01 &&
@@ -445,6 +576,7 @@ void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {
         const QRegion region(path.toFillPolygon().toPolygon());
         KWindowEffects::enableBlurBehind(m_view.get(), true, region);
     }
+#endif
 }
 
 void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX, double localY) {
@@ -576,12 +708,17 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
     QAction *manageProfAct = profilesMenu->addAction(QStringLiteral("Керувати профілями…"));
     connect(manageProfAct, &QAction::triggered, this, &DesktopWidgetWindow::profilesRequested);
 
+#ifdef Q_OS_WIN
+    const QPoint localPt(static_cast<int>(std::lround(localX)), static_cast<int>(std::lround(localY)));
+    menu->popup(m_view->mapToGlobal(localPt));
+#else
     menu->winId();
     if (QWindow *menuWin = menu->windowHandle()) {
         menuWin->setTransientParent(m_view.get());
     }
     const QPoint localPt(static_cast<int>(std::lround(localX)), static_cast<int>(std::lround(localY)));
     menu->popup(m_view->mapToGlobal(localPt));
+#endif
 }
 
 void DesktopWidgetWindow::showHoverTooltip(int index, double, double localY) {
@@ -676,6 +813,11 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double localY) {
         }
     }
 
+#ifdef Q_OS_WIN
+    const QScreen *scr = resolveTargetScreen();
+    const QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+    m_tooltipContainer->move(avail.x() + tipX, avail.y() + tipY);
+#else
     if (QWindow *tw = m_tooltipContainer->windowHandle()) {
         if (auto *layerTip = LayerShellQt::Window::get(tw)) {
             layerTip->setLayer(LayerShellQt::Window::LayerOverlay);
@@ -694,6 +836,7 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double localY) {
         tipPath.addRoundedRect(QRectF(0, 0, tipW, tipH), 10.0, 10.0);
         KWindowEffects::enableBlurBehind(tw, true, QRegion(tipPath.toFillPolygon().toPolygon()));
     }
+#endif
 
     m_tooltipHiding = false;
     m_tooltipFadeAnim->stop();

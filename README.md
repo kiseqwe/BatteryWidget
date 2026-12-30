@@ -1,6 +1,6 @@
 # BatteryWidget
 
-Нативний настільний віджет заряду та периферійних девайсів для **Linux / KDE Plasma 6 (Wayland)**, написаний на **C++20 + Qt6 (`QPainter` / `QRasterWindow`) + `LayerShellQt` + `KF6WindowSystem`**.
+Нативний настільний віджет заряду та периферійних девайсів для **Linux (KDE Plasma 6 / Wayland)** та **Windows 10 / 11**, написаний на **C++20 + Qt6 (`QPainter` / `QRasterWindow`)**.
 
 ## Можливості
 
@@ -20,7 +20,7 @@
     - **WLmouse та Lamzu Aurora (`aurora_hid`):** Beast X / Beast X Mini Pro (`36a7:*`) та Lamzu Aurora (`373e:*`, `37b0:*`) — заряд (`%`) і статус зарядки + швидкий перехід у веб-хаб.
     - **Keychron та Lemokey (`keychron_hid`):** 2.4GHz Link-приймачі (`3434:d030`, `362d:d030`) та бездротові клавіатури/миші (Feature Reports `0x51`/`0x52`/`0x54`) — заряд (`%`), статус зарядки, визначення сну + хаби `launcher.keychron.com` / `launcher.lemokey.com`.
     - **Akko та MonsGeek (`rongyuan_hid`):** 2.4GHz RongYuan-приймачі та клавіатури (`3151:*`, протокол `0xF7` → `0x05`) — заряд (`%`), статус зарядки + хаби `app.monsgeek.com` / `en.akkogear.com`.
-  - Стандартні **Bluetooth / UPower** пристрої (миші, клавіатури Keychron/Akko/Aula/Royal Kludge/Epomaker/Cidoo/Leobog/MelGeek/Lofree/Angry Miao/Qwertykeys/Wuque, TWS/BT-ЦАП Moondrop/FiiO/KZ/CCA, геймпади, ноутбуки) — автоматично через D-Bus `UPower`.
+  - Стандартні **Bluetooth / UPower / Windows** пристрої (миші, клавіатури Keychron/Akko/Aula/Royal Kludge/Epomaker/Cidoo/Leobog/MelGeek/Lofree/Angry Miao/Qwertykeys/Wuque, TWS/BT-ЦАП Moondrop/FiiO/KZ/CCA, геймпади, ноутбуки) — автоматично через D-Bus `UPower` на Linux та `GetSystemPowerStatus` + Windows PnP Bluetooth Battery (`DEVPKEY_Bluetooth_Battery`) на Windows 10/11.
   - Довільні HID-девайси через JSON-профілі у `~/.config/battery-widget/profiles/` без перекомпіляції.
 - **Провідні USB / HID / Audio девайси та веб-хаби:**
   - Автоматичний список усіх підключених USB, HID та аудіо-пристроїв (клавіатури Keychron, Lemokey, Akko, MonsGeek, Aula, Royal Kludge, Epomaker, Cidoo, Xinmeng, Leobog, KBDFans, Qwertykeys, Wuque Studio, Meletrix, Owlab, Graystudio, Angry Miao, MelGeek, Lofree, DrunkDeer, Everglide, Irok, Madlions; USB-мікрофони Fifine, Maono, Boya, Comica; USB-ЦАП та DSP-навушники FiiO, Moondrop, Truthear, 7Hz, Simgot, Kiwi Ears, Dunu, Aful) із автовизначенням іконок та офіційних WebHID/VIA/PEQ-хабів.
@@ -44,10 +44,32 @@
   - Кільце з відсотком заряду всередині, кольорова індикація рівня й зарядки та вибір режиму (**Стандартна іконка**, **Найменший заряд**, **Обраний девайс**) у налаштуваннях і меню трею.
 - **Профілі конфігурації та автоперемикання (вкладка «Профілі» та меню віджета/трею):**
   - Збереження поточного набору девайсів разом із режимом (`Детальний` / `Мінімалізм`), макетом, масштабом, темою й градієнтом під власною назвою (наприклад «Дім», «Робота», «Ігровий»).
-  - **Автоперемикання профілів** за підключеними **USB/HID-девайсами** (`VID:PID`) та **моніторами** (режими `АБО` / `І`, профіль за замовчуванням `fallback`, захист ручного вибору та коротке сповіщення в треї; реалізовано через `QScreen` + Linux `netlink` без фонового опитування).
+  - **Автоперемикання профілів** за підключеними **USB/HID-девайсами** (`VID:PID`) та **моніторами** (режими `АБО` / `І`, профіль за замовчуванням `fallback`, захист ручного вибору та коротке сповіщення в треї; реалізовано через `QScreen` + Linux `netlink` / Windows `WM_DEVICECHANGE` без фонового опитування).
   - Перегляд збережених девайсів прямо на картці профілю, швидке застосування в 1 клік, оновлення та видалення з підтвердженням.
-- **Нативна інтеграція в KDE Wayland:**
-  - Закріплений на шпалерах позаду вікон (`LayerBottom`), перетягується мишею без заїзду під панель завдань, зберігає позицію, керується із системного трею та ПКМ.
+- **Нативна інтеграція в робочий стіл (KDE Wayland та Windows 10 / 11):**
+  - Закріплений на шпалерах позаду вікон (`LayerBottom` на Wayland / `HWND_BOTTOM` + `WS_EX_TOOLWINDOW` на Windows), перетягується мишею (включно з перенесенням між моніторами на Windows) без заїзду під панель завдань, зберігає позицію, керується із системного трею та ПКМ.
+  - На Windows 10/11 підтримується автосинхронізація зі світлою/темною темою Windows, акцентом DWM, живим заломленням шпалер (`SPI_GETDESKWALLPAPER` / `TranscodedWallpaper`), автозапуском (`HKCU\...\Run`) і перевіркою оновлень із GitHub Releases.
+
+---
+
+## Встановлення на Windows 10 / 11
+
+### Варіант 1 — Готова збірка (рекомендовано)
+
+Завантажте `BatteryWidget-Windows-x64-Setup.exe` (інсталятор) або `BatteryWidget-Windows-x64.zip` (портативна версія) зі сторінки **[GitHub Releases](https://github.com/kiseqwe/BatteryWidget/releases)** або з артефактів останньої збірки у вкладці **Actions**.
+
+- **Драйвери / `udev` не потрібні:** HID-пристрої працюють одразу після запуску (якщо фірмове ПЗ на кшталт G HUB / Synapse ексклюзивно блокує пристрій, закрийте його або перевірте діагностику через `battery-widget.exe --once --debug`).
+- Конфігурація зберігається у `%LOCALAPPDATA%\battery-widget\` (не зачіпається при оновленні).
+
+### Варіант 2 — Локальна збірка з вихідного коду (MSVC + Qt6)
+
+Встановіть **Visual Studio 2022** (Desktop development with C++), **CMake**, **Ninja** та **Qt 6.8+ (`msvc2022_64` + `QtSvg`)**, відкрийте *x64 Native Tools Command Prompt* або PowerShell із середовищем MSVC і запустіть:
+
+```powershell
+.\packaging\windows\build-windows.ps1 -QtDir "C:\Qt\6.8.3\msvc2022_64" -PackageZip
+```
+
+Додатково можна передати `-BuildInstaller` (якщо встановлено **Inno Setup 6**), щоб зібрати `BatteryWidget-Windows-x64-Setup.exe`.
 
 ---
 

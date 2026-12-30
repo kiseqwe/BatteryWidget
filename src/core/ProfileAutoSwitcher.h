@@ -5,10 +5,18 @@
 
 #include <QObject>
 #include <QSet>
+#ifndef Q_OS_WIN
 #include <QSocketNotifier>
+#endif
 #include <QString>
 #include <QTimer>
+#include <memory>
 #include <optional>
+
+#ifdef Q_OS_WIN
+class QAbstractNativeEventFilter;
+class QWindow;
+#endif
 
 namespace bw {
 
@@ -55,7 +63,9 @@ signals:
 private slots:
     void scheduleEvaluate();
     void onDebounceTimeout();
+#ifndef Q_OS_WIN
     void onNetlinkActivated();
+#endif
 
 private:
     void setupNetlinkMonitor();
@@ -65,8 +75,15 @@ private:
     UserProfileStore m_store;
     QTimer m_debounceTimer;
     QTimer m_fallbackPollTimer;
+#ifdef Q_OS_WIN
+    std::unique_ptr<QWindow> m_winNotifyWindow;
+    std::unique_ptr<QAbstractNativeEventFilter> m_winEventFilter;
+    void *m_winUsbNotify = nullptr;
+    void *m_winHidNotify = nullptr;
+#else
     int m_netlinkFd = -1;
     QSocketNotifier *m_netlinkNotifier = nullptr;
+#endif
     bool m_running = false;
     bool m_manualOverride = false;
     EnvironmentSnapshot m_overrideEnv;

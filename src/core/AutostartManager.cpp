@@ -7,6 +7,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStandardPaths>
 
 namespace bw {
@@ -31,17 +32,37 @@ QString resolveDefaultIconPath() {
     return QStringLiteral("battery-widget");
 }
 
+#ifdef Q_OS_WIN
+constexpr auto kWinRunRegPath = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr auto kWinRunValueName = "BatteryWidget";
+
+bool isWindowsRegistryPath(const QString &path) {
+    return path.startsWith(QLatin1String("HKCU\\"), Qt::CaseInsensitive) ||
+           path.startsWith(QLatin1String("HKEY_CURRENT_USER\\"), Qt::CaseInsensitive);
+}
+#endif
+
 } // namespace
 
 QString AutostartManager::autostartFilePath() {
+#ifdef Q_OS_WIN
+    return QStringLiteral("HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\BatteryWidget");
+#else
     QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     if (cfgDir.isEmpty()) {
         cfgDir = QDir::homePath() + QStringLiteral("/.config");
     }
     return cfgDir + QStringLiteral("/autostart/battery-widget.desktop");
+#endif
 }
 
 bool AutostartManager::isEnabled(const QString &filePath) {
+#ifdef Q_OS_WIN
+    if (isWindowsRegistryPath(filePath)) {
+        const QSettings reg(QLatin1String(kWinRunRegPath), QSettings::NativeFormat);
+        return !reg.value(QLatin1String(kWinRunValueName)).toString().trimmed().isEmpty();
+    }
+#endif
     QFile f(filePath);
     if (!f.exists() || !f.open(QIODevice::ReadOnly | QIODevice::Text)) {
         return false;
@@ -73,6 +94,20 @@ bool AutostartManager::setEnabled(bool enabled,
                                   const QString &execPath,
                                   const QString &iconPath,
                                   const QString &filePath) {
+#ifdef Q_OS_WIN
+    if (isWindowsRegistryPath(filePath)) {
+        QSettings reg(QLatin1String(kWinRunRegPath), QSettings::NativeFormat);
+        if (enabled) {
+            const QString resolvedExec = execPath.isEmpty() ? resolveDefaultExecPath() : execPath;
+            reg.setValue(QLatin1String(kWinRunValueName),
+                         QStringLiteral("\"%1\"").arg(QDir::toNativeSeparators(resolvedExec)));
+        } else {
+            reg.remove(QLatin1String(kWinRunValueName));
+        }
+        reg.sync();
+        return reg.status() == QSettings::NoError;
+    }
+#endif
     const QFileInfo fi(filePath);
     if (!QDir().mkpath(fi.absolutePath())) {
         return false;

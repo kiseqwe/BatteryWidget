@@ -2304,6 +2304,8 @@ void AddDeviceDialog::populateAvailable() {
         item.defaultHubUrl = dev.defaultHubUrl;
         if (dev.provider == QLatin1String("upower")) {
             item.badgeText = QStringLiteral("Bluetooth / UPower");
+        } else if (dev.provider == QLatin1String("win_power")) {
+            item.badgeText = QStringLiteral("Bluetooth / Windows");
         } else if (dev.provider == QLatin1String("logitech_hidpp")) {
             item.badgeText = dev.sourceId.startsWith(QLatin1String("g435:"))
                                  ? QStringLiteral("Logitech G435")
@@ -2470,8 +2472,13 @@ void AddDeviceDialog::populateAvailable() {
             topRow->addWidget(createPill(QStringLiteral("Додано"), QStringLiteral("positive"), card),
                               0, Qt::AlignVCenter);
         } else if (item.permissionDenied) {
+#ifdef Q_OS_WIN
+            topRow->addWidget(createPill(QStringLiteral("Немає доступу"), QStringLiteral("warning"), card),
+                              0, Qt::AlignVCenter);
+#else
             topRow->addWidget(createPill(QStringLiteral("Потрібен udev"), QStringLiteral("warning"), card),
                               0, Qt::AlignVCenter);
+#endif
         } else {
             auto *addBtn = new QPushButton(
                 isConfiguring ? QStringLiteral("Скасувати") : QStringLiteral("Додати"), card);
@@ -2489,8 +2496,12 @@ void AddDeviceDialog::populateAvailable() {
 
         if (item.permissionDenied && !item.permissionHint.isEmpty()) {
             auto *warn = new QLabel(
+#ifdef Q_OS_WIN
+                item.permissionHint,
+#else
                 QStringLiteral("Немає прав доступу до /dev/hidraw. Додайте udev-правило:\n%1")
                     .arg(item.permissionHint),
+#endif
                 card);
             warn->setObjectName(QStringLiteral("warnText"));
             warn->setWordWrap(true);
@@ -3156,8 +3167,13 @@ void AddDeviceDialog::syncAppearanceControls() {
                         QStringLiteral("Шпалери не знайдено — використано системну тему (%1)").arg(modeText.toLower()));
                 }
             } else if (cfg.themeMode == QLatin1String("system")) {
+#ifdef Q_OS_WIN
+                m_themeStatusLabel->setText(
+                    QStringLiteral("Автоматично підлаштовується під Windows · зараз: %1").arg(modeText.toLower()));
+#else
                 m_themeStatusLabel->setText(
                     QStringLiteral("Автоматично підлаштовується під KDE · зараз: %1").arg(modeText.toLower()));
+#endif
             } else {
                 m_themeStatusLabel->setText(
                     QStringLiteral("Зафіксовано: %1 тема (незалежно від системи й шпалер)").arg(modeText.toLower()));
@@ -3172,9 +3188,15 @@ void AddDeviceDialog::syncAppearanceControls() {
             m_wallpaperSwatch1->setStyleSheet(dotStyle.arg(c1.name(QColor::HexRgb)));
             m_wallpaperSwatch2->setStyleSheet(dotStyle.arg(c2.name(QColor::HexRgb)));
             if (isSys) {
+#ifdef Q_OS_WIN
+                m_wallpaperMetaLabel->setText(
+                    QStringLiteral("Системний акцент Windows: %1 → %2")
+                        .arg(c1.name(QColor::HexRgb).toUpper(), c2.name(QColor::HexRgb).toUpper()));
+#else
                 m_wallpaperMetaLabel->setText(
                     QStringLiteral("Системний акцент KDE: %1 → %2")
                         .arg(c1.name(QColor::HexRgb).toUpper(), c2.name(QColor::HexRgb).toUpper()));
+#endif
             } else if (m_themeEngine->hasWallpaper()) {
                 m_wallpaperMetaLabel->setText(
                     QStringLiteral("Із шпалер (%1): %2 → %3")

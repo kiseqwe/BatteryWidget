@@ -27,6 +27,10 @@ public:
 
     static bool parseVidPid(const QString &sourceId, uint16_t &vidOut, uint16_t &pidOut);
     static QString formatVidPid(uint16_t vid, uint16_t pid);
+    static bool parseWindowsDeviceInstanceVidPid(const QString &instanceId,
+                                                 uint16_t &vidOut,
+                                                 uint16_t &pidOut,
+                                                 bool *isBluetoothOut = nullptr);
 
 private:
     bool isClaimedByProfile(uint16_t vid, uint16_t pid) const;

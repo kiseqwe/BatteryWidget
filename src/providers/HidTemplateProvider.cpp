@@ -78,9 +78,7 @@ QList<MatchedTemplateNode> findMatchingNodes(const DeviceProfile &profile, const
 }
 
 QString formatUdevHint(uint16_t vid, uint16_t pid) {
-    return QStringLiteral("SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"%1\", ATTRS{idProduct}==\"%2\", MODE=\"0666\"")
-        .arg(vid, 4, 16, QLatin1Char('0'))
-        .arg(pid, 4, 16, QLatin1Char('0'));
+    return IHidTransport::formatUdevHint(vid, pid);
 }
 
 bool isFatalIoErrno(int err) {

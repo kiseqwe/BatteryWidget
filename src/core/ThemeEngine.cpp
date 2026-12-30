@@ -8,6 +8,7 @@
 #include <QPalette>
 #include <QRegularExpression>
 #include <QScreen>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QStyleHints>
 #include <QTextStream>
@@ -15,6 +16,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#ifdef Q_OS_WIN
+#include <QAbstractNativeEventFilter>
+#include <functional>
+#include <windows.h>
+#endif
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
@@ -98,6 +104,44 @@ QString resolveWallpaperFile(const QString &rawValue) {
     return {};
 }
 
+#ifdef Q_OS_WIN
+class WinThemeChangeFilter : public QAbstractNativeEventFilter {
+public:
+    explicit WinThemeChangeFilter(std::function<void()> onChanged)
+        : m_onChanged(std::move(onChanged)) {}
+
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *) override {
+        if (eventType != QByteArrayLiteral("windows_generic_MSG") || !message) {
+            return false;
+        }
+        const auto *msg = static_cast<const MSG *>(message);
+        if (msg->message == WM_DWMCOLORIZATIONCOLORCHANGED) {
+            if (m_onChanged) {
+                m_onChanged();
+            }
+            return false;
+        }
+        if (msg->message == WM_SETTINGCHANGE) {
+            bool relevant = (msg->wParam == SPI_SETDESKWALLPAPER);
+            if (!relevant && msg->lParam) {
+                const QString area = QString::fromWCharArray(reinterpret_cast<const wchar_t *>(msg->lParam));
+                if (area.compare(QLatin1String("ImmersiveColorSet"), Qt::CaseInsensitive) == 0 ||
+                    area.compare(QLatin1String("WindowsThemeElement"), Qt::CaseInsensitive) == 0) {
+                    relevant = true;
+                }
+            }
+            if (relevant && m_onChanged) {
+                m_onChanged();
+            }
+        }
+        return false;
+    }
+
+private:
+    std::function<void()> m_onChanged;
+};
+#endif
+
 } // namespace
 
 ThemeEngine::ThemeEngine(QObject *parent) : QObject(parent) {
@@ -120,8 +164,28 @@ ThemeEngine::ThemeEngine(QObject *parent) : QObject(parent) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, &ThemeEngine::refreshFromEnvironment);
     }
 
+#ifdef Q_OS_WIN
+    if (auto *app = QCoreApplication::instance()) {
+        m_winThemeFilter = std::make_unique<WinThemeChangeFilter>([this]() {
+            m_reloadDebounce.start();
+        });
+        app->installNativeEventFilter(m_winThemeFilter.get());
+    }
+#endif
+
     setupConfigWatcher();
     refreshFromEnvironment();
+}
+
+ThemeEngine::~ThemeEngine() {
+#ifdef Q_OS_WIN
+    if (m_winThemeFilter) {
+        if (auto *app = QCoreApplication::instance()) {
+            app->removeNativeEventFilter(m_winThemeFilter.get());
+        }
+        m_winThemeFilter.reset();
+    }
+#endif
 }
 
 QList<GradientPresetInfo> ThemeEngine::presets() {
@@ -189,6 +253,15 @@ void ThemeEngine::setScreenName(const QString &screenName) {
 }
 
 void ThemeEngine::setupConfigWatcher() {
+#ifdef Q_OS_WIN
+    const QString appData = qEnvironmentVariable("APPDATA");
+    if (!appData.isEmpty()) {
+        const QString themesDir = appData + QStringLiteral("\\Microsoft\\Windows\\Themes");
+        if (QDir(themesDir).exists() && !m_watcher.directories().contains(themesDir)) {
+            m_watcher.addPath(themesDir);
+        }
+    }
+#else
     const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     if (cfgDir.isEmpty()) {
         return;
@@ -201,6 +274,7 @@ void ThemeEngine::setupConfigWatcher() {
     if (QFileInfo::exists(plasmaApplets)) {
         m_watcher.addPath(plasmaApplets);
     }
+#endif
 }
 
 void ThemeEngine::refreshFromEnvironment() {
@@ -254,6 +328,36 @@ void ThemeEngine::readSystemTheme() {
     QColor accent = pal.color(QPalette::Highlight);
     QColor customAccent;
 
+#ifdef Q_OS_WIN
+    {
+        const QSettings personalize(
+            QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            QSettings::NativeFormat);
+        if (personalize.contains(QStringLiteral("AppsUseLightTheme"))) {
+            m_systemIsLight = personalize.value(QStringLiteral("AppsUseLightTheme")).toInt() != 0;
+        } else if (personalize.contains(QStringLiteral("SystemUsesLightTheme"))) {
+            m_systemIsLight = personalize.value(QStringLiteral("SystemUsesLightTheme")).toInt() != 0;
+        }
+        m_systemWindowColor = m_systemIsLight ? QColor(0xf3, 0xf5, 0xf8) : QColor(0x1f, 0x22, 0x26);
+        m_systemTextColor = m_systemIsLight ? QColor(0x1b, 0x20, 0x27) : QColor(0xfc, 0xfc, 0xfc);
+
+        const QSettings dwm(
+            QStringLiteral("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\DWM"),
+            QSettings::NativeFormat);
+        if (dwm.contains(QStringLiteral("AccentColor"))) {
+            // Windows DWM AccentColor is stored as ABGR DWORD
+            const quint32 abgr = dwm.value(QStringLiteral("AccentColor")).toUInt();
+            customAccent = QColor(static_cast<int>(abgr & 0xFFu),
+                                  static_cast<int>((abgr >> 8) & 0xFFu),
+                                  static_cast<int>((abgr >> 16) & 0xFFu));
+        } else if (dwm.contains(QStringLiteral("ColorizationColor"))) {
+            const quint32 argb = dwm.value(QStringLiteral("ColorizationColor")).toUInt();
+            customAccent = QColor(static_cast<int>((argb >> 16) & 0xFFu),
+                                  static_cast<int>((argb >> 8) & 0xFFu),
+                                  static_cast<int>(argb & 0xFFu));
+        }
+    }
+#else
     // Parse KDE kdeglobals for authoritative Window/Foreground/AccentColor values
     const QString kdeGlobals =
         QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/kdeglobals");
@@ -305,6 +409,7 @@ void ThemeEngine::readSystemTheme() {
             }
         }
     }
+#endif
 
     const QColor chosenAccent = customAccent.isValid() ? customAccent : accent;
     m_systemAccent1 = normalizeAccentForSurface(chosenAccent, m_systemIsLight);
@@ -447,10 +552,59 @@ QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath
     return anyDesktop;
 }
 
+int ThemeEngine::mapWindowsWallpaperStyle(const QString &wallpaperStyle,
+                                          const QString &tileWallpaper) {
+    const QString style = wallpaperStyle.trimmed();
+    const bool tiled = (tileWallpaper.trimmed() == QLatin1String("1"));
+    if (style == QLatin1String("10") || style == QLatin1String("22")) {
+        return 2; // Fill / Span -> KeepAspectRatioByExpanding
+    }
+    if (style == QLatin1String("6")) {
+        return 1; // Fit -> KeepAspectRatio
+    }
+    if (style == QLatin1String("2")) {
+        return 0; // Stretch -> IgnoreAspectRatio
+    }
+    if (style == QLatin1String("0")) {
+        return tiled ? 3 : 6; // Tile (3) vs Center (6)
+    }
+    return 2;
+}
+
 QString ThemeEngine::detectWallpaperPath(int *outFillMode) const {
     if (outFillMode) {
         *outFillMode = 2;
     }
+#ifdef Q_OS_WIN
+    {
+        const QSettings desktopCfg(
+            QStringLiteral("HKEY_CURRENT_USER\\Control Panel\\Desktop"),
+            QSettings::NativeFormat);
+        if (outFillMode) {
+            *outFillMode = mapWindowsWallpaperStyle(
+                desktopCfg.value(QStringLiteral("WallpaperStyle"), QStringLiteral("10")).toString(),
+                desktopCfg.value(QStringLiteral("TileWallpaper"), QStringLiteral("0")).toString());
+        }
+
+        wchar_t wpBuf[MAX_PATH * 2]{};
+        if (SystemParametersInfoW(SPI_GETDESKWALLPAPER, static_cast<UINT>(std::size(wpBuf)), wpBuf, 0)) {
+            const QString wpPath = QString::fromWCharArray(wpBuf).trimmed();
+            if (!wpPath.isEmpty() && QFileInfo::exists(wpPath)) {
+                return wpPath;
+            }
+        }
+
+        // Fallback: Windows cached TranscodedWallpaper (covers Spotlight, Slideshow, deleted source)
+        const QString appData = qEnvironmentVariable("APPDATA");
+        if (!appData.isEmpty()) {
+            const QString transcoded = appData + QStringLiteral("\\Microsoft\\Windows\\Themes\\TranscodedWallpaper");
+            if (QFileInfo::exists(transcoded)) {
+                return transcoded;
+            }
+        }
+        return {};
+    }
+#else
     const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
     if (cfgDir.isEmpty()) {
         return {};
@@ -493,6 +647,7 @@ QString ThemeEngine::detectWallpaperPath(int *outFillMode) const {
     }
 
     return {};
+#endif
 }
 
 WallpaperPalette ThemeEngine::extractWallpaperPalette(const QImage &image) {

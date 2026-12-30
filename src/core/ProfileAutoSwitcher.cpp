@@ -1,5 +1,7 @@
 #include "core/ProfileAutoSwitcher.h"
 
+#include "providers/UsbWiredProvider.h"
+
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
@@ -7,9 +9,18 @@
 #include <QScreen>
 
 #include <cstring>
+#ifdef Q_OS_WIN
+#include <QAbstractNativeEventFilter>
+#include <QWindow>
+#include <functional>
+#include <windows.h>
+#include <dbt.h>
+#include <setupapi.h>
+#else
 #include <linux/netlink.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#endif
 
 namespace bw {
 
@@ -22,6 +33,56 @@ QString readTrimmedSmallFile(const QString &path) {
     }
     return QString::fromUtf8(f.read(64)).trimmed();
 }
+
+#ifdef Q_OS_WIN
+class WinDeviceChangeFilter : public QAbstractNativeEventFilter {
+public:
+    explicit WinDeviceChangeFilter(std::function<void()> onChanged)
+        : m_onChanged(std::move(onChanged)) {}
+
+    bool nativeEventFilter(const QByteArray &eventType, void *message, qintptr *) override {
+        if (eventType != QByteArrayLiteral("windows_generic_MSG") || !message) {
+            return false;
+        }
+        const auto *msg = static_cast<const MSG *>(message);
+        if (msg->message == WM_DEVICECHANGE) {
+            if (msg->wParam == DBT_DEVICEARRIVAL ||
+                msg->wParam == DBT_DEVICEREMOVECOMPLETE ||
+                msg->wParam == DBT_DEVNODES_CHANGED) {
+                if (m_onChanged) {
+                    m_onChanged();
+                }
+            }
+        }
+        return false;
+    }
+
+private:
+    std::function<void()> m_onChanged;
+};
+
+void collectWindowsVidPids(const wchar_t *enumerator, QSet<QString> &out) {
+    HDEVINFO devInfo = SetupDiGetClassDevsW(nullptr, enumerator, nullptr,
+                                            DIGCF_ALLCLASSES | DIGCF_PRESENT);
+    if (devInfo == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    SP_DEVINFO_DATA devData{};
+    devData.cbSize = sizeof(devData);
+    for (DWORD i = 0; SetupDiEnumDeviceInfo(devInfo, i, &devData); ++i) {
+        wchar_t instId[512]{};
+        if (!SetupDiGetDeviceInstanceIdW(devInfo, &devData, instId, 512, nullptr)) {
+            continue;
+        }
+        uint16_t vid = 0, pid = 0;
+        if (UsbWiredProvider::parseWindowsDeviceInstanceVidPid(QString::fromWCharArray(instId), vid, pid) &&
+            (vid != 0 || pid != 0)) {
+            out.insert(UsbWiredProvider::formatVidPid(vid, pid));
+        }
+    }
+    SetupDiDestroyDeviceInfoList(devInfo);
+}
+#endif
 
 } // namespace
 
@@ -150,8 +211,18 @@ EnvironmentSnapshot ProfileAutoSwitcher::captureEnvironment(const QString &sysfs
         }
     }
 
-    // 2. Connected USB devices (/sys/bus/usb/devices/*/idVendor + idProduct)
     QDir usbDir(sysfsUsbRoot);
+    QDir hidDir(sysfsHidrawRoot);
+
+#ifdef Q_OS_WIN
+    if (!usbDir.exists() && !hidDir.exists()) {
+        collectWindowsVidPids(L"USB", env.usbVidPids);
+        collectWindowsVidPids(L"HID", env.usbVidPids);
+        return env;
+    }
+#endif
+
+    // 2. Connected USB devices (/sys/bus/usb/devices/*/idVendor + idProduct)
     if (usbDir.exists()) {
         const QStringList entries = usbDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
         for (const QString &entry : entries) {
@@ -168,7 +239,6 @@ EnvironmentSnapshot ProfileAutoSwitcher::captureEnvironment(const QString &sysfs
     }
 
     // 3. Connected HID devices (captures Bluetooth HID VID:PID too)
-    QDir hidDir(sysfsHidrawRoot);
     if (hidDir.exists()) {
         static const QRegularExpression hidIdRe(
             QStringLiteral("HID_ID=[0-9A-Fa-f]{4}:([0-9A-Fa-f]{8}):([0-9A-Fa-f]{8})"));
@@ -284,6 +354,50 @@ ProfileMatchDecision ProfileAutoSwitcher::evaluate(const QList<UserConfigProfile
 void ProfileAutoSwitcher::setupNetlinkMonitor() {
     teardownNetlinkMonitor();
 
+#ifdef Q_OS_WIN
+    auto *app = QCoreApplication::instance();
+    if (!qobject_cast<QGuiApplication *>(app)) {
+        m_fallbackPollTimer.start();
+        return;
+    }
+
+    m_winNotifyWindow = std::make_unique<QWindow>();
+    m_winNotifyWindow->setFlags(Qt::Tool | Qt::FramelessWindowHint);
+    const HWND hwnd = reinterpret_cast<HWND>(m_winNotifyWindow->winId());
+    if (!hwnd) {
+        m_winNotifyWindow.reset();
+        m_fallbackPollTimer.start();
+        return;
+    }
+
+    constexpr GUID kGuidUsbDevice = {
+        0xA5DCBF10, 0x6530, 0x11D2, {0x90, 0x1F, 0x00, 0xC0, 0x4F, 0xB9, 0x51, 0xED}};
+    constexpr GUID kGuidHidDevice = {
+        0x4D1E55B2, 0xF16F, 0x11CF, {0x88, 0xCB, 0x00, 0x11, 0x11, 0x00, 0x00, 0x30}};
+
+    DEV_BROADCAST_DEVICEINTERFACE_W usbFilter{};
+    usbFilter.dbcc_size = sizeof(usbFilter);
+    usbFilter.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+    usbFilter.dbcc_classguid = kGuidUsbDevice;
+    m_winUsbNotify = RegisterDeviceNotificationW(hwnd, &usbFilter, DEVICE_NOTIFY_WINDOW_HANDLE);
+
+    DEV_BROADCAST_DEVICEINTERFACE_W hidFilter{};
+    hidFilter.dbcc_size = sizeof(hidFilter);
+    hidFilter.dbcc_devicetype = DBT_DEVTYP_DEVICEINTERFACE;
+    hidFilter.dbcc_classguid = kGuidHidDevice;
+    m_winHidNotify = RegisterDeviceNotificationW(hwnd, &hidFilter, DEVICE_NOTIFY_WINDOW_HANDLE);
+
+    if (!m_winUsbNotify && !m_winHidNotify) {
+        m_winNotifyWindow.reset();
+        m_fallbackPollTimer.start();
+        return;
+    }
+
+    m_winEventFilter = std::make_unique<WinDeviceChangeFilter>([this]() {
+        scheduleEvaluate();
+    });
+    app->installNativeEventFilter(m_winEventFilter.get());
+#else
     const int fd = ::socket(AF_NETLINK, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, NETLINK_KOBJECT_UEVENT);
     if (fd < 0) {
         m_fallbackPollTimer.start();
@@ -304,9 +418,27 @@ void ProfileAutoSwitcher::setupNetlinkMonitor() {
     m_netlinkFd = fd;
     m_netlinkNotifier = new QSocketNotifier(m_netlinkFd, QSocketNotifier::Read, this);
     connect(m_netlinkNotifier, &QSocketNotifier::activated, this, &ProfileAutoSwitcher::onNetlinkActivated);
+#endif
 }
 
 void ProfileAutoSwitcher::teardownNetlinkMonitor() {
+#ifdef Q_OS_WIN
+    if (m_winEventFilter) {
+        if (auto *app = QCoreApplication::instance()) {
+            app->removeNativeEventFilter(m_winEventFilter.get());
+        }
+        m_winEventFilter.reset();
+    }
+    if (m_winUsbNotify) {
+        UnregisterDeviceNotification(static_cast<HDEVNOTIFY>(m_winUsbNotify));
+        m_winUsbNotify = nullptr;
+    }
+    if (m_winHidNotify) {
+        UnregisterDeviceNotification(static_cast<HDEVNOTIFY>(m_winHidNotify));
+        m_winHidNotify = nullptr;
+    }
+    m_winNotifyWindow.reset();
+#else
     if (m_netlinkNotifier) {
         m_netlinkNotifier->setEnabled(false);
         m_netlinkNotifier->deleteLater();
@@ -316,8 +448,10 @@ void ProfileAutoSwitcher::teardownNetlinkMonitor() {
         ::close(m_netlinkFd);
         m_netlinkFd = -1;
     }
+#endif
 }
 
+#ifndef Q_OS_WIN
 void ProfileAutoSwitcher::onNetlinkActivated() {
     if (m_netlinkFd < 0) {
         return;
@@ -356,5 +490,6 @@ void ProfileAutoSwitcher::onNetlinkActivated() {
         scheduleEvaluate();
     }
 }
+#endif
 
 } // namespace bw

@@ -1,12 +1,93 @@
 #include "core/WebHubLauncher.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QProcess>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QUrl>
 
 namespace bw {
 
+namespace {
+
+#ifdef Q_OS_WIN
+QString findWindowsChromiumBinary(const QString &exeName) {
+    if (const QString inPath = QStandardPaths::findExecutable(exeName); !inPath.isEmpty()) {
+        return inPath;
+    }
+
+    // 1. Windows Registry App Paths (Chrome, Edge, Brave, Vivaldi, Opera register here)
+    const QStringList regRoots = {
+        QStringLiteral("HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") + exeName,
+        QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") + exeName,
+        QStringLiteral("HKEY_LOCAL_MACHINE\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths\\") + exeName,
+    };
+    for (const QString &root : regRoots) {
+        const QSettings reg(root, QSettings::NativeFormat);
+        QString val = reg.value(QStringLiteral(".")).toString().trimmed();
+        if (val.startsWith(QLatin1Char('"')) && val.endsWith(QLatin1Char('"')) && val.size() >= 2) {
+            val = val.mid(1, val.size() - 2);
+        }
+        if (!val.isEmpty() && QFileInfo::exists(val)) {
+            return val;
+        }
+    }
+
+    // 2. Standard per-machine and per-user install directories
+    QStringList roots;
+    for (const char *envKey : {"PROGRAMFILES", "PROGRAMFILES(X86)", "LOCALAPPDATA"}) {
+        const QString dir = qEnvironmentVariable(envKey);
+        if (!dir.isEmpty() && !roots.contains(dir)) {
+            roots.append(dir);
+        }
+    }
+
+    QStringList relSubpaths;
+    const QString lower = exeName.toLower();
+    if (lower == QLatin1String("chrome.exe")) {
+        relSubpaths << QStringLiteral("Google/Chrome/Application/chrome.exe");
+    } else if (lower == QLatin1String("msedge.exe")) {
+        relSubpaths << QStringLiteral("Microsoft/Edge/Application/msedge.exe");
+    } else if (lower == QLatin1String("brave.exe")) {
+        relSubpaths << QStringLiteral("BraveSoftware/Brave-Browser/Application/brave.exe");
+    } else if (lower == QLatin1String("vivaldi.exe")) {
+        relSubpaths << QStringLiteral("Vivaldi/Application/vivaldi.exe");
+    } else if (lower == QLatin1String("opera.exe")) {
+        relSubpaths << QStringLiteral("Programs/Opera/opera.exe")
+                    << QStringLiteral("Opera/opera.exe");
+    } else if (lower == QLatin1String("chromium.exe")) {
+        relSubpaths << QStringLiteral("Chromium/Application/chrome.exe");
+    } else if (lower == QLatin1String("thorium.exe")) {
+        relSubpaths << QStringLiteral("Thorium/Application/thorium.exe");
+    }
+
+    for (const QString &base : roots) {
+        for (const QString &rel : relSubpaths) {
+            const QString candidate = QDir(base).filePath(rel);
+            if (QFileInfo::exists(candidate)) {
+                return candidate;
+            }
+        }
+    }
+    return {};
+}
+#endif
+
+} // namespace
+
 QStringList WebHubLauncher::defaultChromiumCandidates() {
+#ifdef Q_OS_WIN
+    return {
+        QStringLiteral("chrome.exe"),
+        QStringLiteral("msedge.exe"),
+        QStringLiteral("brave.exe"),
+        QStringLiteral("vivaldi.exe"),
+        QStringLiteral("opera.exe"),
+        QStringLiteral("chromium.exe"),
+        QStringLiteral("thorium.exe"),
+    };
+#else
     return {
         QStringLiteral("google-chrome-stable"),
         QStringLiteral("google-chrome"),
@@ -21,6 +102,7 @@ QStringList WebHubLauncher::defaultChromiumCandidates() {
         QStringLiteral("thorium-browser"),
         QStringLiteral("opera"),
     };
+#endif
 }
 
 QString WebHubLauncher::normalizeHubUrl(const QString &raw) {
@@ -75,7 +157,13 @@ QString WebHubLauncher::findChromiumBinary(const QStringList &candidates,
                                            const BinaryFinder &finder) {
     const BinaryFinder effectiveFinder = finder
         ? finder
-        : [](const QString &name) { return QStandardPaths::findExecutable(name); };
+        : [](const QString &name) {
+#ifdef Q_OS_WIN
+              return findWindowsChromiumBinary(name);
+#else
+              return QStandardPaths::findExecutable(name);
+#endif
+          };
 
     for (const QString &candidate : candidates) {
         const QString found = effectiveFinder(candidate);

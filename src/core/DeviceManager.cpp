@@ -1,13 +1,16 @@
 #include "core/DeviceManager.h"
 
 #include "core/WebHubLauncher.h"
+#ifndef Q_OS_WIN
 #include "providers/UPowerProvider.h"
+#endif
 #include "providers/UsbWiredProvider.h"
 
 #include <QLocale>
 #include <QMetaObject>
 #include <QMutex>
 #include <QMutexLocker>
+#include <algorithm>
 #include <atomic>
 
 namespace bw {
@@ -335,6 +338,7 @@ void DeviceManager::initialize() {
         emit anyChargingChanged();
     }
 
+#ifndef Q_OS_WIN
     // Wire event-driven UPower signals if present and do one-shot initial read for tracked UPower devices
     for (const auto &prov : m_providers) {
         if (auto *up = dynamic_cast<UPowerProvider *>(prov.get())) {
@@ -348,6 +352,7 @@ void DeviceManager::initialize() {
             pollUPowerOnce(dc);
         }
     }
+#endif
 
     // Start background worker thread for HID polling and async discovery
     m_worker = new PollWorker(m_providers);

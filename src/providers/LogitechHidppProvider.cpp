@@ -11,6 +11,12 @@
 #include <string>
 #include <thread>
 
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <audiopolicy.h>
+#include <mmdeviceapi.h>
+#endif
+
 namespace bw {
 
 namespace logitech {
@@ -564,6 +570,91 @@ int g435MillivoltsToPercent(uint16_t mv) {
 }
 
 bool isG435AudioBusy(const QString &asoundDir) {
+#ifdef Q_OS_WIN
+    if (asoundDir == QLatin1String("/proc/asound") && !QDir(asoundDir).exists()) {
+        // Check active WASAPI audio sessions on any Logitech G435 endpoint so ACB polling
+        // never interrupts active playback or voice calls on Windows.
+        constexpr GUID kClsidMMDeviceEnumerator = {
+            0xBCDE0395, 0xE52F, 0x467C, {0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E}};
+        constexpr GUID kIidIMMDeviceEnumerator = {
+            0xA95664D2, 0x9614, 0x4F35, {0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6}};
+        constexpr GUID kIidIAudioSessionManager2 = {
+            0x77AA99A0, 0x1BD6, 0x484F, {0x8B, 0xC7, 0x2C, 0x65, 0x4C, 0x9A, 0x9B, 0x6F}};
+        constexpr PROPERTYKEY kPkeyFriendlyName = {
+            {0xA45C254E, 0xDF1C, 0x4EFD, {0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0}}, 14};
+
+        const HRESULT hrInit = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+        const bool shouldUninit = (hrInit == S_OK || hrInit == S_FALSE);
+        bool busy = false;
+
+        IMMDeviceEnumerator *enumerator = nullptr;
+        if (SUCCEEDED(CoCreateInstance(kClsidMMDeviceEnumerator, nullptr, CLSCTX_ALL,
+                                       kIidIMMDeviceEnumerator,
+                                       reinterpret_cast<void **>(&enumerator))) &&
+            enumerator) {
+            IMMDeviceCollection *collection = nullptr;
+            if (SUCCEEDED(enumerator->EnumAudioEndpoints(eAll, DEVICE_STATE_ACTIVE, &collection)) &&
+                collection) {
+                UINT count = 0;
+                collection->GetCount(&count);
+                for (UINT i = 0; i < count && !busy; ++i) {
+                    IMMDevice *dev = nullptr;
+                    if (FAILED(collection->Item(i, &dev)) || !dev) {
+                        continue;
+                    }
+                    bool isG435 = false;
+                    IPropertyStore *props = nullptr;
+                    if (SUCCEEDED(dev->OpenPropertyStore(STGM_READ, &props)) && props) {
+                        PROPVARIANT pv;
+                        PropVariantInit(&pv);
+                        if (SUCCEEDED(props->GetValue(kPkeyFriendlyName, &pv)) &&
+                            pv.vt == VT_LPWSTR && pv.pwszVal) {
+                            const QString fname = QString::fromWCharArray(pv.pwszVal);
+                            isG435 = fname.contains(QLatin1String("G435"), Qt::CaseInsensitive);
+                        }
+                        PropVariantClear(&pv);
+                        props->Release();
+                    }
+                    if (isG435) {
+                        IAudioSessionManager2 *mgr = nullptr;
+                        if (SUCCEEDED(dev->Activate(kIidIAudioSessionManager2, CLSCTX_ALL,
+                                                    nullptr, reinterpret_cast<void **>(&mgr))) &&
+                            mgr) {
+                            IAudioSessionEnumerator *sessions = nullptr;
+                            if (SUCCEEDED(mgr->GetSessionEnumerator(&sessions)) && sessions) {
+                                int scount = 0;
+                                sessions->GetCount(&scount);
+                                for (int s = 0; s < scount; ++s) {
+                                    IAudioSessionControl *ctrl = nullptr;
+                                    if (SUCCEEDED(sessions->GetSession(s, &ctrl)) && ctrl) {
+                                        AudioSessionState state = AudioSessionStateInactive;
+                                        if (SUCCEEDED(ctrl->GetState(&state)) &&
+                                            state == AudioSessionStateActive) {
+                                            busy = true;
+                                        }
+                                        ctrl->Release();
+                                        if (busy) {
+                                            break;
+                                        }
+                                    }
+                                }
+                                sessions->Release();
+                            }
+                            mgr->Release();
+                        }
+                    }
+                    dev->Release();
+                }
+                collection->Release();
+            }
+            enumerator->Release();
+        }
+        if (shouldUninit) {
+            CoUninitialize();
+        }
+        return busy;
+    }
+#endif
     QDir root(asoundDir);
     if (!root.exists()) {
         return false;

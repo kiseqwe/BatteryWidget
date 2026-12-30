@@ -9,6 +9,11 @@
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <memory>
+
+#ifdef Q_OS_WIN
+class QAbstractNativeEventFilter;
+#endif
 
 namespace bw {
 
@@ -61,6 +66,7 @@ class ThemeEngine : public QObject {
 
 public:
     explicit ThemeEngine(QObject *parent = nullptr);
+    ~ThemeEngine() override;
 
     void setAppearance(const AppearanceConfig &cfg);
     AppearanceConfig appearance() const { return m_appearance; }
@@ -115,6 +121,8 @@ public:
     static QString parsePlasmaWallpaperFromConfig(const QString &appletsrcPath,
                                                   int screenIndex = -1,
                                                   int *outFillMode = nullptr);
+    static int mapWindowsWallpaperStyle(const QString &wallpaperStyle,
+                                        const QString &tileWallpaper);
 
 signals:
     void themeChanged();
@@ -132,6 +140,9 @@ private:
 
     QFileSystemWatcher m_watcher;
     QTimer m_reloadDebounce;
+#ifdef Q_OS_WIN
+    std::unique_ptr<QAbstractNativeEventFilter> m_winThemeFilter;
+#endif
 
     // System probe state
     bool m_systemIsLight = false;

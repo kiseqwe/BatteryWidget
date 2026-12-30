@@ -12,13 +12,18 @@
 #include "providers/HidTemplateProvider.h"
 #include "providers/HyperXHidProvider.h"
 #include "providers/KeychronHidProvider.h"
+#ifdef Q_OS_WIN
+#include "providers/WindowsHidTransport.h"
+#include "providers/WindowsPowerProvider.h"
+#else
 #include "providers/LinuxHidTransport.h"
+#include "providers/UPowerProvider.h"
+#endif
 #include "providers/LogitechHidppProvider.h"
 #include "providers/RazerHidProvider.h"
 #include "providers/RongyuanHidProvider.h"
 #include "providers/SonyHidProvider.h"
 #include "providers/SteelSeriesHidProvider.h"
-#include "providers/UPowerProvider.h"
 #include "providers/UsbWiredProvider.h"
 #include "ui/AddDeviceDialog.h"
 #include "ui/DesktopWidgetWindow.h"
@@ -31,24 +36,74 @@
 #include <QFont>
 #include <QIcon>
 #include <QPointer>
+#ifndef Q_OS_WIN
 #include <QSocketNotifier>
+#endif
 #include <QTimer>
 
 #include <csignal>
 #include <cstdio>
 #include <cstring>
-#include <fcntl.h>
 #include <memory>
+#include <vector>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#else
+#include <fcntl.h>
 #include <sys/file.h>
 #include <sys/socket.h>
 #include <unistd.h>
-#include <vector>
+#endif
 #ifdef __GLIBC__
 #include <malloc.h>
 #endif
 
 namespace {
 
+#ifdef Q_OS_WIN
+void attachParentConsoleForCli() {
+    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE *fpOut = nullptr;
+        FILE *fpErr = nullptr;
+        freopen_s(&fpOut, "CONOUT$", "w", stdout);
+        freopen_s(&fpErr, "CONOUT$", "w", stderr);
+        SetConsoleOutputCP(CP_UTF8);
+    }
+}
+
+void installSignalHandlers(QCoreApplication &) {}
+
+class InstanceLock {
+public:
+    ~InstanceLock() {
+        release();
+    }
+
+    bool tryAcquire() {
+        m_mutex = CreateMutexW(nullptr, TRUE, L"Local\\BatteryWidgetSingleInstanceMutex");
+        if (!m_mutex) {
+            return true;
+        }
+        if (GetLastError() == ERROR_ALREADY_EXISTS) {
+            CloseHandle(m_mutex);
+            m_mutex = nullptr;
+            return false;
+        }
+        return true;
+    }
+
+    void release() {
+        if (m_mutex) {
+            ReleaseMutex(m_mutex);
+            CloseHandle(m_mutex);
+            m_mutex = nullptr;
+        }
+    }
+
+private:
+    HANDLE m_mutex = nullptr;
+};
+#else
 int g_sigPipe[2] = {-1, -1};
 
 void posixSignalHandler(int) {
@@ -114,6 +169,7 @@ public:
 private:
     int m_fd = -1;
 };
+#endif
 
 QString stateToCliString(bw::DeviceState state) {
     switch (state) {
@@ -156,10 +212,18 @@ int runCliProbe(int argc, char *argv[], bool debug) {
         bw::ProfileRegistry::userProfilesDir(),
     });
 
-    auto hidTransport = std::make_shared<bw::LinuxHidTransport>();
+#ifdef Q_OS_WIN
+    std::shared_ptr<bw::IHidTransport> hidTransport = std::make_shared<bw::WindowsHidTransport>();
+#else
+    std::shared_ptr<bw::IHidTransport> hidTransport = std::make_shared<bw::LinuxHidTransport>();
+#endif
     if (debug) {
         const auto nodes = hidTransport->enumerateNodes();
+#ifdef Q_OS_WIN
+        std::fprintf(stderr, "[probe] знайдено %d HID-вузлів:\n", static_cast<int>(nodes.size()));
+#else
         std::fprintf(stderr, "[probe] знайдено %d /dev/hidraw вузлів:\n", static_cast<int>(nodes.size()));
+#endif
         for (const auto &n : nodes) {
             std::fprintf(stderr, "  %s  %04x:%04x  [%s]  desc=%dB  \"%s\"\n",
                          n.devPath.toUtf8().constData(),
@@ -185,7 +249,11 @@ int runCliProbe(int argc, char *argv[], bool debug) {
         std::make_shared<bw::KeychronHidProvider>(hidTransport),
         std::make_shared<bw::RongyuanHidProvider>(hidTransport),
         std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport),
+#ifdef Q_OS_WIN
+        std::make_shared<bw::WindowsPowerProvider>(),
+#else
         std::make_shared<bw::UPowerProvider>(),
+#endif
     };
 
     int foundCount = 0;
@@ -251,7 +319,11 @@ int runCliProbe(int argc, char *argv[], bool debug) {
 
     if (foundCount == 0) {
         std::printf("Підтримуваних бездротових пристроїв не знайдено.\n");
+#ifdef Q_OS_WIN
+        std::printf("Порада: запустіть із --debug, щоб побачити всі HID-вузли.\n");
+#else
         std::printf("Порада: запустіть із --debug, щоб побачити всі /dev/hidraw вузли.\n");
+#endif
         return 1;
     }
     return okCount > 0 ? 0 : 1;
@@ -260,18 +332,26 @@ int runCliProbe(int argc, char *argv[], bool debug) {
 } // namespace
 
 int main(int argc, char *argv[]) {
+    bool cliHelp = false;
     bool cliOnce = false;
     bool cliDebug = false;
     for (int i = 1; i < argc; ++i) {
         if (std::strcmp(argv[i], "--help") == 0 || std::strcmp(argv[i], "-h") == 0) {
-            printCliHelp();
-            return 0;
-        }
-        if (std::strcmp(argv[i], "--once") == 0 || std::strcmp(argv[i], "--probe") == 0) {
+            cliHelp = true;
+        } else if (std::strcmp(argv[i], "--once") == 0 || std::strcmp(argv[i], "--probe") == 0) {
             cliOnce = true;
         } else if (std::strcmp(argv[i], "--debug") == 0) {
             cliDebug = true;
         }
+    }
+#ifdef Q_OS_WIN
+    if (cliHelp || cliOnce || cliDebug) {
+        attachParentConsoleForCli();
+    }
+#endif
+    if (cliHelp) {
+        printCliHelp();
+        return 0;
     }
     if (cliOnce) {
         return runCliProbe(argc, argv, cliDebug);
@@ -283,7 +363,9 @@ int main(int argc, char *argv[]) {
     QApplication app(argc, argv);
     app.setApplicationName(QStringLiteral("BatteryWidget"));
     app.setOrganizationName(QStringLiteral("BatteryWidget"));
+#ifndef Q_OS_WIN
     app.setDesktopFileName(QStringLiteral("battery-widget"));
+#endif
     QIcon appIcon;
     appIcon.addFile(QStringLiteral(":/icons/app-icon-32.png"), QSize(32, 32));
     appIcon.addFile(QStringLiteral(":/icons/app-icon-64.png"), QSize(64, 64));
@@ -294,6 +376,8 @@ int main(int argc, char *argv[]) {
     appFont.setFamilies({
         QStringLiteral("JetBrainsMono Nerd Font"),
         QStringLiteral("JetBrains Mono"),
+        QStringLiteral("Cascadia Mono"),
+        QStringLiteral("Consolas"),
         QStringLiteral("monospace"),
     });
     app.setFont(appFont);
@@ -319,7 +403,11 @@ int main(int argc, char *argv[]) {
 
     auto configStore = std::make_shared<bw::ConfigStore>(bw::ConfigStore::defaultConfigPath());
     auto cycleTracker = std::make_shared<bw::DischargeCycleTracker>(bw::ConfigStore::defaultStatePath());
-    auto hidTransport = std::make_shared<bw::LinuxHidTransport>();
+#ifdef Q_OS_WIN
+    std::shared_ptr<bw::IHidTransport> hidTransport = std::make_shared<bw::WindowsHidTransport>();
+#else
+    std::shared_ptr<bw::IHidTransport> hidTransport = std::make_shared<bw::LinuxHidTransport>();
+#endif
 
     auto compxProvider = std::make_shared<bw::CompxHidProvider>(profiles, hidTransport);
     auto logitechProvider = std::make_shared<bw::LogitechHidppProvider>(hidTransport);
@@ -334,7 +422,11 @@ int main(int argc, char *argv[]) {
     auto keychronProvider = std::make_shared<bw::KeychronHidProvider>(hidTransport);
     auto rongyuanProvider = std::make_shared<bw::RongyuanHidProvider>(hidTransport);
     auto templateProvider = std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport);
-    auto upowerProvider = std::make_shared<bw::UPowerProvider>();
+#ifdef Q_OS_WIN
+    std::shared_ptr<bw::IDeviceProvider> systemPowerProvider = std::make_shared<bw::WindowsPowerProvider>();
+#else
+    std::shared_ptr<bw::IDeviceProvider> systemPowerProvider = std::make_shared<bw::UPowerProvider>();
+#endif
     auto usbWiredProvider = std::make_shared<bw::UsbWiredProvider>(profiles);
 
     bw::DeviceManager deviceManager(configStore, cycleTracker,
@@ -342,7 +434,7 @@ int main(int argc, char *argv[]) {
                                      steelseriesProvider, corsairProvider, asusRogProvider,
                                      gloriousEggProvider, sonyProvider,
                                      auroraProvider, keychronProvider, rongyuanProvider,
-                                     templateProvider, upowerProvider, usbWiredProvider});
+                                     templateProvider, systemPowerProvider, usbWiredProvider});
     deviceManager.initialize();
 
     bw::ThemeEngine themeEngine;

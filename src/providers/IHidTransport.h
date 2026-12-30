@@ -99,10 +99,43 @@ public:
         return false;
     }
 
+    static QByteArray buildSyntheticDescriptor(const QList<uint16_t> &usagePages,
+                                               const QList<uint8_t> &reportIds) {
+        QByteArray desc;
+        desc.reserve(usagePages.size() * 3 + reportIds.size() * 2);
+        for (uint16_t page : usagePages) {
+            if (page == 0) {
+                continue;
+            }
+            if (page <= 0xFFu) {
+                desc.append(static_cast<char>(0x05));
+                desc.append(static_cast<char>(page & 0xFFu));
+            } else {
+                desc.append(static_cast<char>(0x06));
+                desc.append(static_cast<char>(page & 0xFFu));
+                desc.append(static_cast<char>((page >> 8) & 0xFFu));
+            }
+        }
+        for (uint8_t rid : reportIds) {
+            if (rid == 0) {
+                continue;
+            }
+            desc.append(static_cast<char>(0x85));
+            desc.append(static_cast<char>(rid));
+        }
+        return desc;
+    }
+
     static QString formatUdevHint(uint16_t vid, uint16_t pid) {
+#ifdef Q_OS_WIN
+        return QStringLiteral("Пристрій %1:%2 заблоковано системою або фірмовим ПЗ (спробуйте закрити G HUB / Synapse / GG).")
+            .arg(vid, 4, 16, QLatin1Char('0'))
+            .arg(pid, 4, 16, QLatin1Char('0'));
+#else
         return QStringLiteral("SUBSYSTEM==\"hidraw\", ATTRS{idVendor}==\"%1\", ATTRS{idProduct}==\"%2\", TAG+=\"uaccess\", MODE=\"0666\"")
             .arg(vid, 4, 16, QLatin1Char('0'))
             .arg(pid, 4, 16, QLatin1Char('0'));
+#endif
     }
 };
 
