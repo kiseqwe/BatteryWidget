@@ -13,6 +13,7 @@
 
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <objbase.h>
 #include <audiopolicy.h>
 #include <mmdeviceapi.h>
 #endif

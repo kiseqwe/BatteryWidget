@@ -4,12 +4,15 @@
 
 #include <QMap>
 #include <QRegularExpression>
+#include <QStringList>
 
 #include <windows.h>
+#include <objbase.h>
 #include <setupapi.h>
 #include <devpropdef.h>
 
 #include <algorithm>
+#include <optional>
 #include <vector>
 
 namespace bw {

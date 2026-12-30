@@ -33,6 +33,7 @@ double relativeLuma(const QColor &c) {
     return (0.2126 * c.redF()) + (0.7152 * c.greenF()) + (0.0722 * c.blueF());
 }
 
+#ifndef Q_OS_WIN
 QColor parseRgbCsv(const QString &value) {
     const QStringList parts = value.split(QLatin1Char(','), Qt::SkipEmptyParts);
     if (parts.size() < 3) {
@@ -47,6 +48,7 @@ QColor parseRgbCsv(const QString &value) {
     }
     return QColor(std::clamp(r, 0, 255), std::clamp(g, 0, 255), std::clamp(b, 0, 255));
 }
+#endif
 
 QColor makeHarmoniousPartner(const QColor &base, bool lightSurface) {
     float h = 0.0f, s = 0.0f, l = 0.0f, a = 1.0f;

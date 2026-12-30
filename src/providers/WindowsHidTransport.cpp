@@ -5,10 +5,13 @@
 #include <QSet>
 
 #include <windows.h>
+#include <winioctl.h>
 #include <setupapi.h>
+#include <hidclass.h>
+extern "C" {
 #include <hidsdi.h>
 #include <hidpi.h>
-#include <hidclass.h>
+}
 
 #include <algorithm>
 #include <cerrno>

@@ -12,7 +12,9 @@
 #include <windows.h>
 #include <setupapi.h>
 #include <devpropdef.h>
+extern "C" {
 #include <hidsdi.h>
+}
 #include <vector>
 #endif
 

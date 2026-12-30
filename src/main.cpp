@@ -63,10 +63,15 @@ namespace {
 #ifdef Q_OS_WIN
 void attachParentConsoleForCli() {
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {
+#ifdef _MSC_VER
         FILE *fpOut = nullptr;
         FILE *fpErr = nullptr;
         freopen_s(&fpOut, "CONOUT$", "w", stdout);
         freopen_s(&fpErr, "CONOUT$", "w", stderr);
+#else
+        std::freopen("CONOUT$", "w", stdout);
+        std::freopen("CONOUT$", "w", stderr);
+#endif
         SetConsoleOutputCP(CP_UTF8);
     }
 }
