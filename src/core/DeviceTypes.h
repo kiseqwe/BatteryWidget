@@ -2,6 +2,8 @@
 
 #include <QByteArray>
 #include <QDateTime>
+#include "core/I18n.h"
+
 #include <QList>
 #include <QMap>
 #include <QMetaType>
@@ -76,16 +78,16 @@ inline bool isWiredOnlyProvider(const QString &provider) {
 inline QString deviceStateToLabel(DeviceState state, bool wiredOnly = false) {
     if (wiredOnly) {
         return (state == DeviceState::Disconnected)
-                   ? QStringLiteral("Відключено")
-                   : QStringLiteral("Підключено");
+                   ? trText("Disconnected", "Відключено")
+                   : trText("Connected", "Підключено");
     }
     switch (state) {
-    case DeviceState::Active:       return QStringLiteral("Активна");
-    case DeviceState::Sleeping:     return QStringLiteral("Спить");
-    case DeviceState::Charging:     return QStringLiteral("Заряджається");
-    case DeviceState::Disconnected: return QStringLiteral("Відключено");
+    case DeviceState::Active:       return trText("Active", "Активна");
+    case DeviceState::Sleeping:     return trText("Sleeping", "Спить");
+    case DeviceState::Charging:     return trText("Charging", "Заряджається");
+    case DeviceState::Disconnected: return trText("Disconnected", "Відключено");
     }
-    return QStringLiteral("Відключено");
+    return trText("Disconnected", "Відключено");
 }
 
 struct DeviceReading {

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/I18n.h"
+
 #include <QByteArray>
 #include <QList>
 #include <QString>
@@ -134,7 +136,9 @@ public:
 
     static QString formatUdevHint(uint16_t vid, uint16_t pid) {
 #ifdef Q_OS_WIN
-        return QStringLiteral("Пристрій %1:%2 заблоковано системою або фірмовим ПЗ (спробуйте закрити G HUB / Synapse / GG).")
+        return trText(
+                   "Device %1:%2 is locked by the OS or vendor software (try closing G HUB / Synapse / GG).",
+                   "Пристрій %1:%2 заблоковано системою або фірмовим ПЗ (спробуйте закрити G HUB / Synapse / GG).")
             .arg(vid, 4, 16, QLatin1Char('0'))
             .arg(pid, 4, 16, QLatin1Char('0'));
 #else

@@ -1,5 +1,7 @@
 #include "ui/UiControls.h"
 
+#include "core/I18n.h"
+
 #include "core/WidgetLayoutEngine.h"
 
 #include <QEasingCurve>
@@ -612,21 +614,21 @@ QList<AppearancePreviewWidget::PreviewDevice> AppearancePreviewWidget::collectDe
     d1.hasBattery = true;
     d1.isCharging = true;
     d1.pollingText = QStringLiteral("1000 Hz");
-    d1.activeTimeCompact = QStringLiteral("2г 10хв");
+    d1.activeTimeCompact = trText("2h 10m", "2г 10хв");
 
     PreviewDevice d2;
     d2.name = QStringLiteral("Keyboard");
     d2.icon = QStringLiteral("keyboard");
     d2.batteryPercent = 68;
     d2.hasBattery = true;
-    d2.activeTimeCompact = QStringLiteral("14г");
+    d2.activeTimeCompact = trText("14h", "14г");
 
     PreviewDevice d3;
     d3.name = QStringLiteral("Headset");
     d3.icon = QStringLiteral("headphones");
     d3.batteryPercent = 44;
     d3.hasBattery = true;
-    d3.activeTimeCompact = QStringLiteral("6г");
+    d3.activeTimeCompact = trText("6h", "6г");
 
     return {d1, d2, d3};
 }
@@ -834,8 +836,11 @@ void AppearancePreviewWidget::paintSinglePreview(QPainter &p, const QRectF &cont
         y += nameFm.height() + 5.0;
 
         QString statusText = dev.isWiredOnly
-                                 ? (dev.isDisconnected ? QStringLiteral("Відключено") : QStringLiteral("Підключено"))
-                                 : (dev.isCharging ? QStringLiteral("Заряджається") : (dev.activeTimeCompact.isEmpty() ? QStringLiteral("Активно") : (QStringLiteral("Активно: ") + dev.activeTimeCompact)));
+                                 ? (dev.isDisconnected ? trText("Disconnected", "Відключено") : trText("Connected", "Підключено"))
+                                 : (dev.isCharging ? trText("Charging", "Заряджається")
+                                                   : (dev.activeTimeCompact.isEmpty()
+                                                          ? trText("Active", "Активно")
+                                                          : (trText("Active: ", "Активно: ") + dev.activeTimeCompact)));
         p.setFont(statusFont);
         p.setPen(dev.isCharging ? m_engine->chargingTextColor() : m_engine->fgSecondary());
         p.drawText(QRectF(infoX, y, infoW, statusFm.height()),
@@ -891,7 +896,7 @@ void AppearancePreviewWidget::paintVerticalDetailedPreview(QPainter &p, const QR
         my += nameFm.height() + 3.0;
         p.setFont(subFont);
         p.setPen(dev.isCharging ? m_engine->chargingTextColor() : m_engine->fgSecondary());
-        const QString subText = dev.isCharging ? QStringLiteral("Заряджається") : dev.activeTimeCompact;
+        const QString subText = dev.isCharging ? trText("Charging", "Заряджається") : dev.activeTimeCompact;
         p.drawText(QRectF(metaX, my, metaW, subFm.height()),
                    Qt::AlignLeft | Qt::AlignVCenter, subFm.elidedText(subText, Qt::ElideRight, metaW));
     }
@@ -928,7 +933,7 @@ void AppearancePreviewWidget::paintMultiPreview(QPainter &p, const QRectF &conte
         y += pctFm.height() + spacing;
 
         if (!minimal) {
-            const QString capText = dev.isCharging ? QStringLiteral("Заряд") : (dev.isWiredOnly ? dev.name : dev.activeTimeCompact);
+            const QString capText = dev.isCharging ? trText("Charging", "Заряд") : (dev.isWiredOnly ? dev.name : dev.activeTimeCompact);
             p.setFont(capFont);
             p.setPen(dev.isCharging ? m_engine->chargingTextColor() : m_engine->fgSecondary());
             p.drawText(QRectF(slot.x() + 1.0, y, slot.width() - 2.0, capFm.height()),

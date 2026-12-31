@@ -1,5 +1,6 @@
 #include "ui/TrayController.h"
 
+#include "core/I18n.h"
 #include "core/UserProfileStore.h"
 
 #include <QFont>
@@ -31,11 +32,11 @@ TrayController::TrayController(DeviceManager *deviceManager,
     m_menu->addSeparator();
 
     // 2. Show / Hide widget
-    m_toggleVisibleAction = m_menu->addAction(QStringLiteral("Сховати віджет"));
+    m_toggleVisibleAction = m_menu->addAction(trText("Hide widget", "Сховати віджет"));
     connect(m_toggleVisibleAction, &QAction::triggered, this, &TrayController::toggleVisibilityRequested);
 
     // 3. Windows-only Live Wallpaper Pause / Resume (hidden when static or on Linux/KWin)
-    m_livePauseAction = m_menu->addAction(QStringLiteral("Пауза живих шпалер"));
+    m_livePauseAction = m_menu->addAction(trText("Pause live wallpaper", "Пауза живих шпалер"));
     connect(m_livePauseAction, &QAction::triggered, this, [this]() {
         if (m_deviceManager) {
             m_deviceManager->setLiveWallpaperPaused(!m_deviceManager->liveWallpaperPaused());
@@ -46,15 +47,15 @@ TrayController::TrayController(DeviceManager *deviceManager,
 #endif
 
     // 4. Refresh battery readings now
-    QAction *refreshAct = m_menu->addAction(QStringLiteral("Оновити заряд"));
-    connect(refreshAct, &QAction::triggered, this, [this]() {
+    m_refreshAction = m_menu->addAction(trText("Refresh battery", "Оновити заряд"));
+    connect(m_refreshAction, &QAction::triggered, this, [this]() {
         if (m_deviceManager) {
             m_deviceManager->triggerPollNow(true);
         }
     });
 
     // 5. Compact Profiles submenu (shown only when saved profiles exist)
-    m_profilesMenu = new QMenu(QStringLiteral("Профілі"), m_menu.get());
+    m_profilesMenu = new QMenu(trText("Profiles", "Профілі"), m_menu.get());
     m_profilesMenuAction = m_menu->addMenu(m_profilesMenu);
     connect(m_profilesMenu, &QMenu::aboutToShow, this, &TrayController::rebuildProfilesMenu);
     connect(m_menu.get(), &QMenu::aboutToShow, this, [this]() {
@@ -65,16 +66,16 @@ TrayController::TrayController(DeviceManager *deviceManager,
     });
 
     // 6. Open unified Settings window
-    QAction *settingsAct = m_menu->addAction(QStringLiteral("Налаштування…"));
-    connect(settingsAct, &QAction::triggered, this, [this]() {
+    m_settingsAction = m_menu->addAction(trText("Settings", "Налаштування"));
+    connect(m_settingsAction, &QAction::triggered, this, [this]() {
         emit settingsRequested(0);
     });
 
     m_menu->addSeparator();
 
     // 7. Quit
-    QAction *quitAct = m_menu->addAction(QStringLiteral("Вийти"));
-    connect(quitAct, &QAction::triggered, this, &TrayController::quitRequested);
+    m_quitAction = m_menu->addAction(trText("Quit", "Вийти"));
+    connect(m_quitAction, &QAction::triggered, this, &TrayController::quitRequested);
 
     m_tray->setContextMenu(m_menu.get());
     connect(m_tray.get(), &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
@@ -109,13 +110,30 @@ TrayController::TrayController(DeviceManager *deviceManager,
         connect(m_themeEngine, &ThemeEngine::themeChanged, this, &TrayController::syncLiveWallpaperAction);
         connect(m_themeEngine, &ThemeEngine::liveCaptureStatusChanged, this, &TrayController::syncLiveWallpaperAction);
     }
+    connect(&I18n::instance(), &I18n::languageChanged, this, &TrayController::retranslateUi);
 
+    retranslateUi();
+    updateTrayIcon();
+}
+
+void TrayController::retranslateUi() {
+    if (m_refreshAction) {
+        m_refreshAction->setText(trText("Refresh battery", "Оновити заряд"));
+    }
+    if (m_profilesMenu) {
+        m_profilesMenu->setTitle(trText("Profiles", "Профілі"));
+    }
+    if (m_settingsAction) {
+        m_settingsAction->setText(trText("Settings", "Налаштування"));
+    }
+    if (m_quitAction) {
+        m_quitAction->setText(trText("Quit", "Вийти"));
+    }
     updateTooltip();
     updateStatusHeader();
     syncVisibilityAction();
     syncLiveWallpaperAction();
     rebuildProfilesMenu();
-    updateTrayIcon();
 }
 
 void TrayController::show() {
@@ -126,10 +144,10 @@ void TrayController::showProfileAutoSwitched(const QString &profileName, const Q
     if (!m_tray) {
         return;
     }
-    const QString title = QStringLiteral("Профіль: %1").arg(profileName);
+    const QString title = trText("Profile: %1", "Профіль: %1").arg(profileName);
     const QString body = reason.isEmpty()
-                             ? QStringLiteral("Автоматично перемкнено профіль")
-                             : QStringLiteral("Автоперемикання · %1").arg(reason);
+                             ? trText("Switched profile automatically", "Автоматично перемкнено профіль")
+                             : trText("Auto-switch · %1", "Автоперемикання · %1").arg(reason);
     m_tray->showMessage(title, body, QSystemTrayIcon::Information, 3500);
 }
 
@@ -145,7 +163,7 @@ void TrayController::updateStatusHeader() {
     }
     const int count = m_deviceManager->rowCount();
     if (count == 0) {
-        m_statusHeaderAction->setText(QStringLiteral("BatteryWidget · Немає девайсів"));
+        m_statusHeaderAction->setText(trText("BatteryWidget · No devices", "BatteryWidget · Немає пристроїв"));
         return;
     }
     if (count == 1) {
@@ -157,7 +175,7 @@ void TrayController::updateStatusHeader() {
             hasBat ? QStringLiteral("%1 · %2%").arg(name).arg(pct) : name);
         return;
     }
-    m_statusHeaderAction->setText(QStringLiteral("BatteryWidget · %1 дев.").arg(count));
+    m_statusHeaderAction->setText(QStringLiteral("BatteryWidget · %1").arg(trDevicesCount(count)));
 }
 
 void TrayController::syncVisibilityAction() {
@@ -166,7 +184,7 @@ void TrayController::syncVisibilityAction() {
     }
     const bool visible = m_deviceManager->widgetVisible();
     m_toggleVisibleAction->setText(
-        visible ? QStringLiteral("Сховати віджет") : QStringLiteral("Показати віджет"));
+        visible ? trText("Hide widget", "Сховати віджет") : trText("Show widget", "Показати віджет"));
 }
 
 void TrayController::syncLiveWallpaperAction() {
@@ -178,8 +196,8 @@ void TrayController::syncLiveWallpaperAction() {
     const bool isLive = m_themeEngine && m_themeEngine->isLiveWallpaper();
     m_livePauseAction->setVisible(isLive || paused);
     m_livePauseAction->setText(
-        paused ? QStringLiteral("Відновити живі шпалери")
-               : QStringLiteral("Пауза живих шпалер"));
+        paused ? trText("Resume live wallpaper", "Відновити живі шпалери")
+               : trText("Pause live wallpaper", "Пауза живих шпалер"));
 #else
     m_livePauseAction->setVisible(false);
 #endif
@@ -202,7 +220,7 @@ void TrayController::rebuildProfilesMenu() {
     for (const UserConfigProfile &prof : profiles) {
         QString label = QStringLiteral("%1 (%2)").arg(prof.name).arg(prof.devices.size());
         if (prof.autoSwitch.enabled && prof.autoSwitch.hasTriggers()) {
-            label += QStringLiteral(" · Авто");
+            label += trText(" · Auto", " · Авто");
         }
         QAction *act = m_profilesMenu->addAction(label);
         act->setCheckable(true);
@@ -215,7 +233,7 @@ void TrayController::rebuildProfilesMenu() {
     }
 
     m_profilesMenu->addSeparator();
-    QAction *autoAct = m_profilesMenu->addAction(QStringLiteral("Автоперемикання"));
+    QAction *autoAct = m_profilesMenu->addAction(trText("Auto-switch", "Автоперемикання"));
     autoAct->setCheckable(true);
     autoAct->setChecked(m_deviceManager && m_deviceManager->autoSwitchProfiles());
     connect(autoAct, &QAction::toggled, this, [this](bool checked) {

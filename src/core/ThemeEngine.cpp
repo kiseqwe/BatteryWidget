@@ -1,5 +1,7 @@
 #include "core/ThemeEngine.h"
 
+#include "core/I18n.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -257,7 +259,7 @@ QString friendlyLiveWallpaperName(const QString &exeLower) {
     if (exeLower.contains(QLatin1String("rainmeter"))) {
         return QStringLiteral("Rainmeter");
     }
-    return QStringLiteral("Живі шпалери");
+    return trText("Live wallpaper", "Живі шпалери");
 }
 
 bool rectCoversFraction(const RECT &winRect, const RECT &monRect, double minFraction) {
@@ -977,7 +979,7 @@ private:
                 rollingFps = 0;
                 fpsFrames = 0;
                 if (wasLive) {
-                    postStatusIfChanged(true, QStringLiteral("Пауза (віджет сховано)"));
+                    postStatusIfChanged(true, trText("Paused (widget hidden)", "Пауза (віджет сховано)"));
                 }
                 std::unique_lock lock(m_cfgMutex);
                 m_cv.wait(lock, [&]() { return m_stop.load() || m_cfgVersion != seenVersion; });
@@ -988,7 +990,7 @@ private:
                 rollingFps = 0;
                 fpsFrames = 0;
                 if (wasLive) {
-                    postStatusIfChanged(true, QStringLiteral("Неактивно (класичне скло)"));
+                    postStatusIfChanged(true, trText("Inactive (classic glass)", "Неактивно (класичне скло)"));
                 }
                 std::unique_lock lock(m_cfgMutex);
                 m_cv.wait(lock, [&]() { return m_stop.load() || m_cfgVersion != seenVersion; });
@@ -998,8 +1000,8 @@ private:
             if (cfg.paused && !cfg.snapshotRequested) {
                 rollingFps = 0;
                 fpsFrames = 0;
-                if (wasLive && lastPostedStatus != QStringLiteral("Пауза (останній знімок)")) {
-                    postStatusIfChanged(true, QStringLiteral("Пауза"));
+                if (wasLive && lastPostedStatus != trText("Paused (last snapshot)", "Пауза (останній знімок)")) {
+                    postStatusIfChanged(true, trText("Paused", "Пауза"));
                 }
                 std::unique_lock lock(m_cfgMutex);
                 m_cv.wait(lock, [&]() { return m_stop.load() || m_cfgVersion != seenVersion; });
@@ -1024,7 +1026,7 @@ private:
                     fullDib.release();
                     if (wasLive) {
                         wasLive = false;
-                        postStatusIfChanged(false, QStringLiteral("Статичні шпалери"), /*forceTheme=*/true);
+                        postStatusIfChanged(false, trText("Static wallpaper", "Статичні шпалери"), /*forceTheme=*/true);
                     }
                     std::unique_lock lock(m_cfgMutex);
                     m_cv.wait_for(lock, std::chrono::milliseconds(1500), [&]() {
@@ -1064,7 +1066,7 @@ private:
                 if (lastOccluded) {
                     rollingFps = 0;
                     fpsFrames = 0;
-                    postStatusIfChanged(true, QStringLiteral("Автопауза (повноекранне вікно)"));
+                    postStatusIfChanged(true, trText("Auto-paused (fullscreen app)", "Автопауза (повноекранне вікно)"));
                     std::unique_lock lock(m_cfgMutex);
                     m_cv.wait_for(lock, std::chrono::milliseconds(350), [&]() {
                         return m_stop.load() || m_cfgVersion != seenVersion;
@@ -1207,7 +1209,7 @@ private:
 
                 if (cfg.paused) {
                     f.captureFps = 0;
-                    f.statusText = QStringLiteral("Пауза (останній знімок)");
+                    f.statusText = trText("Paused (last snapshot)", "Пауза (останній знімок)");
                 } else {
                     const int shownFps = rollingFps > 0
                                              ? rollingFps
@@ -1229,8 +1231,8 @@ private:
                 f.hasBackdrop = false;
                 f.captureFps = 0;
                 f.statusText = cfg.paused
-                                   ? QStringLiteral("Пауза")
-                                   : QStringLiteral("%1 (прозоре скло)").arg(cachedLabel);
+                                   ? trText("Paused", "Пауза")
+                                   : trText("%1 (clear glass)", "%1 (прозоре скло)").arg(cachedLabel);
                 if (cfg.wantPalette && !cachedPreviewPath.isEmpty() &&
                     std::chrono::duration_cast<std::chrono::milliseconds>(afterCap - lastPalette).count() >= 4000) {
                     lastPalette = afterCap;
@@ -1306,6 +1308,10 @@ ThemeEngine::ThemeEngine(QObject *parent) : QObject(parent) {
     if (auto *hints = QGuiApplication::styleHints()) {
         connect(hints, &QStyleHints::colorSchemeChanged, this, &ThemeEngine::refreshFromEnvironment);
     }
+    connect(&I18n::instance(), &I18n::languageChanged, this, [this]() {
+        updateLiveCaptureStatusSummary();
+        emit liveCaptureStatusChanged();
+    });
 
 #ifdef Q_OS_WIN
     if (auto *app = QCoreApplication::instance()) {
@@ -1343,13 +1349,13 @@ ThemeEngine::~ThemeEngine() {
 
 QList<GradientPresetInfo> ThemeEngine::presets() {
     return {
-        {QStringLiteral("emerald"),  QStringLiteral("Смарагд"),  QColor(0x62, 0xb8, 0x7e), QColor(0x8a, 0xd3, 0xa2)},
-        {QStringLiteral("graphite"), QStringLiteral("Монохром"), QColor(0x8c, 0x96, 0xa3), QColor(0xe2, 0xe7, 0xee)},
-        {QStringLiteral("cyan"),     QStringLiteral("Крига"),    QColor(0x38, 0xbd, 0xf8), QColor(0x81, 0x8c, 0xf8)},
-        {QStringLiteral("indigo"),   QStringLiteral("Індіго"),   QColor(0x81, 0x8c, 0xf8), QColor(0xc0, 0x84, 0xfc)},
-        {QStringLiteral("amber"),    QStringLiteral("Бурштин"),  QColor(0xf5, 0x9e, 0x0b), QColor(0xfb, 0x71, 0x85)},
-        {QStringLiteral("rose"),     QStringLiteral("Рубін"),    QColor(0xf4, 0x3f, 0x5e), QColor(0xfb, 0x92, 0x3c)},
-        {QStringLiteral("aurora"),   QStringLiteral("Аврора"),   QColor(0x34, 0xd3, 0x99), QColor(0x38, 0xbd, 0xf8)},
+        {QStringLiteral("emerald"),  trText("Emerald", "Смарагд"),   QColor(0x62, 0xb8, 0x7e), QColor(0x8a, 0xd3, 0xa2)},
+        {QStringLiteral("graphite"), trText("Monochrome", "Монохром"), QColor(0x8c, 0x96, 0xa3), QColor(0xe2, 0xe7, 0xee)},
+        {QStringLiteral("cyan"),     trText("Ice", "Крига"),         QColor(0x38, 0xbd, 0xf8), QColor(0x81, 0x8c, 0xf8)},
+        {QStringLiteral("indigo"),   trText("Indigo", "Індіго"),     QColor(0x81, 0x8c, 0xf8), QColor(0xc0, 0x84, 0xfc)},
+        {QStringLiteral("amber"),    trText("Amber", "Бурштин"),     QColor(0xf5, 0x9e, 0x0b), QColor(0xfb, 0x71, 0x85)},
+        {QStringLiteral("rose"),     trText("Ruby", "Рубін"),        QColor(0xf4, 0x3f, 0x5e), QColor(0xfb, 0x92, 0x3c)},
+        {QStringLiteral("aurora"),   trText("Aurora", "Аврора"),     QColor(0x34, 0xd3, 0x99), QColor(0x38, 0xbd, 0xf8)},
     };
 }
 
@@ -1558,22 +1564,22 @@ void ThemeEngine::updateLiveCaptureStatusSummary() {
     if (m_isLiveWallpaper) {
         m_liveCaptureFps = m_widgetVisible ? effFps : 0;
         m_liveCaptureStatus = m_widgetVisible
-                                  ? QStringLiteral("Нативний KWin Blur (GPU · %1 Hz)").arg(effFps)
-                                  : QStringLiteral("Пауза (віджет сховано)");
+                                  ? trText("Native KWin Blur (GPU · %1 Hz)", "Нативний KWin Blur (GPU · %1 Hz)").arg(effFps)
+                                  : trText("Paused (widget hidden)", "Пауза (віджет сховано)");
     } else {
         m_liveCaptureFps = 0;
-        m_liveCaptureStatus = QStringLiteral("Статичні шпалери");
+        m_liveCaptureStatus = trText("Static wallpaper", "Статичні шпалери");
     }
 #else
     if (!m_winLiveActive) {
         m_liveCaptureFps = 0;
-        m_liveCaptureStatus = QStringLiteral("Статичні шпалери");
+        m_liveCaptureStatus = trText("Static wallpaper", "Статичні шпалери");
     } else if (!m_widgetVisible) {
         m_liveCaptureFps = 0;
-        m_liveCaptureStatus = QStringLiteral("Пауза (віджет сховано)");
+        m_liveCaptureStatus = trText("Paused (widget hidden)", "Пауза (віджет сховано)");
     } else if (m_liveWallpaperPaused) {
         m_liveCaptureFps = 0;
-        m_liveCaptureStatus = QStringLiteral("Пауза");
+        m_liveCaptureStatus = trText("Paused", "Пауза");
     }
 #endif
 }
@@ -2114,7 +2120,7 @@ PlasmaWallpaperInfo ThemeEngine::parsePlasmaWallpaperInfo(const QString &applets
         if (!entry.imageRaw.isEmpty()) {
             out.imagePath = resolveWallpaperFile(entry.imageRaw);
         }
-        out.displayLabel = QStringLiteral("Живі шпалери (Live)");
+        out.displayLabel = trText("Live wallpaper", "Живі шпалери (Live)");
         return out;
     };
 
@@ -2712,7 +2718,7 @@ void ThemeEngine::readWallpaper(bool keepBackdrop) {
                     m_isLiveWallpaper = true;
                     m_wallpaperPath = info.imagePath;
                     m_wallpaperFileName = info.displayLabel.isEmpty()
-                                              ? QStringLiteral("Живі шпалери (Live)")
+                                              ? trText("Live wallpaper", "Живі шпалери (Live)")
                                               : info.displayLabel;
                     m_wallpaperFillMode = info.fillMode;
                     // On KDE Wayland, keep backdrop null for live wallpaper plugins so KWin

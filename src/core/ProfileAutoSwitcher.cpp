@@ -1,5 +1,7 @@
 #include "core/ProfileAutoSwitcher.h"
 
+#include "core/I18n.h"
+
 #include "providers/UsbWiredProvider.h"
 
 #include <QDir>
@@ -307,7 +309,7 @@ ProfileMatchDecision ProfileAutoSwitcher::evaluate(const QList<UserConfigProfile
             const QString clean = mon.trimmed();
             if (env.monitors.contains(clean)) {
                 ++matchedMon;
-                matchedLabels.append(QStringLiteral("Монітор ") + clean);
+                matchedLabels.append(trText("Monitor ", "Монітор ") + clean);
             }
         }
 
@@ -346,7 +348,7 @@ ProfileMatchDecision ProfileAutoSwitcher::evaluate(const QList<UserConfigProfile
         return {best->profile, best->reason, false};
     }
     if (fallback.has_value()) {
-        return {*fallback, QStringLiteral("Профіль за замовчуванням"), true};
+        return {*fallback, trText("Default profile", "Профіль за замовчуванням"), true};
     }
     return {};
 }

@@ -1,5 +1,7 @@
 #include "core/DeviceManager.h"
 
+#include "core/I18n.h"
+
 #include "core/WebHubLauncher.h"
 #ifndef Q_OS_WIN
 #include "providers/UPowerProvider.h"
@@ -32,20 +34,25 @@ QString formatDpi(int x, int y) {
 }
 
 QString formatVoltage(int mv) {
-    return QStringLiteral("%1 В").arg(QString::number(mv / 1000.0, 'f', 2));
+    return trText("%1 V", "%1 В").arg(QString::number(mv / 1000.0, 'f', 2));
 }
 
-QString formatUkrainianDate(const QDateTime &utc) {
+QString formatLocalizedDate(const QDateTime &utc) {
     if (!utc.isValid()) {
         return {};
     }
-    static const char *kMonths[12] = {
+    static const char *kMonthsEn[12] = {
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+        "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"
+    };
+    static const char *kMonthsUk[12] = {
         "січ", "лют", "бер", "кві", "тра", "чер",
         "лип", "сер", "вер", "жов", "лис", "гру"
     };
     const QDateTime local = utc.toLocalTime();
     const int m = local.date().month();
-    const QString monthStr = (m >= 1 && m <= 12) ? QString::fromUtf8(kMonths[m - 1]) : QString();
+    const char *const *months = I18n::instance().isUkrainian() ? kMonthsUk : kMonthsEn;
+    const QString monthStr = (m >= 1 && m <= 12) ? QString::fromUtf8(months[m - 1]) : QString();
     return QStringLiteral("%1 %2, %3")
         .arg(local.date().day())
         .arg(monthStr)
@@ -227,18 +234,18 @@ QVariant DeviceManager::data(const QModelIndex &index, int role) const {
         return QString();
     case ActiveTimeCompactRole:
         return snap ? DischargeCycleTracker::formatCompactDuration(snap->activeSeconds)
-                    : QStringLiteral("0 хв");
+                    : DischargeCycleTracker::formatCompactDuration(0);
     case ActiveTimeDetailedRole:
         return snap ? DischargeCycleTracker::formatDetailedDuration(snap->activeSeconds)
-                    : QStringLiteral("0 хв");
+                    : DischargeCycleTracker::formatDetailedDuration(0);
     case CalendarTimeDetailedRole:
         if (snap && snap->cycleStartedAt.isValid()) {
             const qint64 secs = std::max<qint64>(0, snap->cycleStartedAt.secsTo(nowUtc));
             return DischargeCycleTracker::formatDetailedDuration(static_cast<uint64_t>(secs));
         }
-        return QStringLiteral("0 хв");
+        return DischargeCycleTracker::formatDetailedDuration(0);
     case CycleStartDateRole:
-        return (snap && snap->cycleStartedAt.isValid()) ? formatUkrainianDate(snap->cycleStartedAt) : QString();
+        return (snap && snap->cycleStartedAt.isValid()) ? formatLocalizedDate(snap->cycleStartedAt) : QString();
     case CycleDeltaTextRole:
         if (snap && snap->cycleStartLevel >= 0 && snap->lastKnownLevel.has_value()) {
             const int diff = *snap->lastKnownLevel - snap->cycleStartLevel;
@@ -331,6 +338,7 @@ void DeviceManager::initialize() {
         m_items.append({dc, DeviceState::Disconnected});
     }
     endResetModel();
+    I18n::instance().setLanguageCode(m_config.language);
     emit countChanged();
     emit traySummaryChanged();
     emit minimalModeChanged();
@@ -851,9 +859,28 @@ void DeviceManager::setPauseLiveOnFullscreen(bool enabled) {
     emit performanceSettingsChanged();
 }
 
+QString DeviceManager::language() const {
+    return I18n::normalizeLanguageCode(m_config.language);
+}
+
+void DeviceManager::setLanguage(const QString &code) {
+    const QString norm = I18n::normalizeLanguageCode(code);
+    const bool configChanged = (m_config.language != norm);
+    m_config.language = norm;
+    I18n::instance().setLanguageCode(norm);
+    if (configChanged) {
+        persistConfig();
+        emit languageChanged();
+    }
+    emit traySummaryChanged();
+    if (!m_items.isEmpty()) {
+        emit dataChanged(index(0), index(static_cast<int>(m_items.size()) - 1));
+    }
+}
+
 QString DeviceManager::traySummary() const {
     if (m_items.isEmpty()) {
-        return QStringLiteral("BatteryWidget — немає доданих девайсів");
+        return trText("BatteryWidget — no devices added", "BatteryWidget — немає доданих девайсів");
     }
     QStringList parts;
     for (int i = 0; i < m_items.size(); ++i) {

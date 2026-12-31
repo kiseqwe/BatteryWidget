@@ -2,6 +2,7 @@
 
 #include "core/AutostartManager.h"
 #include "core/ConfigStore.h"
+#include "core/I18n.h"
 #include "core/ProfileAutoSwitcher.h"
 #include "core/WebHubLauncher.h"
 #include "providers/UsbWiredProvider.h"
@@ -75,14 +76,14 @@ QComboBox *makeIconCombo(IconType selected, bool isLight, QWidget *parent) {
     cb->setIconSize(QSize(15, 15));
     const QColor tint = isLight ? QColor(0x1e, 0x29, 0x3b) : QColor(0xf1, 0xf5, 0xf9);
     const QList<QPair<IconType, QString>> items = {
-        {IconType::Mouse,      QStringLiteral("Миша")},
-        {IconType::Keyboard,   QStringLiteral("Клавіатура")},
-        {IconType::Headphones, QStringLiteral("Навушники")},
-        {IconType::Microphone, QStringLiteral("Мікрофон")},
-        {IconType::Webcam,     QStringLiteral("Вебкамера")},
-        {IconType::Gamepad,    QStringLiteral("Геймпад")},
-        {IconType::Laptop,     QStringLiteral("Ноутбук")},
-        {IconType::Generic,    QStringLiteral("Інше")},
+        {IconType::Mouse,      trText("Mouse", "Миша")},
+        {IconType::Keyboard,   trText("Keyboard", "Клавіатура")},
+        {IconType::Headphones, trText("Headphones", "Навушники")},
+        {IconType::Microphone, trText("Microphone", "Мікрофон")},
+        {IconType::Webcam,     trText("Webcam", "Вебкамера")},
+        {IconType::Gamepad,    trText("Gamepad", "Геймпад")},
+        {IconType::Laptop,     trText("Laptop", "Ноутбук")},
+        {IconType::Generic,    trText("Other", "Інше")},
     };
     for (const auto &[type, label] : items) {
         cb->addItem(makeTintedSvgQIcon(iconTypeToString(type), tint, 15), label, static_cast<int>(type));
@@ -102,7 +103,7 @@ QString slugifyDeviceId(const QString &name) {
 QString providerTagLabel(const DeviceConfig &dc) {
     if (dc.provider == QLatin1String("usb_wired")) {
         return dc.sourceId.compare(QLatin1String("manual"), Qt::CaseInsensitive) == 0
-                   ? QStringLiteral("USB · вручну")
+                   ? trText("USB · manual", "USB · вручну")
                    : QStringLiteral("USB · %1").arg(dc.sourceId);
     }
     if (dc.provider == QLatin1String("upower")) return QStringLiteral("Bluetooth / UPower");
@@ -118,7 +119,7 @@ QString providerTagLabel(const DeviceConfig &dc) {
     if (dc.provider == QLatin1String("keychron_hid")) return QStringLiteral("Keychron / Lemokey");
     if (dc.provider == QLatin1String("rongyuan_hid")) return QStringLiteral("Akko / MonsGeek");
     if (dc.provider == QLatin1String("mchose_hid")) return QStringLiteral("MCHOSE HID");
-    return QStringLiteral("Бездротовий HID");
+    return trText("Wireless HID", "Бездротовий HID");
 }
 
 QHBoxLayout *makeToggleRow(const QString &title, const QString &subtitle, ToggleSwitch *sw, QWidget *parent) {
@@ -175,7 +176,7 @@ void SettingsWindow::refreshLists() {
     m_discoveryInFlight = true;
     if (m_rescanBtn) {
         m_rescanBtn->setEnabled(false);
-        m_rescanBtn->setText(QStringLiteral("Пошук…"));
+        m_rescanBtn->setText(trText("Scanning...", "Пошук…"));
     }
     populateTracked();
     populateAvailable();
@@ -207,9 +208,11 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
     auto *searchRow = new QHBoxLayout();
     searchRow->setSpacing(8);
     m_searchEdit = new QLineEdit(addPage);
-    m_searchEdit->setPlaceholderText(QStringLiteral("Пошук за назвою, шиною (USB/HID) або VID:PID…"));
+    m_searchEdit->setPlaceholderText(trText(
+        "Search by name, bus (USB/HID), or VID:PID...",
+        "Пошук за назвою, шиною (USB/HID) або VID:PID…"));
     m_searchEdit->setClearButtonEnabled(true);
-    m_rescanBtn = new QPushButton(QStringLiteral("Оновити список"), addPage);
+    m_rescanBtn = new QPushButton(trText("Rescan", "Оновити список"), addPage);
     m_rescanBtn->setObjectName(QStringLiteral("secondaryBtn"));
     m_rescanBtn->setCursor(Qt::PointingHandCursor);
     searchRow->addWidget(m_searchEdit, 1);
@@ -218,8 +221,8 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
 
     auto *filterRow = new QHBoxLayout();
     m_discoverFilterSeg = new SegmentedControl(addPage);
-    m_discoverFilterSeg->addOption(QStringLiteral("all"), QStringLiteral("Усі пристрої"));
-    m_discoverFilterSeg->addOption(QStringLiteral("wireless"), QStringLiteral("Бездротові"));
+    m_discoverFilterSeg->addOption(QStringLiteral("all"), trText("All devices", "Усі пристрої"));
+    m_discoverFilterSeg->addOption(QStringLiteral("wireless"), trText("Wireless", "Бездротові"));
     m_discoverFilterSeg->addOption(QStringLiteral("usb"), QStringLiteral("USB / HID"));
     m_discoverFilterSeg->setCurrentId(QStringLiteral("all"));
     filterRow->addWidget(m_discoverFilterSeg);
@@ -247,7 +250,10 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
     manualLay->setContentsMargins(14, 10, 14, 10);
     manualLay->setSpacing(8);
 
-    m_manualToggleBtn = new QPushButton(QStringLiteral("Додати пристрій вручну (власний VID:PID або веб-хаб)"), manualCard);
+    m_manualToggleBtn = new QPushButton(
+        trText("Add device manually (custom VID:PID or web hub)",
+               "Додати пристрій вручну (власний VID:PID або веб-хаб)"),
+        manualCard);
     m_manualToggleBtn->setObjectName(QStringLiteral("collapseToggleBtn"));
     m_manualToggleBtn->setCheckable(true);
     m_manualToggleBtn->setCursor(Qt::PointingHandCursor);
@@ -262,10 +268,10 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
     auto *mRow1 = new QHBoxLayout();
     mRow1->setSpacing(8);
     m_manualNameEdit = new QLineEdit(m_manualFormContainer);
-    m_manualNameEdit->setPlaceholderText(QStringLiteral("Назва (напр. Magger 68HE)"));
+    m_manualNameEdit->setPlaceholderText(trText("Name (e.g. Magger 68HE)", "Назва (напр. Magger 68HE)"));
     m_manualIconCombo = makeIconCombo(IconType::Keyboard, m_isLight, m_manualFormContainer);
     m_manualVidPidEdit = new QLineEdit(m_manualFormContainer);
-    m_manualVidPidEdit->setPlaceholderText(QStringLiteral("VID:PID (необов'язково)"));
+    m_manualVidPidEdit->setPlaceholderText(trText("VID:PID (optional)", "VID:PID (необов'язково)"));
     m_manualVidPidEdit->setProperty("mono", true);
     m_manualVidPidEdit->setMaximumWidth(175);
     mRow1->addWidget(m_manualNameEdit, 2);
@@ -276,8 +282,10 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
     auto *mRow2 = new QHBoxLayout();
     mRow2->setSpacing(8);
     m_manualUrlEdit = new QLineEdit(m_manualFormContainer);
-    m_manualUrlEdit->setPlaceholderText(QStringLiteral("URL веб-хабу Chrome (напр. https://luminkey.club/)"));
-    auto *manualAddBtn = new QPushButton(QStringLiteral("Додати у віджет"), m_manualFormContainer);
+    m_manualUrlEdit->setPlaceholderText(trText(
+        "Chrome web hub URL (e.g. https://luminkey.club/)",
+        "URL веб-хабу Chrome (напр. https://luminkey.club/)"));
+    auto *manualAddBtn = new QPushButton(trText("Add to widget", "Додати у віджет"), m_manualFormContainer);
     manualAddBtn->setObjectName(QStringLiteral("primaryBtn"));
     manualAddBtn->setCursor(Qt::PointingHandCursor);
     mRow2->addWidget(m_manualUrlEdit, 1);
@@ -309,7 +317,7 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
         m_manualStatusLbl->setVisible(false);
         const QString name = m_manualNameEdit->text().trimmed();
         if (name.isEmpty()) {
-            m_manualStatusLbl->setText(QStringLiteral("Вкажіть назву пристрою."));
+            m_manualStatusLbl->setText(trText("Please enter a device name.", "Вкажіть назву пристрою."));
             m_manualStatusLbl->setVisible(true);
             return;
         }
@@ -318,7 +326,9 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
         if (!rawUrl.isEmpty()) {
             normalizedUrl = WebHubLauncher::normalizeHubUrl(rawUrl);
             if (normalizedUrl.isEmpty()) {
-                m_manualStatusLbl->setText(QStringLiteral("Некоректний URL (використовуйте http:// або https://)."));
+                m_manualStatusLbl->setText(trText(
+                    "Invalid URL (use http:// or https://).",
+                    "Некоректний URL (використовуйте http:// або https://)."));
                 m_manualStatusLbl->setVisible(true);
                 return;
             }
@@ -328,7 +338,9 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
         if (!rawVidPid.isEmpty()) {
             uint16_t vid = 0, pid = 0;
             if (!UsbWiredProvider::parseVidPid(rawVidPid, vid, pid)) {
-                m_manualStatusLbl->setText(QStringLiteral("Некоректний формат VID:PID (приклад: 19f5:fe24)."));
+                m_manualStatusLbl->setText(trText(
+                    "Invalid VID:PID format (example: 19f5:fe24).",
+                    "Некоректний формат VID:PID (приклад: 19f5:fe24)."));
                 m_manualStatusLbl->setVisible(true);
                 return;
             }
@@ -359,7 +371,7 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
             setDevicesSubView(false);
             populateTracked();
             populateAvailable();
-            showToast(QStringLiteral("Додано «%1»").arg(name));
+            showToast(trText("Added \"%1\"", "Додано «%1»").arg(name));
         }
     });
 }
@@ -371,9 +383,10 @@ void SettingsWindow::populateTracked() {
     const QList<DeviceConfig> tracked = m_deviceManager->trackedDevices();
     if (tracked.isEmpty()) {
         auto *emptyCard = new SettingCard(
-            QStringLiteral("Ще немає доданих девайсів"),
-            QStringLiteral("Натисніть «+ Додати пристрій» угорі, щоб знайти бездротові миші, клавіатури, навушники або USB-пристрої."));
-        auto *addBtn = new QPushButton(QStringLiteral("+ Знайти пристрої"), emptyCard);
+            trText("No devices added yet", "Ще немає доданих девайсів"),
+            trText("Click \"+ Add device\" above to discover wireless mice, keyboards, headsets, or USB devices.",
+                   "Натисніть «+ Додати пристрій» угорі, щоб знайти бездротові миші, клавіатури, навушники або USB-пристрої."));
+        auto *addBtn = new QPushButton(trText("+ Find devices", "+ Знайти пристрої"), emptyCard);
         addBtn->setObjectName(QStringLiteral("primaryBtn"));
         addBtn->setCursor(Qt::PointingHandCursor);
         addBtn->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
@@ -428,7 +441,7 @@ void SettingsWindow::populateTracked() {
         infoCol->addLayout(titleRow);
 
         QStringList metaParts = {providerTagLabel(dc)};
-        if (!hubHost.isEmpty()) metaParts.append(QStringLiteral("Хаб: ") + hubHost);
+        if (!hubHost.isEmpty()) metaParts.append(trText("Hub: ", "Хаб: ") + hubHost);
         auto *subLbl = new QLabel(metaParts.join(QStringLiteral(" · ")), card);
         subLbl->setObjectName(QStringLiteral("cardSubtitle"));
         infoCol->addWidget(subLbl);
@@ -452,7 +465,7 @@ void SettingsWindow::populateTracked() {
         auto *btnRow = new QHBoxLayout();
         btnRow->setSpacing(6);
         if (!dc.hubUrl.isEmpty()) {
-            auto *hubBtn = new QPushButton(QStringLiteral("Хаб"), card);
+            auto *hubBtn = new QPushButton(trText("Hub", "Хаб"), card);
             hubBtn->setObjectName(QStringLiteral("ghostBtn"));
             hubBtn->setCursor(Qt::PointingHandCursor);
             connect(hubBtn, &QPushButton::clicked, this, [this, id = dc.id]() {
@@ -461,7 +474,8 @@ void SettingsWindow::populateTracked() {
             btnRow->addWidget(hubBtn);
         }
         const bool isEditing = (m_editingDeviceId == dc.id);
-        auto *editBtn = new QPushButton(isEditing ? QStringLiteral("Згорнути") : QStringLiteral("Змінити"), card);
+        auto *editBtn = new QPushButton(
+            isEditing ? trText("Collapse", "Згорнути") : trText("Edit", "Змінити"), card);
         editBtn->setObjectName(QStringLiteral("secondaryBtn"));
         editBtn->setCursor(Qt::PointingHandCursor);
         connect(editBtn, &QPushButton::clicked, this, [this, id = dc.id]() {
@@ -470,7 +484,7 @@ void SettingsWindow::populateTracked() {
         });
         btnRow->addWidget(editBtn);
 
-        auto *rmBtn = new QPushButton(QStringLiteral("Видалити"), card);
+        auto *rmBtn = new QPushButton(trText("Remove", "Видалити"), card);
         rmBtn->setObjectName(QStringLiteral("dangerBtn"));
         rmBtn->setCursor(Qt::PointingHandCursor);
         connect(rmBtn, &QPushButton::clicked, this, [this, id = dc.id, name = dc.displayName]() {
@@ -478,7 +492,7 @@ void SettingsWindow::populateTracked() {
             m_deviceManager->removeDevice(id);
             populateTracked();
             populateAvailable();
-            showToast(QStringLiteral("Видалено «%1»").arg(name));
+            showToast(trText("Removed \"%1\"", "Видалено «%1»").arg(name));
         });
         btnRow->addWidget(rmBtn);
         topRow->addLayout(btnRow);
@@ -497,21 +511,21 @@ void SettingsWindow::populateTracked() {
             auto *editRow2 = new QHBoxLayout();
             editRow2->setSpacing(8);
             auto *urlEdit = new QLineEdit(dc.hubUrl, card);
-            urlEdit->setPlaceholderText(QStringLiteral("URL веб-хабу Chrome (необов'язково)"));
+            urlEdit->setPlaceholderText(trText("Chrome web hub URL (optional)", "URL веб-хабу Chrome (необов'язково)"));
             editRow2->addWidget(urlEdit, 1);
 
             if (!wiredOnly) {
-                auto *resetCycleBtn = new QPushButton(QStringLiteral("Скинути цикл"), card);
+                auto *resetCycleBtn = new QPushButton(trText("Reset cycle", "Скинути цикл"), card);
                 resetCycleBtn->setObjectName(QStringLiteral("ghostBtn"));
                 resetCycleBtn->setCursor(Qt::PointingHandCursor);
                 connect(resetCycleBtn, &QPushButton::clicked, this, [this, id = dc.id]() {
                     m_deviceManager->resetDeviceCycle(id);
-                    showToast(QStringLiteral("Цикл розряду скинуто"));
+                    showToast(trText("Discharge cycle reset", "Цикл розряду скинуто"));
                 });
                 editRow2->addWidget(resetCycleBtn);
             }
 
-            auto *saveBtn = new QPushButton(QStringLiteral("Зберегти"), card);
+            auto *saveBtn = new QPushButton(trText("Save", "Зберегти"), card);
             saveBtn->setObjectName(QStringLiteral("primaryBtn"));
             saveBtn->setCursor(Qt::PointingHandCursor);
             editRow2->addWidget(saveBtn);
@@ -520,19 +534,19 @@ void SettingsWindow::populateTracked() {
             connect(saveBtn, &QPushButton::clicked, this, [this, id = dc.id, nameEdit, iconCombo, urlEdit]() {
                 const QString newName = nameEdit->text().trimmed();
                 if (newName.isEmpty()) {
-                    showToast(QStringLiteral("Назва не може бути порожньою"), true);
+                    showToast(trText("Name cannot be empty", "Назва не може бути порожньою"), true);
                     return;
                 }
                 const QString rawUrl = urlEdit->text().trimmed();
                 if (!rawUrl.isEmpty() && WebHubLauncher::normalizeHubUrl(rawUrl).isEmpty()) {
-                    showToast(QStringLiteral("Некоректний URL веб-хабу"), true);
+                    showToast(trText("Invalid web hub URL", "Некоректний URL веб-хабу"), true);
                     return;
                 }
                 m_deviceManager->updateDeviceMeta(
                     id, newName, static_cast<IconType>(iconCombo->currentData().toInt()), rawUrl, true);
                 m_editingDeviceId.clear();
                 populateTracked();
-                showToast(QStringLiteral("Зміни збережено"));
+                showToast(trText("Changes saved", "Зміни збережено"));
             });
         }
 
@@ -641,10 +655,11 @@ void SettingsWindow::populateAvailable() {
         row->addLayout(metaCol, 1);
 
         if (it.alreadyAdded) {
-            row->addWidget(makePill(QStringLiteral("Додано"), QStringLiteral("muted"), card));
+            row->addWidget(makePill(trText("Added", "Додано"), QStringLiteral("muted"), card));
         } else if (!it.permissionDenied) {
             const bool isCfg = (m_configuringAvailableKey == it.key);
-            auto *addBtn = new QPushButton(isCfg ? QStringLiteral("Скасувати") : QStringLiteral("Додати"), card);
+            auto *addBtn = new QPushButton(
+                isCfg ? trText("Cancel", "Скасувати") : trText("Add", "Додати"), card);
             addBtn->setObjectName(isCfg ? QStringLiteral("secondaryBtn") : QStringLiteral("primaryBtn"));
             addBtn->setCursor(Qt::PointingHandCursor);
             connect(addBtn, &QPushButton::clicked, this, [this, key = it.key]() {
@@ -667,8 +682,8 @@ void SettingsWindow::populateAvailable() {
             auto *cfgRow2 = new QHBoxLayout();
             cfgRow2->setSpacing(8);
             auto *uEdit = new QLineEdit(it.defaultHubUrl, card);
-            uEdit->setPlaceholderText(QStringLiteral("URL веб-хабу Chrome (необов'язково)"));
-            auto *confirmBtn = new QPushButton(QStringLiteral("Підтвердити"), card);
+            uEdit->setPlaceholderText(trText("Chrome web hub URL (optional)", "URL веб-хабу Chrome (необов'язково)"));
+            auto *confirmBtn = new QPushButton(trText("Confirm", "Підтвердити"), card);
             confirmBtn->setObjectName(QStringLiteral("primaryBtn"));
             confirmBtn->setCursor(Qt::PointingHandCursor);
             cfgRow2->addWidget(uEdit, 1);
@@ -678,7 +693,7 @@ void SettingsWindow::populateAvailable() {
             connect(confirmBtn, &QPushButton::clicked, this, [this, it, nEdit, iCombo, uEdit]() {
                 const QString name = nEdit->text().trimmed();
                 if (name.isEmpty()) {
-                    showToast(QStringLiteral("Назва не може бути порожньою"), true);
+                    showToast(trText("Name cannot be empty", "Назва не може бути порожньою"), true);
                     return;
                 }
                 const QString rawUrl = uEdit->text().trimmed();
@@ -686,7 +701,8 @@ void SettingsWindow::populateAvailable() {
                 if (!rawUrl.isEmpty()) {
                     normalizedUrl = WebHubLauncher::normalizeHubUrl(rawUrl);
                     if (normalizedUrl.isEmpty()) {
-                        showToast(QStringLiteral("Некоректний URL (використовуйте http:// або https://)"), true);
+                        showToast(trText("Invalid URL (use http:// or https://)",
+                                         "Некоректний URL (використовуйте http:// або https://)"), true);
                         return;
                     }
                 }
@@ -708,7 +724,7 @@ void SettingsWindow::populateAvailable() {
                     setDevicesSubView(false);
                     populateTracked();
                     populateAvailable();
-                    showToast(QStringLiteral("Додано «%1»").arg(name));
+                    showToast(trText("Added \"%1\"", "Додано «%1»").arg(name));
                 }
             });
         }
@@ -719,8 +735,9 @@ void SettingsWindow::populateAvailable() {
     if (visibleCount == 0) {
         auto *lbl = new QLabel(
             m_discoveryInFlight
-                ? QStringLiteral("Сканування підключених пристроїв…")
-                : QStringLiteral("За цим фільтром пристроїв не знайдено. Спробуйте інший запит або додайте вручну нижче."),
+                ? trText("Scanning connected devices...", "Сканування підключених пристроїв…")
+                : trText("No devices match this filter. Try another query or add manually below.",
+                         "За цим фільтром пристроїв не знайдено. Спробуйте інший запит або додайте вручну нижче."),
             nullptr);
         lbl->setObjectName(QStringLiteral("sectionHint"));
         lbl->setWordWrap(true);
@@ -742,11 +759,12 @@ void SettingsWindow::buildAppearancePage(QWidget *parent) {
 
     // 2. Glass Material Card
     auto *glassCard = new SettingCard(
-        QStringLiteral("Матеріал скла"),
-        QStringLiteral("Оптичне заломлення фону або класичне напівпрозоре матове скло"));
+        trText("Glass material", "Матеріал скла"),
+        trText("Optical backdrop refraction or classic translucent frosted glass",
+               "Оптичне заломлення фону або класичне напівпрозоре матове скло"));
     m_glassStyleSeg = new SegmentedControl(glassCard);
     m_glassStyleSeg->addOption(QStringLiteral("liquid"), QStringLiteral("Liquid Glass"));
-    m_glassStyleSeg->addOption(QStringLiteral("classic"), QStringLiteral("Класичне"));
+    m_glassStyleSeg->addOption(QStringLiteral("classic"), trText("Classic", "Класичне"));
     connect(m_glassStyleSeg, &SegmentedControl::selectionChanged, this, [this](const QString &key) {
         if (m_syncingControls || !m_deviceManager) return;
         AppearanceConfig cfg = m_deviceManager->appearance();
@@ -759,7 +777,7 @@ void SettingsWindow::buildAppearancePage(QWidget *parent) {
     auto *refrRow = new QHBoxLayout(m_refractionRowWidget);
     refrRow->setContentsMargins(0, 0, 0, 0);
     refrRow->setSpacing(12);
-    auto *refrLbl = new QLabel(QStringLiteral("Заломлення"), m_refractionRowWidget);
+    auto *refrLbl = new QLabel(trText("Refraction", "Заломлення"), m_refractionRowWidget);
     refrLbl->setObjectName(QStringLiteral("fieldLabel"));
     refrLbl->setFixedWidth(112);
     m_refractionSlider = new QSlider(Qt::Horizontal, m_refractionRowWidget);
@@ -783,7 +801,7 @@ void SettingsWindow::buildAppearancePage(QWidget *parent) {
 
     auto *opRow = new QHBoxLayout();
     opRow->setSpacing(12);
-    auto *opLbl = new QLabel(QStringLiteral("Щільність скла"), glassCard);
+    auto *opLbl = new QLabel(trText("Glass density", "Щільність скла"), glassCard);
     opLbl->setObjectName(QStringLiteral("fieldLabel"));
     opLbl->setFixedWidth(112);
     m_opacitySlider = new QSlider(Qt::Horizontal, glassCard);
@@ -807,23 +825,23 @@ void SettingsWindow::buildAppearancePage(QWidget *parent) {
     vbox->addWidget(glassCard);
 
     // 3. Theme Card
-    auto *themeCard = new SettingCard(QStringLiteral("Тема оформлення"));
-    auto *refreshEnvBtn = new QPushButton(QStringLiteral("Оновити зі шпалер"), themeCard);
+    auto *themeCard = new SettingCard(trText("Theme", "Тема оформлення"));
+    auto *refreshEnvBtn = new QPushButton(trText("Refresh from wallpaper", "Оновити зі шпалер"), themeCard);
     refreshEnvBtn->setObjectName(QStringLiteral("ghostBtn"));
     refreshEnvBtn->setCursor(Qt::PointingHandCursor);
     connect(refreshEnvBtn, &QPushButton::clicked, this, [this]() {
         if (m_themeEngine) {
             m_themeEngine->refreshFromEnvironment();
-            showToast(QStringLiteral("Тему та шпалери оновлено"));
+            showToast(trText("Theme and wallpaper refreshed", "Тему та шпалери оновлено"));
         }
     });
     themeCard->headerLayout()->addWidget(refreshEnvBtn);
 
     m_themeModeSeg = new SegmentedControl(themeCard);
-    m_themeModeSeg->addOption(QStringLiteral("system"), QStringLiteral("Система"));
-    m_themeModeSeg->addOption(QStringLiteral("wallpaper"), QStringLiteral("Під шпалери"));
-    m_themeModeSeg->addOption(QStringLiteral("dark"), QStringLiteral("Темна"));
-    m_themeModeSeg->addOption(QStringLiteral("light"), QStringLiteral("Світла"));
+    m_themeModeSeg->addOption(QStringLiteral("system"), trText("System", "Система"));
+    m_themeModeSeg->addOption(QStringLiteral("wallpaper"), trText("Wallpaper", "Під шпалери"));
+    m_themeModeSeg->addOption(QStringLiteral("dark"), trText("Dark", "Темна"));
+    m_themeModeSeg->addOption(QStringLiteral("light"), trText("Light", "Світла"));
     connect(m_themeModeSeg, &SegmentedControl::selectionChanged, this, [this](const QString &key) {
         if (m_syncingControls || !m_deviceManager) return;
         AppearanceConfig cfg = m_deviceManager->appearance();
@@ -842,17 +860,17 @@ void SettingsWindow::buildAppearancePage(QWidget *parent) {
     vbox->addWidget(themeCard);
 
     // 4. Gradient Border Card
-    auto *borderCard = new SettingCard(QStringLiteral("Градієнтна обводка"));
+    auto *borderCard = new SettingCard(trText("Gradient border", "Градієнтна обводка"));
 
     auto *styleRow = new QHBoxLayout();
     styleRow->setSpacing(10);
-    auto *styleLbl = new QLabel(QStringLiteral("Інтенсивність"), borderCard);
+    auto *styleLbl = new QLabel(trText("Intensity", "Інтенсивність"), borderCard);
     styleLbl->setObjectName(QStringLiteral("fieldLabel"));
     styleLbl->setFixedWidth(112);
     m_borderStyleSeg = new SegmentedControl(borderCard);
-    m_borderStyleSeg->addOption(QStringLiteral("off"), QStringLiteral("Вимкнено"));
-    m_borderStyleSeg->addOption(QStringLiteral("subtle"), QStringLiteral("Тонка"));
-    m_borderStyleSeg->addOption(QStringLiteral("vivid"), QStringLiteral("Яскрава"));
+    m_borderStyleSeg->addOption(QStringLiteral("off"), trText("Off", "Вимкнено"));
+    m_borderStyleSeg->addOption(QStringLiteral("subtle"), trText("Subtle", "Тонка"));
+    m_borderStyleSeg->addOption(QStringLiteral("vivid"), trText("Vivid", "Яскрава"));
     connect(m_borderStyleSeg, &SegmentedControl::selectionChanged, this, [this](const QString &key) {
         if (m_syncingControls || !m_deviceManager) return;
         AppearanceConfig cfg = m_deviceManager->appearance();
@@ -866,14 +884,14 @@ void SettingsWindow::buildAppearancePage(QWidget *parent) {
 
     auto *srcRow = new QHBoxLayout();
     srcRow->setSpacing(10);
-    auto *srcLbl = new QLabel(QStringLiteral("Джерело кольору"), borderCard);
+    auto *srcLbl = new QLabel(trText("Color source", "Джерело кольору"), borderCard);
     srcLbl->setObjectName(QStringLiteral("fieldLabel"));
     srcLbl->setFixedWidth(112);
     m_gradientSourceSeg = new SegmentedControl(borderCard);
-    m_gradientSourceSeg->addOption(QStringLiteral("preset"), QStringLiteral("Пресет"));
-    m_gradientSourceSeg->addOption(QStringLiteral("wallpaper"), QStringLiteral("Зі шпалер"));
-    m_gradientSourceSeg->addOption(QStringLiteral("system"), QStringLiteral("Система"));
-    m_gradientSourceSeg->addOption(QStringLiteral("custom"), QStringLiteral("Свої"));
+    m_gradientSourceSeg->addOption(QStringLiteral("preset"), trText("Preset", "Пресет"));
+    m_gradientSourceSeg->addOption(QStringLiteral("wallpaper"), trText("Wallpaper", "Зі шпалер"));
+    m_gradientSourceSeg->addOption(QStringLiteral("system"), trText("System", "Система"));
+    m_gradientSourceSeg->addOption(QStringLiteral("custom"), trText("Custom", "Свої"));
     connect(m_gradientSourceSeg, &SegmentedControl::selectionChanged, this, [this](const QString &key) {
         if (m_syncingControls || !m_deviceManager) return;
         AppearanceConfig cfg = m_deviceManager->appearance();
@@ -924,7 +942,7 @@ void SettingsWindow::buildAppearancePage(QWidget *parent) {
     m_customColor1Btn->setCursor(Qt::PointingHandCursor);
     connect(m_customColor1Btn, &QPushButton::clicked, this, [this]() {
         AppearanceConfig cfg = m_deviceManager->appearance();
-        const QColor c = QColorDialog::getColor(QColor(cfg.customColor1), this, QStringLiteral("Колір 1 градієнта"));
+        const QColor c = QColorDialog::getColor(QColor(cfg.customColor1), this, trText("Gradient color 1", "Колір 1 градієнта"));
         if (c.isValid()) {
             cfg.customColor1 = c.name(QColor::HexRgb).toLower();
             cfg.gradientSource = QStringLiteral("custom");
@@ -937,7 +955,7 @@ void SettingsWindow::buildAppearancePage(QWidget *parent) {
     m_customColor2Btn->setCursor(Qt::PointingHandCursor);
     connect(m_customColor2Btn, &QPushButton::clicked, this, [this]() {
         AppearanceConfig cfg = m_deviceManager->appearance();
-        const QColor c = QColorDialog::getColor(QColor(cfg.customColor2), this, QStringLiteral("Колір 2 градієнта"));
+        const QColor c = QColorDialog::getColor(QColor(cfg.customColor2), this, trText("Gradient color 2", "Колір 2 градієнта"));
         if (c.isValid()) {
             cfg.customColor2 = c.name(QColor::HexRgb).toLower();
             cfg.gradientSource = QStringLiteral("custom");
@@ -979,17 +997,18 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
 
     // 1. Display, Layout & Free Resize Card
     auto *layoutCard = new SettingCard(
-        QStringLiteral("Відображення і розмір"),
-        QStringLiteral("Тягніть будь-який край або кут віджета для вільного ресайзу; подвійний клік по краю скидає розмір"));
+        trText("Display & size", "Відображення і розмір"),
+        trText("Drag any edge or corner of the widget to resize freely; double-click an edge to reset",
+               "Тягніть будь-який край або кут віджета для вільного ресайзу; подвійний клік по краю скидає розмір"));
 
     auto *modeRow = new QHBoxLayout();
     modeRow->setSpacing(10);
-    auto *modeLbl = new QLabel(QStringLiteral("Режим"), layoutCard);
+    auto *modeLbl = new QLabel(trText("Mode", "Режим"), layoutCard);
     modeLbl->setObjectName(QStringLiteral("fieldLabel"));
     modeLbl->setFixedWidth(112);
     m_displayModeSeg = new SegmentedControl(layoutCard);
-    m_displayModeSeg->addOption(QStringLiteral("detailed"), QStringLiteral("Детальний"));
-    m_displayModeSeg->addOption(QStringLiteral("minimal"), QStringLiteral("Мінімалізм"));
+    m_displayModeSeg->addOption(QStringLiteral("detailed"), trText("Detailed", "Детальний"));
+    m_displayModeSeg->addOption(QStringLiteral("minimal"), trText("Minimal", "Мінімалізм"));
     connect(m_displayModeSeg, &SegmentedControl::selectionChanged, this, [this](const QString &id) {
         if (m_syncingControls || !m_deviceManager) return;
         m_deviceManager->setMinimalMode(id == QLatin1String("minimal"));
@@ -1001,13 +1020,13 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
 
     auto *layRow = new QHBoxLayout();
     layRow->setSpacing(10);
-    auto *layLbl = new QLabel(QStringLiteral("Макет"), layoutCard);
+    auto *layLbl = new QLabel(trText("Layout", "Макет"), layoutCard);
     layLbl->setObjectName(QStringLiteral("fieldLabel"));
     layLbl->setFixedWidth(112);
     m_layoutModeSeg = new SegmentedControl(layoutCard);
-    m_layoutModeSeg->addOption(QStringLiteral("horizontal"), QStringLiteral("Горизонтальний"));
-    m_layoutModeSeg->addOption(QStringLiteral("vertical"), QStringLiteral("Вертикальний"));
-    m_layoutModeSeg->addOption(QStringLiteral("grid"), QStringLiteral("Сітка 2×N"));
+    m_layoutModeSeg->addOption(QStringLiteral("horizontal"), trText("Horizontal", "Горизонтальний"));
+    m_layoutModeSeg->addOption(QStringLiteral("vertical"), trText("Vertical", "Вертикальний"));
+    m_layoutModeSeg->addOption(QStringLiteral("grid"), trText("2×N Grid", "Сітка 2×N"));
     connect(m_layoutModeSeg, &SegmentedControl::selectionChanged, this, [this](const QString &id) {
         if (m_syncingControls || !m_deviceManager) return;
         m_deviceManager->setLayoutMode(id);
@@ -1019,7 +1038,7 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
 
     auto *scaleRow = new QHBoxLayout();
     scaleRow->setSpacing(12);
-    auto *scaleLbl = new QLabel(QStringLiteral("Масштаб"), layoutCard);
+    auto *scaleLbl = new QLabel(trText("Scale", "Масштаб"), layoutCard);
     scaleLbl->setObjectName(QStringLiteral("fieldLabel"));
     scaleLbl->setFixedWidth(112);
     m_scaleSlider = new QSlider(Qt::Horizontal, layoutCard);
@@ -1041,17 +1060,17 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
 
     auto *sizeRow = new QHBoxLayout();
     sizeRow->setSpacing(10);
-    auto *sizeLbl = new QLabel(QStringLiteral("Розмір вікна"), layoutCard);
+    auto *sizeLbl = new QLabel(trText("Window size", "Розмір вікна"), layoutCard);
     sizeLbl->setObjectName(QStringLiteral("fieldLabel"));
     sizeLbl->setFixedWidth(112);
-    m_customSizeReadoutLbl = makePill(QStringLiteral("Авторозмір"), QStringLiteral("neutral"), layoutCard, true);
-    m_resetSizeBtn = new QPushButton(QStringLiteral("Скинути розмір"), layoutCard);
+    m_customSizeReadoutLbl = makePill(trText("Auto size", "Авторозмір"), QStringLiteral("neutral"), layoutCard, true);
+    m_resetSizeBtn = new QPushButton(trText("Reset size", "Скинути розмір"), layoutCard);
     m_resetSizeBtn->setObjectName(QStringLiteral("secondaryBtn"));
     m_resetSizeBtn->setCursor(Qt::PointingHandCursor);
     connect(m_resetSizeBtn, &QPushButton::clicked, this, [this]() {
         if (m_deviceManager) {
             m_deviceManager->resetCustomWindowSize();
-            showToast(QStringLiteral("Розмір скинуто до авто"));
+            showToast(trText("Size reset to auto", "Розмір скинуто до авто"));
         }
     });
     sizeRow->addWidget(sizeLbl);
@@ -1066,8 +1085,9 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
         m_deviceManager->setWidgetVisible(checked);
     });
     layoutCard->bodyLayout()->addLayout(makeToggleRow(
-        QStringLiteral("Показувати віджет на робочому столі"),
-        QStringLiteral("Можна швидко перемикати кліком по іконці в системному треї"),
+        trText("Show widget on desktop", "Показувати віджет на робочому столі"),
+        trText("Can be toggled quickly by clicking the system tray icon",
+               "Можна швидко перемикати кліком по іконці в системному треї"),
         m_widgetVisibleSwitch, layoutCard));
 
     m_lockPositionSwitch = new ToggleSwitch(layoutCard);
@@ -1076,25 +1096,27 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
         m_deviceManager->setLockPosition(checked);
     });
     layoutCard->bodyLayout()->addLayout(makeToggleRow(
-        QStringLiteral("Заблокувати позицію і розмір"),
-        QStringLiteral("Забороняє випадкове перетягування чи ресайз; кліки по веб-хабах лишаються активними"),
+        trText("Lock position and size", "Заблокувати позицію і розмір"),
+        trText("Prevents accidental dragging or resizing; web hub clicks remain active",
+               "Забороняє випадкове перетягування чи ресайз; кліки по веб-хабах лишаються активними"),
         m_lockPositionSwitch, layoutCard));
     vbox->addWidget(layoutCard);
 
     // 2. Live Wallpaper & FPS Performance Card
     auto *fpsCard = new SettingCard(
-        QStringLiteral("Живі шпалери (Wallpaper Engine) і FPS"),
-        QStringLiteral("Керування плавністю анімації скла та енергоспоживанням у фоні"));
-    m_liveStatusPill = makePill(QStringLiteral("Статичні шпалери"), QStringLiteral("neutral"), fpsCard, true);
+        trText("Live wallpaper (Wallpaper Engine) & FPS", "Живі шпалери (Wallpaper Engine) і FPS"),
+        trText("Control glass animation smoothness and background power usage",
+               "Керування плавністю анімації скла та енергоспоживанням у фоні"));
+    m_liveStatusPill = makePill(trText("Static wallpaper", "Статичні шпалери"), QStringLiteral("neutral"), fpsCard, true);
     fpsCard->headerLayout()->addWidget(m_liveStatusPill);
 
     auto *fpsRow = new QHBoxLayout();
     fpsRow->setSpacing(10);
-    auto *fpsLbl = new QLabel(QStringLiteral("Ліміт FPS"), fpsCard);
+    auto *fpsLbl = new QLabel(trText("FPS limit", "Ліміт FPS"), fpsCard);
     fpsLbl->setObjectName(QStringLiteral("fieldLabel"));
     fpsLbl->setFixedWidth(112);
     m_fpsLimitSeg = new SegmentedControl(fpsCard);
-    m_fpsLimitSeg->addOption(QStringLiteral("0"), QStringLiteral("Авто"));
+    m_fpsLimitSeg->addOption(QStringLiteral("0"), trText("Auto", "Авто"));
     m_fpsLimitSeg->addOption(QStringLiteral("60"), QStringLiteral("60 FPS"));
     m_fpsLimitSeg->addOption(QStringLiteral("30"), QStringLiteral("30 FPS"));
     m_fpsLimitSeg->addOption(QStringLiteral("15"), QStringLiteral("15 FPS"));
@@ -1103,8 +1125,8 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
         if (m_syncingControls || !m_deviceManager) return;
         m_deviceManager->setLiveWallpaperFpsLimit(id.toInt());
         showToast(id == QLatin1String("0")
-                      ? QStringLiteral("FPS синхронізовано з частотою монітора")
-                      : QStringLiteral("Ліміт FPS: %1").arg(id));
+                      ? trText("FPS synced to monitor refresh rate", "FPS синхронізовано з частотою монітора")
+                      : trText("FPS limit: %1", "Ліміт FPS: %1").arg(id));
     });
     fpsRow->addWidget(fpsLbl);
     fpsRow->addWidget(m_fpsLimitSeg);
@@ -1117,11 +1139,13 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
         m_deviceManager->setLiveWallpaperPaused(checked);
     });
     fpsCard->bodyLayout()->addLayout(makeToggleRow(
-        QStringLiteral("Пауза оновлення живих шпалер"),
+        trText("Pause live wallpaper updates", "Пауза оновлення живих шпалер"),
 #ifdef Q_OS_WIN
-        QStringLiteral("Зупиняє фонове захоплення кадрів (0% CPU); після переміщення робить один знімок"),
+        trText("Stops background frame capture (0% CPU); takes one snapshot after moving or resizing",
+               "Зупиняє фонове захоплення кадрів (0% CPU); після переміщення робить один знімок"),
 #else
-        QStringLiteral("На KDE Wayland живі шпалери розмиваються нативно через KWin GPU без навантаження на CPU"),
+        trText("On KDE Wayland, live wallpapers are blurred natively via KWin GPU with zero CPU overhead",
+               "На KDE Wayland живі шпалери розмиваються нативно через KWin GPU без навантаження на CPU"),
 #endif
         m_livePausedSwitch, fpsCard));
 
@@ -1131,8 +1155,9 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
         m_deviceManager->setPauseLiveOnFullscreen(checked);
     });
     fpsCard->bodyLayout()->addLayout(makeToggleRow(
-        QStringLiteral("Автопауза у повноекранних програмах"),
-        QStringLiteral("Автоматично призупиняє захоплення, коли екран перекритий грою чи браузером"),
+        trText("Auto-pause in fullscreen apps", "Автопауза у повноекранних програмах"),
+        trText("Automatically pauses capture when the display is covered by a game or fullscreen window",
+               "Автоматично призупиняє захоплення, коли екран перекритий грою чи браузером"),
         m_pauseFullscreenSwitch, fpsCard));
 #ifndef Q_OS_WIN
     m_livePausedSwitch->setEnabled(false);
@@ -1142,12 +1167,13 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
 
     // 3. System Tray Icon Card
     auto *trayCard = new SettingCard(
-        QStringLiteral("Іконка в системному треї"),
-        QStringLiteral("Показує кільце з живим відсотком заряду прямо на панелі завдань"));
+        trText("System tray icon", "Іконка в системному треї"),
+        trText("Displays a live battery ring percentage directly in the taskbar tray",
+               "Показує кільце з живим відсотком заряду прямо на панелі завдань"));
     m_trayModeSeg = new SegmentedControl(trayCard);
-    m_trayModeSeg->addOption(QStringLiteral("default"), QStringLiteral("Стандартна"));
-    m_trayModeSeg->addOption(QStringLiteral("lowest"), QStringLiteral("Найменший заряд"));
-    m_trayModeSeg->addOption(QStringLiteral("device"), QStringLiteral("Обраний девайс"));
+    m_trayModeSeg->addOption(QStringLiteral("default"), trText("Default", "Стандартна"));
+    m_trayModeSeg->addOption(QStringLiteral("lowest"), trText("Lowest battery", "Найменший заряд"));
+    m_trayModeSeg->addOption(QStringLiteral("device"), trText("Selected device", "Обраний девайс"));
     connect(m_trayModeSeg, &SegmentedControl::selectionChanged, this, [this](const QString &key) {
         if (m_syncingControls || !m_deviceManager) return;
         QString devId = m_deviceManager->trayDeviceId();
@@ -1163,7 +1189,7 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
     auto *tdRow = new QHBoxLayout(m_trayDeviceRow);
     tdRow->setContentsMargins(0, 0, 0, 0);
     tdRow->setSpacing(10);
-    auto *tdLbl = new QLabel(QStringLiteral("Девайс для трею"), m_trayDeviceRow);
+    auto *tdLbl = new QLabel(trText("Tray device", "Девайс для трею"), m_trayDeviceRow);
     tdLbl->setObjectName(QStringLiteral("fieldLabel"));
     tdLbl->setFixedWidth(112);
     m_trayDeviceCombo = new QComboBox(m_trayDeviceRow);
@@ -1188,14 +1214,16 @@ void SettingsWindow::buildProfilesPage(QWidget *parent) {
     outer->addWidget(createCleanScroll(parent, &vbox));
 
     auto *saveCard = new SettingCard(
-        QStringLiteral("Зберегти поточну конфігурацію як профіль"),
-        QStringLiteral("Зберігає список девайсів, тему, макет та режим відображення"));
+        trText("Save current setup as profile", "Зберегти поточну конфігурацію як профіль"),
+        trText("Saves tracked devices, theme, layout, and display mode",
+               "Зберігає список девайсів, тему, макет та режим відображення"));
 
     auto *inputRow = new QHBoxLayout();
     inputRow->setSpacing(8);
     m_profileNameEdit = new QLineEdit(saveCard);
-    m_profileNameEdit->setPlaceholderText(QStringLiteral("Назва профілю (напр. Робота, Ігри, Ноутбук)"));
-    auto *saveBtn = new QPushButton(QStringLiteral("Зберегти профіль"), saveCard);
+    m_profileNameEdit->setPlaceholderText(trText("Profile name (e.g. Work, Gaming, Laptop)",
+                                                 "Назва профілю (напр. Робота, Ігри, Ноутбук)"));
+    auto *saveBtn = new QPushButton(trText("Save profile", "Зберегти профіль"), saveCard);
     saveBtn->setObjectName(QStringLiteral("primaryBtn"));
     saveBtn->setCursor(Qt::PointingHandCursor);
     inputRow->addWidget(m_profileNameEdit, 1);
@@ -1213,8 +1241,9 @@ void SettingsWindow::buildProfilesPage(QWidget *parent) {
         m_deviceManager->setAutoSwitchProfiles(checked);
     });
     saveCard->bodyLayout()->addLayout(makeToggleRow(
-        QStringLiteral("Автоперемикання профілів"),
-        QStringLiteral("Перемикає профіль автоматично при підключенні USB-пристроїв або моніторів"),
+        trText("Auto-switch profiles", "Автоперемикання профілів"),
+        trText("Switches profile automatically when USB devices or monitors connect",
+               "Перемикає профіль автоматично при підключенні USB-пристроїв або моніторів"),
         m_autoSwitchProfilesSwitch, saveCard));
     vbox->addWidget(saveCard);
 
@@ -1227,18 +1256,18 @@ void SettingsWindow::buildProfilesPage(QWidget *parent) {
     connect(saveBtn, &QPushButton::clicked, this, [this]() {
         const QString name = m_profileNameEdit->text().trimmed();
         if (name.isEmpty()) {
-            showToast(QStringLiteral("Введіть назву профілю"), true);
+            showToast(trText("Enter a profile name", "Введіть назву профілю"), true);
             return;
         }
         const auto saved = m_profileStore.saveProfile(name, m_deviceManager->currentConfig());
         if (!saved.has_value()) {
-            showToast(QStringLiteral("Не вдалося зберегти профіль"), true);
+            showToast(trText("Failed to save profile", "Не вдалося зберегти профіль"), true);
             return;
         }
         m_profileNameEdit->clear();
         m_deviceManager->notifyProfilesChanged();
         populateProfiles();
-        showToast(QStringLiteral("Профіль «%1» збережено").arg(saved->name));
+        showToast(trText("Profile \"%1\" saved", "Профіль «%1» збережено").arg(saved->name));
     });
 }
 
@@ -1249,7 +1278,7 @@ void SettingsWindow::populateProfiles() {
     const QList<UserConfigProfile> profiles = m_profileStore.listProfiles();
     const QString activeId = m_deviceManager->activeProfileId();
     if (profiles.isEmpty()) {
-        auto *lbl = new QLabel(QStringLiteral("Збережених профілів ще немає."), nullptr);
+        auto *lbl = new QLabel(trText("No saved profiles yet.", "Збережених профілів ще немає."), nullptr);
         lbl->setObjectName(QStringLiteral("sectionHint"));
         m_profilesLayout->addWidget(lbl);
         return;
@@ -1272,48 +1301,49 @@ void SettingsWindow::populateProfiles() {
         nameLbl->setObjectName(QStringLiteral("cardTitle"));
         tRow->addWidget(nameLbl);
         if (!activeId.isEmpty() && activeId == prof.id) {
-            tRow->addWidget(makePill(QStringLiteral("Активний"), QStringLiteral("positive"), card));
+            tRow->addWidget(makePill(trText("Active", "Активний"), QStringLiteral("positive"), card));
         }
         if (prof.autoSwitch.enabled && prof.autoSwitch.hasTriggers()) {
-            tRow->addWidget(makePill(QStringLiteral("Авто"), QStringLiteral("neutral"), card));
+            tRow->addWidget(makePill(trText("Auto", "Авто"), QStringLiteral("neutral"), card));
         } else if (prof.autoSwitch.isDefaultFallback) {
-            tRow->addWidget(makePill(QStringLiteral("Базовий"), QStringLiteral("neutral"), card));
+            tRow->addWidget(makePill(trText("Default", "Базовий"), QStringLiteral("neutral"), card));
         }
         tRow->addStretch();
         infoCol->addLayout(tRow);
 
         auto *sub = new QLabel(
-            QStringLiteral("%1 дев. · %2 · %3")
-                .arg(prof.devices.size())
-                .arg(prof.minimalMode ? QStringLiteral("Мінімалізм") : QStringLiteral("Детальний"),
+            QStringLiteral("%1 · %2 · %3")
+                .arg(trDevicesCount(prof.devices.size()),
+                     prof.minimalMode ? trText("Minimal", "Мінімалізм") : trText("Detailed", "Детальний"),
                      prof.appearance.layoutMode),
             card);
         sub->setObjectName(QStringLiteral("cardSubtitle"));
         infoCol->addWidget(sub);
         topRow->addLayout(infoCol, 1);
 
-        auto *applyBtn = new QPushButton(QStringLiteral("Застосувати"), card);
+        auto *applyBtn = new QPushButton(trText("Apply", "Застосувати"), card);
         applyBtn->setObjectName(QStringLiteral("primaryBtn"));
         applyBtn->setCursor(Qt::PointingHandCursor);
         connect(applyBtn, &QPushButton::clicked, this, [this, prof]() {
             m_deviceManager->applyUserProfile(prof, true);
             populateProfiles();
-            showToast(QStringLiteral("Застосовано профіль «%1»").arg(prof.name));
+            showToast(trText("Applied profile \"%1\"", "Застосовано профіль «%1»").arg(prof.name));
         });
 
-        auto *updateBtn = new QPushButton(QStringLiteral("Оновити"), card);
+        auto *updateBtn = new QPushButton(trText("Update", "Оновити"), card);
         updateBtn->setObjectName(QStringLiteral("secondaryBtn"));
         updateBtn->setCursor(Qt::PointingHandCursor);
         connect(updateBtn, &QPushButton::clicked, this, [this, prof]() {
             if (m_profileStore.saveProfile(prof.name, m_deviceManager->currentConfig(), prof.id, prof.autoSwitch)) {
                 m_deviceManager->notifyProfilesChanged();
                 populateProfiles();
-                showToast(QStringLiteral("Профіль «%1» оновлено").arg(prof.name));
+                showToast(trText("Profile \"%1\" updated", "Профіль «%1» оновлено").arg(prof.name));
             }
         });
 
         const bool editingTrig = (m_editingTriggersProfileId == prof.id);
-        auto *trigBtn = new QPushButton(editingTrig ? QStringLiteral("Згорнути") : QStringLiteral("Тригери"), card);
+        auto *trigBtn = new QPushButton(
+            editingTrig ? trText("Collapse", "Згорнути") : trText("Triggers", "Тригери"), card);
         trigBtn->setObjectName(QStringLiteral("ghostBtn"));
         trigBtn->setCursor(Qt::PointingHandCursor);
         connect(trigBtn, &QPushButton::clicked, this, [this, id = prof.id]() {
@@ -1321,7 +1351,7 @@ void SettingsWindow::populateProfiles() {
             populateProfiles();
         });
 
-        auto *delBtn = new QPushButton(QStringLiteral("Видалити"), card);
+        auto *delBtn = new QPushButton(trText("Delete", "Видалити"), card);
         delBtn->setObjectName(QStringLiteral("dangerBtn"));
         delBtn->setCursor(Qt::PointingHandCursor);
         connect(delBtn, &QPushButton::clicked, this, [this, prof]() {
@@ -1329,7 +1359,7 @@ void SettingsWindow::populateProfiles() {
                 if (m_editingTriggersProfileId == prof.id) m_editingTriggersProfileId.clear();
                 m_deviceManager->notifyProfilesChanged();
                 populateProfiles();
-                showToast(QStringLiteral("Профіль «%1» видалено").arg(prof.name));
+                showToast(trText("Profile \"%1\" deleted", "Профіль «%1» видалено").arg(prof.name));
             }
         });
 
@@ -1350,19 +1380,24 @@ void SettingsWindow::populateProfiles() {
             auto *enabledSw = new ToggleSwitch(trigBox);
             enabledSw->setLightTheme(m_isLight);
             enabledSw->setCheckedInstant(prof.autoSwitch.enabled);
-            tl->addLayout(makeToggleRow(QStringLiteral("Увімкнути автоперемикання для профілю"), {}, enabledSw, trigBox));
+            tl->addLayout(makeToggleRow(
+                trText("Enable auto-switching for this profile", "Увімкнути автоперемикання для профілю"),
+                {}, enabledSw, trigBox));
 
             auto *fallbackSw = new ToggleSwitch(trigBox);
             fallbackSw->setLightTheme(m_isLight);
             fallbackSw->setCheckedInstant(prof.autoSwitch.isDefaultFallback);
-            tl->addLayout(makeToggleRow(QStringLiteral("Базовий профіль (якщо жоден тригер не спрацював)"), {}, fallbackSw, trigBox));
+            tl->addLayout(makeToggleRow(
+                trText("Default fallback profile (when no triggers match)",
+                       "Базовий профіль (якщо жоден тригер не спрацював)"),
+                {}, fallbackSw, trigBox));
 
             auto *matchRow = new QHBoxLayout();
-            auto *matchLbl = new QLabel(QStringLiteral("Умова спрацювання"), trigBox);
+            auto *matchLbl = new QLabel(trText("Match condition", "Умова спрацювання"), trigBox);
             matchLbl->setObjectName(QStringLiteral("fieldLabel"));
             auto *matchSeg = new SegmentedControl(trigBox);
-            matchSeg->addOption(QStringLiteral("any"), QStringLiteral("Будь-який (АБО)"));
-            matchSeg->addOption(QStringLiteral("all"), QStringLiteral("Усі обрані (І)"));
+            matchSeg->addOption(QStringLiteral("any"), trText("Any (OR)", "Будь-який (АБО)"));
+            matchSeg->addOption(QStringLiteral("all"), trText("All selected (AND)", "Усі обрані (І)"));
             matchSeg->setCurrentId(prof.autoSwitch.matchMode == QLatin1String("all")
                                        ? QStringLiteral("all") : QStringLiteral("any"));
             matchRow->addWidget(matchLbl);
@@ -1378,7 +1413,7 @@ void SettingsWindow::populateProfiles() {
                 if (!allMonitors.contains(scr->name())) allMonitors.append(scr->name());
             }
             if (!allMonitors.isEmpty()) {
-                auto *ml = new QLabel(QStringLiteral("Монітори:"), trigBox);
+                auto *ml = new QLabel(trText("Monitors:", "Монітори:"), trigBox);
                 ml->setObjectName(QStringLiteral("fieldLabel"));
                 tl->addWidget(ml);
                 for (const QString &mName : allMonitors) {
@@ -1402,7 +1437,7 @@ void SettingsWindow::populateProfiles() {
                 if (!usbLabelMap.contains(savedVp)) usbLabelMap.insert(savedVp, savedVp);
             }
             if (!usbLabelMap.isEmpty()) {
-                auto *ul = new QLabel(QStringLiteral("USB / HID пристрої:"), trigBox);
+                auto *ul = new QLabel(trText("USB / HID devices:", "USB / HID пристрої:"), trigBox);
                 ul->setObjectName(QStringLiteral("fieldLabel"));
                 tl->addWidget(ul);
                 for (auto it = usbLabelMap.constBegin(); it != usbLabelMap.constEnd(); ++it) {
@@ -1414,7 +1449,7 @@ void SettingsWindow::populateProfiles() {
                 }
             }
 
-            auto *saveTrigBtn = new QPushButton(QStringLiteral("Зберегти тригери"), trigBox);
+            auto *saveTrigBtn = new QPushButton(trText("Save triggers", "Зберегти тригери"), trigBox);
             saveTrigBtn->setObjectName(QStringLiteral("primaryBtn"));
             saveTrigBtn->setCursor(Qt::PointingHandCursor);
             saveTrigBtn->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
@@ -1441,7 +1476,7 @@ void SettingsWindow::populateProfiles() {
                             m_editingTriggersProfileId.clear();
                             m_deviceManager->notifyProfilesChanged();
                             populateProfiles();
-                            showToast(QStringLiteral("Тригери збережено"));
+                            showToast(trText("Triggers saved", "Тригери збережено"));
                         }
                     });
         }
@@ -1458,28 +1493,46 @@ void SettingsWindow::buildSystemPage(QWidget *parent) {
     QVBoxLayout *vbox = nullptr;
     outer->addWidget(createCleanScroll(parent, &vbox));
 
+    // 0. Language Card
+    auto *langCard = new SettingCard(
+        trText("Interface language", "Мова інтерфейсу"),
+        trText("Switch language instantly across the widget, tray menu, and settings",
+               "Миттєво перемикає мову віджета, меню трею та налаштувань"));
+    m_languageSeg = new SegmentedControl(langCard);
+    m_languageSeg->addOption(QStringLiteral("en"), QStringLiteral("English"));
+    m_languageSeg->addOption(QStringLiteral("uk"), QStringLiteral("Українська"));
+    m_languageSeg->setCurrentId(m_deviceManager ? m_deviceManager->language() : I18n::instance().languageCode());
+    connect(m_languageSeg, &SegmentedControl::selectionChanged, this, [this](const QString &code) {
+        if (m_syncingControls || !m_deviceManager) return;
+        m_deviceManager->setLanguage(code);
+    });
+    langCard->headerLayout()->addWidget(m_languageSeg);
+    vbox->addWidget(langCard);
+
     // 1. Startup Card
-    auto *startCard = new SettingCard(QStringLiteral("Запуск системи"));
+    auto *startCard = new SettingCard(trText("Startup", "Запуск системи"));
     m_autostartSwitch = new ToggleSwitch(startCard);
     connect(m_autostartSwitch, &QAbstractButton::toggled, this, [this](bool checked) {
         if (m_syncingControls) return;
         if (!AutostartManager::setEnabled(checked)) {
             syncAutostartSwitch();
-            showToast(QStringLiteral("Не вдалося змінити автозапуск"), true);
+            showToast(trText("Failed to change startup setting", "Не вдалося змінити автозапуск"), true);
             return;
         }
-        showToast(checked ? QStringLiteral("Автозапуск увімкнено") : QStringLiteral("Автозапуск вимкнено"));
+        showToast(checked ? trText("Autostart enabled", "Автозапуск увімкнено")
+                          : trText("Autostart disabled", "Автозапуск вимкнено"));
     });
     startCard->bodyLayout()->addLayout(makeToggleRow(
-        QStringLiteral("Запускати BatteryWidget при вході в систему"),
+        trText("Launch BatteryWidget on system login", "Запускати BatteryWidget при вході в систему"),
         AutostartManager::autostartFilePath(),
         m_autostartSwitch, startCard));
     vbox->addWidget(startCard);
 
     // 2. Updates Card
     auto *updCard = new SettingCard(
-        QStringLiteral("Оновлення програми"),
-        QStringLiteral("Перевірка та встановлення свіжих релізів із GitHub"));
+        trText("App updates", "Оновлення програми"),
+        trText("Check for and install the latest releases from GitHub",
+               "Перевірка та встановлення свіжих релізів із GitHub"));
     auto *verBadge = makePill(
         QStringLiteral("v%1 · %2").arg(QStringLiteral(BW_APP_VERSION), AppUpdater::currentCommit()),
         QStringLiteral("neutral"), updCard, true);
@@ -1488,10 +1541,10 @@ void SettingsWindow::buildSystemPage(QWidget *parent) {
     m_updater = new AppUpdater(this);
     auto *updRow = new QHBoxLayout();
     updRow->setSpacing(12);
-    m_updateBtn = new QPushButton(QStringLiteral("Перевірити та оновити"), updCard);
+    m_updateBtn = new QPushButton(trText("Check & update", "Перевірити та оновити"), updCard);
     m_updateBtn->setObjectName(QStringLiteral("primaryBtn"));
     m_updateBtn->setCursor(Qt::PointingHandCursor);
-    m_updateStatusLbl = new QLabel(QStringLiteral("Готово до перевірки"), updCard);
+    m_updateStatusLbl = new QLabel(trText("Ready to check", "Готово до перевірки"), updCard);
     m_updateStatusLbl->setObjectName(QStringLiteral("cardSubtitle"));
     m_updateStatusLbl->setWordWrap(true);
     connect(m_updateBtn, &QPushButton::clicked, this, [this]() {
@@ -1500,8 +1553,9 @@ void SettingsWindow::buildSystemPage(QWidget *parent) {
     connect(m_updater, &AppUpdater::stateChanged, this, [this](AppUpdater::State state, const QString &msg) {
         const bool busy = m_updater && m_updater->isRunning();
         m_updateBtn->setEnabled(!busy);
-        m_updateBtn->setText(busy ? QStringLiteral("Оновлення…") : QStringLiteral("Перевірити та оновити"));
-        m_updateStatusLbl->setText(msg.isEmpty() ? QStringLiteral("Готово") : msg);
+        m_updateBtn->setText(busy ? trText("Updating...", "Оновлення…")
+                                  : trText("Check & update", "Перевірити та оновити"));
+        m_updateStatusLbl->setText(msg.isEmpty() ? trText("Ready", "Готово") : msg);
         m_updateStatusLbl->setObjectName(
             state == AppUpdater::State::Failed ? QStringLiteral("warnText") : QStringLiteral("cardSubtitle"));
         m_updateStatusLbl->style()->unpolish(m_updateStatusLbl);
@@ -1513,7 +1567,7 @@ void SettingsWindow::buildSystemPage(QWidget *parent) {
     vbox->addWidget(updCard);
 
     // 3. Config & About Card
-    auto *cfgCard = new SettingCard(QStringLiteral("Конфігурація та файли"));
+    auto *cfgCard = new SettingCard(trText("Configuration & files", "Конфігурація та файли"));
     auto *cfgRow = new QHBoxLayout();
     cfgRow->setSpacing(10);
     const QString cfgPath = ConfigStore::defaultConfigPath();
@@ -1521,7 +1575,7 @@ void SettingsWindow::buildSystemPage(QWidget *parent) {
     cfgPathLbl->setObjectName(QStringLiteral("cardSubtitle"));
     cfgPathLbl->setProperty("mono", true);
     cfgPathLbl->setWordWrap(true);
-    auto *openDirBtn = new QPushButton(QStringLiteral("Відкрити папку"), cfgCard);
+    auto *openDirBtn = new QPushButton(trText("Open folder", "Відкрити папку"), cfgCard);
     openDirBtn->setObjectName(QStringLiteral("secondaryBtn"));
     openDirBtn->setCursor(Qt::PointingHandCursor);
     connect(openDirBtn, &QPushButton::clicked, this, [cfgPath]() {
@@ -1558,9 +1612,11 @@ void SettingsWindow::syncAppearanceControls() {
 
     if (m_themeModeSeg) m_themeModeSeg->setCurrentId(ap.themeMode);
     if (m_themeStatusLbl && m_themeEngine) {
-        QString info = m_themeEngine->isLight() ? QStringLiteral("Світла поверхня") : QStringLiteral("Темна поверхня");
+        QString info = m_themeEngine->isLight()
+                           ? trText("Light surface", "Світла поверхня")
+                           : trText("Dark surface", "Темна поверхня");
         if (!m_themeEngine->wallpaperFileName().isEmpty()) {
-            info += QStringLiteral(" · Шпалери: ") + m_themeEngine->wallpaperFileName();
+            info += trText(" · Wallpaper: ", " · Шпалери: ") + m_themeEngine->wallpaperFileName();
         }
         m_themeStatusLbl->setText(info);
     }
@@ -1580,11 +1636,11 @@ void SettingsWindow::syncAppearanceControls() {
     }
 
     if (m_customColor1Btn) {
-        m_customColor1Btn->setText(QStringLiteral("Колір 1 · %1").arg(ap.customColor1.toUpper()));
+        m_customColor1Btn->setText(trText("Color 1 · %1", "Колір 1 · %1").arg(ap.customColor1.toUpper()));
         m_customColor1Btn->setIcon(makeSolidDotIcon(QColor(ap.customColor1)));
     }
     if (m_customColor2Btn) {
-        m_customColor2Btn->setText(QStringLiteral("Колір 2 · %1").arg(ap.customColor2.toUpper()));
+        m_customColor2Btn->setText(trText("Color 2 · %1", "Колір 2 · %1").arg(ap.customColor2.toUpper()));
         m_customColor2Btn->setIcon(makeSolidDotIcon(QColor(ap.customColor2)));
     }
     if (m_themeEngine && m_wallpaperSwatch1 && m_wallpaperSwatch2 && m_wallpaperMetaLbl) {
@@ -1597,7 +1653,8 @@ void SettingsWindow::syncAppearanceControls() {
         m_wallpaperSwatch2->setStyleSheet(
             QStringLiteral("background:%1; border-radius:4px; border:1px solid %2;")
                 .arg(m_themeEngine->wallpaperColor2().name(), swatchBorder));
-        m_wallpaperMetaLbl->setText(QStringLiteral("Палітра зі шпалер: %1").arg(m_themeEngine->wallpaperFileName()));
+        m_wallpaperMetaLbl->setText(
+            trText("Wallpaper palette: %1", "Палітра зі шпалер: %1").arg(m_themeEngine->wallpaperFileName()));
     }
 
     m_syncingControls = false;
@@ -1623,7 +1680,7 @@ void SettingsWindow::syncWidgetFpsControls() {
             m_customSizeReadoutLbl->setText(QStringLiteral("%1 × %2 px").arg(sz.width()).arg(sz.height()));
             m_customSizeReadoutLbl->setProperty("pillVariant", QStringLiteral("positive"));
         } else {
-            m_customSizeReadoutLbl->setText(QStringLiteral("Авторозмір"));
+            m_customSizeReadoutLbl->setText(trText("Auto size", "Авторозмір"));
             m_customSizeReadoutLbl->setProperty("pillVariant", QStringLiteral("neutral"));
         }
         m_customSizeReadoutLbl->style()->unpolish(m_customSizeReadoutLbl);
@@ -1677,7 +1734,7 @@ void SettingsWindow::syncWidgetFpsControls() {
 void SettingsWindow::syncLiveStatusPill() {
     if (!m_liveStatusPill || !m_themeEngine) return;
     const QString status = m_themeEngine->liveCaptureStatus();
-    const QString nextText = status.isEmpty() ? QStringLiteral("Статичні шпалери") : status;
+    const QString nextText = status.isEmpty() ? trText("Static wallpaper", "Статичні шпалери") : status;
     const QString nextVar = (m_themeEngine->liveCaptureFps() > 0) ? QStringLiteral("positive") : QStringLiteral("neutral");
     if (m_liveStatusPill->text() != nextText) {
         m_liveStatusPill->setText(nextText);
@@ -1700,6 +1757,9 @@ void SettingsWindow::syncProfilesControls() {
 
 void SettingsWindow::syncAutostartSwitch() {
     m_syncingControls = true;
+    if (m_languageSeg && m_deviceManager) {
+        m_languageSeg->setCurrentId(m_deviceManager->language());
+    }
     if (m_autostartSwitch) {
         m_autostartSwitch->setCheckedInstant(AutostartManager::isEnabled());
     }
@@ -1710,9 +1770,10 @@ void SettingsWindow::updateProfileSnapshotSummary() {
     if (!m_profileSnapshotSummary || !m_deviceManager) return;
     const AppearanceConfig ap = m_deviceManager->appearance();
     m_profileSnapshotSummary->setText(
-        QStringLiteral("Поточний знімок: %1 дев. · %2 · макет %3 · тема %4")
-            .arg(m_deviceManager->rowCount())
-            .arg(m_deviceManager->minimalMode() ? QStringLiteral("Мінімалізм") : QStringLiteral("Детальний"),
+        trText("Current snapshot: %1 · %2 · layout %3 · theme %4",
+               "Поточний знімок: %1 · %2 · макет %3 · тема %4")
+            .arg(trDevicesCount(m_deviceManager->rowCount()),
+                 m_deviceManager->minimalMode() ? trText("Minimal", "Мінімалізм") : trText("Detailed", "Детальний"),
                  ap.layoutMode, ap.themeMode));
 }
 

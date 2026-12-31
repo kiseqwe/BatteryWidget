@@ -1,5 +1,7 @@
 #include "providers/WindowsPowerProvider.h"
 
+#include "core/I18n.h"
+
 #ifdef Q_OS_WIN
 
 #include <QMap>
@@ -232,10 +234,11 @@ QMap<QString, BtBatteryEntry> enumerateBluetoothBatteries() {
             const QString devClass = readDevPropString(devInfo, &devData, kPkeyDeviceClass);
 
             auto it = entries.find(key);
+            const QString defaultBtName = trText("Bluetooth Device", "Bluetooth-пристрій");
             if (it == entries.end()) {
                 BtBatteryEntry e;
                 e.key = key;
-                e.name = cleanName.isEmpty() ? QStringLiteral("Bluetooth-пристрій") : cleanName;
+                e.name = cleanName.isEmpty() ? defaultBtName : cleanName;
                 e.devClass = devClass;
                 e.percent = static_cast<int>(level);
                 e.connected = connected;
@@ -248,7 +251,7 @@ QMap<QString, BtBatteryEntry> enumerateBluetoothBatteries() {
                     it->percent = static_cast<int>(level);
                 }
                 if (!cleanName.isEmpty() &&
-                    (it->name == QLatin1String("Bluetooth-пристрій") ||
+                    (it->name == defaultBtName ||
                      cleanName.size() < it->name.size())) {
                     it->name = cleanName;
                 }
@@ -289,7 +292,7 @@ QList<DiscoveredDevice> WindowsPowerProvider::discover() {
     if (const auto sysBat = pollSystemBattery()) {
         DiscoveredDevice dev;
         dev.id = QStringLiteral("win_power:sys_battery");
-        dev.defaultName = QStringLiteral("Акумулятор ноутбука");
+        dev.defaultName = trText("Laptop Battery", "Акумулятор ноутбука");
         dev.icon = IconType::Laptop;
         dev.provider = providerType();
         dev.sourceId = QStringLiteral("sys:battery");

@@ -1,6 +1,7 @@
 #include "ui/SettingsWindow.h"
 
 #include "core/AutostartManager.h"
+#include "core/I18n.h"
 
 #include <QEasingCurve>
 #include <QFrame>
@@ -33,7 +34,7 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
                                ThemeEngine *themeEngine,
                                QWidget *parent)
     : QDialog(parent), m_deviceManager(deviceManager), m_themeEngine(themeEngine) {
-    setWindowTitle(QStringLiteral("Налаштування — BatteryWidget"));
+    setWindowTitle(trText("Settings — BatteryWidget", "Налаштування — BatteryWidget"));
     setWindowIcon(QIcon(QStringLiteral(":/icons/app-icon-128.png")));
     setMinimumSize(780, 560);
     resize(880, 660);
@@ -47,27 +48,31 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
     // ── Left Navigation Sidebar Rail ────────────────────────────────────────
     auto *sidebar = new QWidget(this);
     sidebar->setObjectName(QStringLiteral("sidebarRail"));
-    sidebar->setFixedWidth(212);
+    sidebar->setFixedWidth(226);
     auto *sideCol = new QVBoxLayout(sidebar);
     sideCol->setContentsMargins(14, 18, 14, 14);
     sideCol->setSpacing(6);
 
-    // App brand row
+    // App brand row — stack version pill cleanly under title so name never clips
     auto *brandRow = new QHBoxLayout();
-    brandRow->setContentsMargins(4, 0, 4, 8);
-    brandRow->setSpacing(9);
+    brandRow->setContentsMargins(4, 0, 4, 10);
+    brandRow->setSpacing(10);
     auto *logoLbl = new QLabel(sidebar);
-    logoLbl->setPixmap(QIcon(QStringLiteral(":/icons/app-icon-64.png")).pixmap(22, 22));
-    logoLbl->setFixedSize(22, 22);
+    logoLbl->setPixmap(QIcon(QStringLiteral(":/icons/app-icon-64.png")).pixmap(28, 28));
+    logoLbl->setFixedSize(28, 28);
+    auto *brandMeta = new QVBoxLayout();
+    brandMeta->setContentsMargins(0, 0, 0, 0);
+    brandMeta->setSpacing(3);
     auto *brandTitle = new QLabel(QStringLiteral("BatteryWidget"), sidebar);
     brandTitle->setObjectName(QStringLiteral("brandTitle"));
     auto *verPill = new QLabel(QStringLiteral("v") + QStringLiteral(BW_APP_VERSION), sidebar);
     verPill->setObjectName(QStringLiteral("versionBadge"));
     verPill->setProperty("mono", true);
-    brandRow->addWidget(logoLbl);
-    brandRow->addWidget(brandTitle);
-    brandRow->addStretch();
-    brandRow->addWidget(verPill);
+    verPill->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
+    brandMeta->addWidget(brandTitle);
+    brandMeta->addWidget(verPill);
+    brandRow->addWidget(logoLbl, 0, Qt::AlignVCenter);
+    brandRow->addLayout(brandMeta, 1);
     sideCol->addLayout(brandRow);
 
     // Navigation buttons
@@ -79,11 +84,11 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
         QString label;
     };
     const QList<NavDef> navDefs = {
-        {QStringLiteral("nav-devices"),    QStringLiteral("Девайси")},
-        {QStringLiteral("nav-appearance"), QStringLiteral("Оформлення")},
-        {QStringLiteral("nav-widget"),     QStringLiteral("Віджет і FPS")},
-        {QStringLiteral("nav-profiles"),   QStringLiteral("Профілі")},
-        {QStringLiteral("nav-system"),     QStringLiteral("Система")},
+        {QStringLiteral("nav-devices"),    trText("Devices", "Девайси")},
+        {QStringLiteral("nav-appearance"), trText("Appearance", "Оформлення")},
+        {QStringLiteral("nav-widget"),     trText("Widget & FPS", "Віджет і FPS")},
+        {QStringLiteral("nav-profiles"),   trText("Profiles", "Профілі")},
+        {QStringLiteral("nav-system"),     trText("System", "Система")},
     };
     for (int i = 0; i < navDefs.size(); ++i) {
         auto *btn = new SidebarNavButton(navDefs[i].icon, navDefs[i].label, sidebar);
@@ -100,7 +105,7 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
     auto *sfLay = new QVBoxLayout(sideStatusCard);
     sfLay->setContentsMargins(10, 8, 10, 8);
     sfLay->setSpacing(2);
-    m_sidebarStatusLbl = new QLabel(QStringLiteral("Віджет активний"), sideStatusCard);
+    m_sidebarStatusLbl = new QLabel(trText("Widget active", "Віджет активний"), sideStatusCard);
     m_sidebarStatusLbl->setObjectName(QStringLiteral("sidebarFooterText"));
     m_sidebarStatusLbl->setWordWrap(true);
     sfLay->addWidget(m_sidebarStatusLbl);
@@ -125,7 +130,7 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
 
     auto *headerTitles = new QVBoxLayout();
     headerTitles->setSpacing(2);
-    m_pageTitleLbl = new QLabel(QStringLiteral("Девайси"), headerWidget);
+    m_pageTitleLbl = new QLabel(trText("Devices", "Девайси"), headerWidget);
     m_pageTitleLbl->setObjectName(QStringLiteral("pageTitle"));
     m_pageSubtitleLbl = new QLabel(QString(), headerWidget);
     m_pageSubtitleLbl->setObjectName(QStringLiteral("pageSubtitle"));
@@ -133,7 +138,7 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
     headerTitles->addWidget(m_pageSubtitleLbl);
     headerRow->addLayout(headerTitles, 1);
 
-    m_headerActionBtn = new QPushButton(QStringLiteral("+ Додати пристрій"), headerWidget);
+    m_headerActionBtn = new QPushButton(trText("+ Add device", "+ Додати пристрій"), headerWidget);
     m_headerActionBtn->setObjectName(QStringLiteral("primaryBtn"));
     m_headerActionBtn->setCursor(Qt::PointingHandCursor);
     connect(m_headerActionBtn, &QPushButton::clicked, this, [this]() {
@@ -190,7 +195,7 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
                     m_lastDiscovered = devices;
                     if (m_rescanBtn) {
                         m_rescanBtn->setEnabled(true);
-                        m_rescanBtn->setText(QStringLiteral("Оновити список"));
+                        m_rescanBtn->setText(trText("Rescan", "Оновити список"));
                     }
                     populateAvailable();
                 });
@@ -357,14 +362,18 @@ void SettingsWindow::updateHeaderForCurrentState() {
     switch (m_currentSection) {
     case SectionDevices:
         if (m_inAddDeviceView) {
-            m_pageTitleLbl->setText(QStringLiteral("Додати пристрій"));
-            m_pageSubtitleLbl->setText(QStringLiteral("Автопошук бездротових HID, Bluetooth та USB-пристроїв"));
-            m_headerActionBtn->setText(QStringLiteral("Назад до девайсів"));
+            m_pageTitleLbl->setText(trText("Add device", "Додати пристрій"));
+            m_pageSubtitleLbl->setText(trText(
+                "Auto-discovery for wireless HID, Bluetooth, and USB devices",
+                "Автопошук бездротових HID, Bluetooth та USB-пристроїв"));
+            m_headerActionBtn->setText(trText("Back to devices", "Назад до девайсів"));
             m_headerActionBtn->setObjectName(QStringLiteral("secondaryBtn"));
         } else {
-            m_pageTitleLbl->setText(QStringLiteral("Мої девайси"));
-            m_pageSubtitleLbl->setText(QStringLiteral("Клік по девайсу на віджеті відкриє його веб-хаб у Chrome"));
-            m_headerActionBtn->setText(QStringLiteral("+ Додати пристрій"));
+            m_pageTitleLbl->setText(trText("My devices", "Мої девайси"));
+            m_pageSubtitleLbl->setText(trText(
+                "Clicking a device on the widget opens its web hub in Chrome",
+                "Клік по девайсу на віджеті відкриє його веб-хаб у Chrome"));
+            m_headerActionBtn->setText(trText("+ Add device", "+ Додати пристрій"));
             m_headerActionBtn->setObjectName(QStringLiteral("primaryBtn"));
         }
         m_headerActionBtn->style()->unpolish(m_headerActionBtn);
@@ -372,23 +381,31 @@ void SettingsWindow::updateHeaderForCurrentState() {
         m_headerActionBtn->setVisible(true);
         break;
     case SectionAppearance:
-        m_pageTitleLbl->setText(QStringLiteral("Оформлення"));
-        m_pageSubtitleLbl->setText(QStringLiteral("Матеріал скла, адаптивна тема та градієнтна обводка"));
+        m_pageTitleLbl->setText(trText("Appearance", "Оформлення"));
+        m_pageSubtitleLbl->setText(trText(
+            "Glass material, adaptive theme, and gradient border",
+            "Матеріал скла, адаптивна тема та градієнтна обводка"));
         m_headerActionBtn->setVisible(false);
         break;
     case SectionWidgetFps:
-        m_pageTitleLbl->setText(QStringLiteral("Віджет і продуктивність"));
-        m_pageSubtitleLbl->setText(QStringLiteral("Макет, вільний розмір, FPS живих шпалер та іконка трею"));
+        m_pageTitleLbl->setText(trText("Widget & performance", "Віджет і продуктивність"));
+        m_pageSubtitleLbl->setText(trText(
+            "Layout, free sizing, live wallpaper FPS, and tray icon",
+            "Макет, вільний розмір, FPS живих шпалер та іконка трею"));
         m_headerActionBtn->setVisible(false);
         break;
     case SectionProfiles:
-        m_pageTitleLbl->setText(QStringLiteral("Профілі"));
-        m_pageSubtitleLbl->setText(QStringLiteral("Збережені набори девайсів, оформлення та автоперемикання"));
+        m_pageTitleLbl->setText(trText("Profiles", "Профілі"));
+        m_pageSubtitleLbl->setText(trText(
+            "Saved device sets, appearance presets, and auto-switching",
+            "Збережені набори девайсів, оформлення та автоперемикання"));
         m_headerActionBtn->setVisible(false);
         break;
     case SectionSystem:
-        m_pageTitleLbl->setText(QStringLiteral("Система"));
-        m_pageSubtitleLbl->setText(QStringLiteral("Автозапуск, оновлення з GitHub та розташування конфігурації"));
+        m_pageTitleLbl->setText(trText("System", "Система"));
+        m_pageSubtitleLbl->setText(trText(
+            "Language, startup, GitHub updates, and configuration folder",
+            "Мова, автозапуск, оновлення з GitHub та розташування конфігурації"));
         m_headerActionBtn->setVisible(false);
         break;
     }
@@ -400,7 +417,8 @@ void SettingsWindow::updateSidebarBadgesAndStatus() {
     }
     if (m_sidebarStatusLbl && m_deviceManager) {
         const bool vis = m_deviceManager->widgetVisible();
-        QString line = vis ? QStringLiteral("Віджет на столі") : QStringLiteral("Віджет сховано");
+        QString line = vis ? trText("Widget on desktop", "Віджет на столі")
+                           : trText("Widget hidden", "Віджет сховано");
         if (m_themeEngine && !m_themeEngine->liveCaptureStatus().isEmpty()) {
             line += QStringLiteral("\n") + m_themeEngine->liveCaptureStatus();
         }

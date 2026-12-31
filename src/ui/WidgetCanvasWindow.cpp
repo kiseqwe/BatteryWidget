@@ -1,5 +1,6 @@
 #include "ui/WidgetCanvasWindow.h"
 
+#include "core/I18n.h"
 #include "core/WidgetLayoutEngine.h"
 
 #include <QEvent>
@@ -152,6 +153,10 @@ WidgetCanvasWindow::WidgetCanvasWindow(DeviceManager *deviceManager,
     syncFromModel(false);
 
     connect(this, &QWindow::screenChanged, this, [this](QScreen *) { syncAnimationInterval(); });
+    connect(&I18n::instance(), &I18n::languageChanged, this, [this]() {
+        syncFromModel(false);
+        update();
+    });
 
     if (m_deviceManager) {
         auto onModelUpdated = [this]() { syncFromModel(true); };
@@ -1135,13 +1140,13 @@ void WidgetCanvasWindow::paintEmptyState(QPainter &p, const QRectF &content) {
     p.setPen(m_fgPrimary.current);
     p.drawText(QRectF(content.x(), topY, content.width(), titleFm.height()),
                Qt::AlignHCenter | Qt::AlignVCenter,
-               QStringLiteral("Немає девайсів"));
+               trText("No devices", "Немає пристроїв"));
 
     p.setFont(subFont);
     p.setPen(m_fgSecondary.current);
     p.drawText(QRectF(content.x(), topY + titleFm.height() + 3.0, content.width(), subFm.height()),
                Qt::AlignHCenter | Qt::AlignVCenter,
-               QStringLiteral("Додайте через іконку в треї"));
+               trText("Add via the system tray icon", "Додайте через іконку в треї"));
 
     p.restore();
 }
@@ -1203,15 +1208,15 @@ void WidgetCanvasWindow::paintSingleDevice(QPainter &p,
 
         QString statusText;
         if (dev.isWiredOnly) {
-            statusText = dev.isDisconnected ? QStringLiteral("Відключено") : QStringLiteral("Підключено");
+            statusText = dev.isDisconnected ? trText("Disconnected", "Відключено") : trText("Connected", "Підключено");
         } else if (dev.isCharging) {
             statusText = (dev.hasBattery && dev.batteryPercent >= 100)
-                             ? QStringLiteral("Заряджено")
-                             : QStringLiteral("Заряджається");
+                             ? trText("Charged", "Заряджено")
+                             : trText("Charging", "Заряджається");
         } else if (dev.isDisconnected) {
-            statusText = QStringLiteral("Відключено");
+            statusText = trText("Disconnected", "Відключено");
         } else if (dev.isSleeping) {
-            statusText = QStringLiteral("Спить");
+            statusText = trText("Sleeping", "Спить");
         } else {
             statusText = dev.activeTimeCompact;
         }
@@ -1334,20 +1339,22 @@ void WidgetCanvasWindow::paintSingleDevice(QPainter &p,
         QString statusText;
         if (dev.isWiredOnly) {
             if (dev.isDisconnected) {
-                statusText = QStringLiteral("Відключено");
+                statusText = trText("Disconnected", "Відключено");
             } else {
-                statusText = dev.hasHubUrl ? QStringLiteral("Підключено · Клік — хаб") : QStringLiteral("Підключено");
+                statusText = dev.hasHubUrl
+                                 ? trText("Connected · Click for hub", "Підключено · Клік — хаб")
+                                 : trText("Connected", "Підключено");
             }
         } else if (dev.isCharging) {
             statusText = (dev.hasBattery && dev.batteryPercent >= 100)
-                             ? QStringLiteral("Заряджено")
-                             : QStringLiteral("Заряджається");
+                             ? trText("Charged", "Заряджено")
+                             : trText("Charging", "Заряджається");
         } else if (dev.isDisconnected) {
-            statusText = QStringLiteral("Відключено · ") + dev.activeTimeCompact;
+            statusText = trText("Disconnected · ", "Відключено · ") + dev.activeTimeCompact;
         } else if (dev.isSleeping) {
-            statusText = QStringLiteral("Спить · ") + dev.activeTimeCompact;
+            statusText = trText("Sleeping · ", "Спить · ") + dev.activeTimeCompact;
         } else {
-            statusText = QStringLiteral("Активно: ") + dev.activeTimeCompact;
+            statusText = trText("Active: ", "Активно: ") + dev.activeTimeCompact;
         }
 
         const double availW = std::max(10.0, infoW - (sx - infoX));
@@ -1442,13 +1449,13 @@ void WidgetCanvasWindow::paintMultiDevices(QPainter &p, const QRectF &content) {
         if (m_multiCaptionOpacity.current > 0.01) {
             QString capText;
             if (dev.isWiredOnly) {
-                capText = dev.isDisconnected ? QStringLiteral("Офлайн") : dev.name;
+                capText = dev.isDisconnected ? trText("Offline", "Офлайн") : dev.name;
             } else if (dev.isCharging) {
-                capText = QStringLiteral("Заряд");
+                capText = trText("Charging", "Заряд");
             } else if (dev.isDisconnected) {
-                capText = QStringLiteral("Офлайн");
+                capText = trText("Offline", "Офлайн");
             } else if (dev.isSleeping) {
-                capText = QStringLiteral("Спить");
+                capText = trText("Sleep", "Спить");
             } else if (!dev.pollingText.isEmpty()) {
                 QString shortHz = dev.pollingText;
                 shortHz.replace(QStringLiteral(" Hz"), QString());
@@ -1589,15 +1596,15 @@ void WidgetCanvasWindow::paintVerticalDetailedRows(QPainter &p, const QRectF &co
 
         QString subText;
         if (dev.isWiredOnly) {
-            subText = dev.isDisconnected ? QStringLiteral("Офлайн") : QStringLiteral("Підключено");
+            subText = dev.isDisconnected ? trText("Offline", "Офлайн") : trText("Connected", "Підключено");
         } else if (dev.isCharging) {
             subText = (dev.hasBattery && dev.batteryPercent >= 100)
-                          ? QStringLiteral("Заряджено")
-                          : QStringLiteral("Заряджається");
+                          ? trText("Charged", "Заряджено")
+                          : trText("Charging", "Заряджається");
         } else if (dev.isDisconnected) {
-            subText = QStringLiteral("Офлайн");
+            subText = trText("Offline", "Офлайн");
         } else if (dev.isSleeping) {
-            subText = QStringLiteral("Спить");
+            subText = trText("Sleep", "Спить");
         } else {
             subText = dev.activeTimeCompact;
         }

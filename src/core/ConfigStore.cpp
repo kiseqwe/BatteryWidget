@@ -1,5 +1,6 @@
 #include "core/ConfigStore.h"
 
+#include "core/I18n.h"
 #include "core/WebHubLauncher.h"
 
 #include <QColor>
@@ -101,6 +102,7 @@ AppConfig ConfigStore::load() const {
     cfg.activeProfileId = profObj.value(QStringLiteral("active_id")).toString().trimmed();
     cfg.minimalMode = (root.value(QStringLiteral("display_mode")).toString().trimmed().toLower()
                        == QLatin1String("minimal"));
+    cfg.language = I18n::normalizeLanguageCode(root.value(QStringLiteral("language")).toString());
 
     if (root.contains(QStringLiteral("appearance")) && root.value(QStringLiteral("appearance")).isObject()) {
         cfg.appearance = parseAppearance(root.value(QStringLiteral("appearance")).toObject());
@@ -255,6 +257,7 @@ bool ConfigStore::saveAtomic(const AppConfig &config) const {
 
     QJsonObject root;
     root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("language"), I18n::normalizeLanguageCode(config.language));
     root.insert(QStringLiteral("display_mode"),
                 config.minimalMode ? QStringLiteral("minimal") : QStringLiteral("detailed"));
     root.insert(QStringLiteral("tray"), tray);

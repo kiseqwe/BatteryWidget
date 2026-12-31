@@ -1,6 +1,7 @@
 #include "core/ConfigStore.h"
 #include "core/DeviceManager.h"
 #include "core/DischargeCycleTracker.h"
+#include "core/I18n.h"
 #include "core/ProfileAutoSwitcher.h"
 #include "core/ProfileRegistry.h"
 #include "core/ThemeEngine.h"
@@ -179,25 +180,25 @@ private:
 
 QString stateToCliString(bw::DeviceState state) {
     switch (state) {
-    case bw::DeviceState::Active:       return QStringLiteral("активний");
-    case bw::DeviceState::Charging:     return QStringLiteral("заряджається");
-    case bw::DeviceState::Sleeping:     return QStringLiteral("спить");
-    case bw::DeviceState::Disconnected: return QStringLiteral("відключено");
+    case bw::DeviceState::Active:       return bw::trText("active", "активний");
+    case bw::DeviceState::Charging:     return bw::trText("charging", "заряджається");
+    case bw::DeviceState::Sleeping:     return bw::trText("sleeping", "спить");
+    case bw::DeviceState::Disconnected: return bw::trText("disconnected", "відключено");
     }
-    return QStringLiteral("невідомо");
+    return bw::trText("unknown", "невідомо");
 }
 
 void printCliHelp() {
     std::printf(
-        "BatteryWidget — віджет заряду бездротових і провідних периферійних пристроїв\n\n"
-        "Використання:\n"
-        "  battery-widget                  Запустити віджет на робочому столі\n"
-        "  battery-widget --once           Одноразово перевірити заряд усіх знайдених девайсів і вийти\n"
-        "  battery-widget --probe          Синонім --once\n"
-        "  battery-widget --once --debug   Перевірити з детальним протокольним логом HID у stderr\n"
-        "  battery-widget -h, --help       Показати цю довідку\n\n"
-        "Змінні середовища:\n"
-        "  BW_DEBUG=1                      Увімкнути детальний HID-лог (працює в CLI і GUI)\n");
+        "BatteryWidget — desktop battery monitor for wireless and wired peripherals\n\n"
+        "Usage:\n"
+        "  battery-widget                  Launch the desktop widget\n"
+        "  battery-widget --once           Check battery levels of all detected devices once and exit\n"
+        "  battery-widget --probe          Alias for --once\n"
+        "  battery-widget --once --debug   Probe with detailed HID protocol log on stderr\n"
+        "  battery-widget -h, --help       Show this help message\n\n"
+        "Environment variables:\n"
+        "  BW_DEBUG=1                      Enable detailed HID logging (CLI and GUI)\n");
 }
 
 int runCliProbe(int argc, char *argv[], bool debug) {
@@ -226,9 +227,9 @@ int runCliProbe(int argc, char *argv[], bool debug) {
     if (debug) {
         const auto nodes = hidTransport->enumerateNodes();
 #ifdef Q_OS_WIN
-        std::fprintf(stderr, "[probe] знайдено %d HID-вузлів:\n", static_cast<int>(nodes.size()));
+        std::fprintf(stderr, "[probe] found %d HID nodes:\n", static_cast<int>(nodes.size()));
 #else
-        std::fprintf(stderr, "[probe] знайдено %d /dev/hidraw вузлів:\n", static_cast<int>(nodes.size()));
+        std::fprintf(stderr, "[probe] found %d /dev/hidraw nodes:\n", static_cast<int>(nodes.size()));
 #endif
         for (const auto &n : nodes) {
             std::fprintf(stderr, "  %s  %04x:%04x  [%s]  up=%04x:%04x in=%u out=%u feat=%u desc=%dB  \"%s\"\n",
@@ -276,7 +277,7 @@ int runCliProbe(int argc, char *argv[], bool debug) {
         for (const bw::DiscoveredDevice &dev : devices) {
             ++foundCount;
             if (dev.permissionDenied) {
-                std::printf("%s [%s | %s]: НЕМАЄ ПРАВ ДОСТУПУ\n",
+                std::printf("%s [%s | %s]: PERMISSION DENIED\n",
                             dev.defaultName.toUtf8().constData(),
                             dev.provider.toUtf8().constData(),
                             dev.sourceId.toUtf8().constData());
@@ -311,7 +312,7 @@ int runCliProbe(int argc, char *argv[], bool debug) {
                 }
                 details.append(batt);
             } else {
-                details.append(QStringLiteral("немає даних"));
+                details.append(bw::trText("no data", "немає даних"));
             }
             details.append(stateToCliString(state));
             if (hz.has_value() && *hz > 0) {
@@ -330,11 +331,11 @@ int runCliProbe(int argc, char *argv[], bool debug) {
     }
 
     if (foundCount == 0) {
-        std::printf("Підтримуваних бездротових пристроїв не знайдено.\n");
+        std::printf("No supported wireless devices found.\n");
 #ifdef Q_OS_WIN
-        std::printf("Порада: запустіть із --debug, щоб побачити всі HID-вузли.\n");
+        std::printf("Tip: run with --debug to inspect all HID nodes.\n");
 #else
-        std::printf("Порада: запустіть із --debug, щоб побачити всі /dev/hidraw вузли.\n");
+        std::printf("Tip: run with --debug to inspect all /dev/hidraw nodes.\n");
 #endif
         return 1;
     }
@@ -492,6 +493,28 @@ int main(int argc, char *argv[]) {
         settingsWin->raise();
         settingsWin->activateWindow();
     };
+
+    QObject::connect(&bw::I18n::instance(), &bw::I18n::languageChanged, &app, [&]() {
+        if (!settingsWin) {
+            return;
+        }
+        const QRect geom = settingsWin->geometry();
+        const int section = settingsWin->currentSection();
+        const bool wasVisible = settingsWin->isVisible();
+        QTimer::singleShot(0, &app, [&, geom, section, wasVisible]() {
+            if (settingsWin) {
+                settingsWin->close();
+                settingsWin->deleteLater();
+                settingsWin.clear();
+            }
+            if (wasVisible) {
+                openSettingsSection(section);
+                if (settingsWin && geom.isValid()) {
+                    settingsWin->setGeometry(geom);
+                }
+            }
+        });
+    });
 
     QObject::connect(&tray, &bw::TrayController::settingsRequested, &app, [&](int section) { openSettingsSection(section); });
     QObject::connect(&tray, &bw::TrayController::toggleVisibilityRequested, &app, [&]() {

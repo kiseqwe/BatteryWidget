@@ -37,6 +37,8 @@ set(BW_CORE_SOURCES
     src/core/UserProfileStore.cpp
     src/core/ProfileAutoSwitcher.h
     src/core/ProfileAutoSwitcher.cpp
+    src/core/I18n.h
+    src/core/I18n.cpp
     src/core/WebHubLauncher.h
     src/core/WebHubLauncher.cpp
     src/core/WidgetLayoutEngine.h

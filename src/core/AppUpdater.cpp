@@ -1,6 +1,7 @@
 #include "core/AppUpdater.h"
 
 #include "core/AutostartManager.h"
+#include "core/I18n.h"
 
 #include <QCoreApplication>
 #include <QDesktopServices>
@@ -138,12 +139,13 @@ void AppUpdater::startUpdate() {
 #ifdef Q_OS_WIN
     const QString ps = QStandardPaths::findExecutable(QStringLiteral("powershell.exe"));
     if (ps.isEmpty()) {
-        fail(QStringLiteral("Не знайдено powershell.exe для перевірки оновлень"));
+        fail(trText("powershell.exe not found to check for updates",
+                    "Не знайдено powershell.exe для перевірки оновлень"));
         return;
     }
     m_winTargetTag.clear();
     m_winStagingDir.clear();
-    setState(State::Checking, QStringLiteral("Перевірка релізів GitHub…"));
+    setState(State::Checking, trText("Checking GitHub releases...", "Перевірка релізів GitHub…"));
 
     const QString script = QStringLiteral(
         "$ErrorActionPreference='Stop';"
@@ -164,7 +166,7 @@ void AppUpdater::startUpdate() {
 
     for (const QString &tool : {QStringLiteral("git"), QStringLiteral("cmake"), QStringLiteral("ninja")}) {
         if (QStandardPaths::findExecutable(tool).isEmpty()) {
-            fail(QStringLiteral("Не знайдено «%1» у PATH").arg(tool));
+            fail(trText("\"%1\" not found in PATH", "Не знайдено «%1» у PATH").arg(tool));
             return;
         }
     }
@@ -175,14 +177,14 @@ void AppUpdater::startUpdate() {
     m_usingCacheRepo = (QDir::cleanPath(m_repoDir) == QDir::cleanPath(cacheDir));
     m_targetCommit.clear();
 
-    setState(State::Checking, QStringLiteral("Перевірка оновлень…"));
+    setState(State::Checking, trText("Checking for updates...", "Перевірка оновлень…"));
 
     const QDir repo(m_repoDir);
     if (!repo.exists(QStringLiteral(".git"))) {
         m_repoDir = cacheDir;
         m_usingCacheRepo = true;
         QDir().mkpath(QFileInfo(m_repoDir).absolutePath());
-        setState(State::Downloading, QStringLiteral("Завантаження з GitHub…"));
+        setState(State::Downloading, trText("Downloading from GitHub...", "Завантаження з GitHub…"));
         runCommand(Step::CloneCache,
                    QStringLiteral("git"),
                    {QStringLiteral("clone"), QStringLiteral("--depth=1"),
@@ -223,7 +225,8 @@ void AppUpdater::runCommand(Step step,
         if (m_step == Step::None) {
             return;
         }
-        const QString err = m_proc ? m_proc->errorString() : QStringLiteral("Помилка запуску процесу");
+        const QString err = m_proc ? m_proc->errorString()
+                                   : trText("Failed to start process", "Помилка запуску процесу");
         fail(err);
     });
     connect(m_proc.get(),
@@ -238,7 +241,7 @@ QString AppUpdater::extractLastErrorLine(const QByteArray &stdErr, const QByteAr
     const QString combined = QString::fromUtf8(stdErr.isEmpty() ? stdOut : stdErr).trimmed();
     const QStringList lines = combined.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     if (lines.isEmpty()) {
-        return QStringLiteral("Команда завершилась із помилкою");
+        return trText("Command failed", "Команда завершилась із помилкою");
     }
     QString last = lines.last().trimmed();
     if (last.size() > 140) {
@@ -270,7 +273,7 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
             const QDir cacheRepo(m_repoDir);
             if (!cacheRepo.exists(QStringLiteral(".git"))) {
                 QDir().mkpath(QFileInfo(m_repoDir).absolutePath());
-                setState(State::Downloading, QStringLiteral("Завантаження з GitHub…"));
+                setState(State::Downloading, trText("Downloading from GitHub...", "Завантаження з GitHub…"));
                 runCommand(Step::CloneCache,
                            QStringLiteral("git"),
                            {QStringLiteral("clone"), QStringLiteral("--depth=1"),
@@ -288,7 +291,7 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
     }
 
     case Step::CloneCache: {
-        setState(State::Building, QStringLiteral("Конфігурація збірки…"));
+        setState(State::Building, trText("Configuring build...", "Конфігурація збірки…"));
         launchConfigure();
         break;
     }
@@ -314,7 +317,7 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
             !runningSha.isEmpty() && runningSha != QLatin1String("dev") &&
             (remoteFull.startsWith(runningSha) || runningSha.startsWith(remoteShort))) {
             m_step = Step::None;
-            const QString msg = QStringLiteral("У вас актуальна версія (%1)").arg(remoteShort);
+            const QString msg = trText("You are up to date (%1)", "У вас актуальна версія (%1)").arg(remoteShort);
             setState(State::UpToDate, msg);
             emit finished(true, msg);
             return;
@@ -322,7 +325,7 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
 
         if (localFull != remoteFull) {
             setState(State::Downloading,
-                     QStringLiteral("Оновлення до %1…").arg(m_targetCommit));
+                     trText("Updating to %1...", "Оновлення до %1…").arg(m_targetCommit));
             if (m_usingCacheRepo) {
                 runCommand(Step::PullFastForward,
                            QStringLiteral("git"),
@@ -338,7 +341,7 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
             }
         } else {
             // Local repo is already ahead of running binary — rebuild & reinstall
-            setState(State::Building, QStringLiteral("Збірка %1…").arg(m_targetCommit));
+            setState(State::Building, trText("Building %1...", "Збірка %1…").arg(m_targetCommit));
             launchConfigure();
         }
         break;
@@ -347,14 +350,14 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
     case Step::PullFastForward: {
         setState(State::Building,
                  m_targetCommit.isEmpty()
-                     ? QStringLiteral("Конфігурація збірки…")
-                     : QStringLiteral("Збірка %1…").arg(m_targetCommit));
+                     ? trText("Configuring build...", "Конфігурація збірки…")
+                     : trText("Building %1...", "Збірка %1…").arg(m_targetCommit));
         launchConfigure();
         break;
     }
 
     case Step::ConfigureCmake: {
-        setState(State::Building, QStringLiteral("Компіляція…"));
+        setState(State::Building, trText("Compiling...", "Компіляція…"));
         const int jobs = std::max(1, QThread::idealThreadCount());
         runCommand(Step::BuildNinja,
                    QStringLiteral("cmake"),
@@ -365,7 +368,7 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
     }
 
     case Step::BuildNinja: {
-        setState(State::Installing, QStringLiteral("Встановлення…"));
+        setState(State::Installing, trText("Installing...", "Встановлення…"));
         runCommand(Step::InstallCmake,
                    QStringLiteral("cmake"),
                    {QStringLiteral("--install"), QStringLiteral("build")},
@@ -386,12 +389,12 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
         const QString assetUrl = parts.value(1).trimmed();
         const QString htmlUrl = parts.value(2).trimmed();
         if (latestTag.isEmpty()) {
-            fail(QStringLiteral("Не вдалося отримати інформацію про реліз"));
+            fail(trText("Failed to retrieve release information", "Не вдалося отримати інформацію про реліз"));
             return;
         }
         if (compareSemVer(latestTag, currentVersion()) <= 0) {
             m_step = Step::None;
-            const QString msg = QStringLiteral("У вас актуальна версія (%1)").arg(latestTag);
+            const QString msg = trText("You are up to date (%1)", "У вас актуальна версія (%1)").arg(latestTag);
             setState(State::UpToDate, msg);
             emit finished(true, msg);
             return;
@@ -401,7 +404,8 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
             if (!htmlUrl.isEmpty()) {
                 QDesktopServices::openUrl(QUrl(htmlUrl));
             }
-            const QString msg = QStringLiteral("Доступна %1 — відкрито GitHub Releases").arg(latestTag);
+            const QString msg = trText("%1 is available — opened GitHub Releases",
+                                       "Доступна %1 — відкрито GitHub Releases").arg(latestTag);
             setState(State::UpToDate, msg);
             emit finished(true, msg);
             return;
@@ -413,7 +417,7 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
         const QString zipPath = QDir::toNativeSeparators(m_winStagingDir + QStringLiteral("/update.zip"));
         const QString extDir = QDir::toNativeSeparators(m_winStagingDir + QStringLiteral("/extracted"));
 
-        setState(State::Downloading, QStringLiteral("Завантаження %1…").arg(latestTag));
+        setState(State::Downloading, trText("Downloading %1...", "Завантаження %1…").arg(latestTag));
         const QString ps = QStandardPaths::findExecutable(QStringLiteral("powershell.exe"));
         const QString dlScript = QStringLiteral(
             "$ErrorActionPreference='Stop';"
@@ -450,7 +454,8 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
             }
         }
         if (!QFileInfo::exists(payloadDir + QStringLiteral("/battery-widget.exe"))) {
-            fail(QStringLiteral("Архів оновлення не містить battery-widget.exe"));
+            fail(trText("Update archive does not contain battery-widget.exe",
+                        "Архів оновлення не містить battery-widget.exe"));
             return;
         }
 
@@ -463,7 +468,7 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
 
         QSaveFile bat(batPath);
         if (!bat.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-            fail(QStringLiteral("Не вдалося створити скрипт оновлення"));
+            fail(trText("Failed to create update script", "Не вдалося створити скрипт оновлення"));
             return;
         }
         const QString scriptText = QStringLiteral(
@@ -481,11 +486,11 @@ void AppUpdater::onStepFinished(int exitCode, QProcess::ExitStatus exitStatus) {
             .arg(srcDir, appDir, exePath);
         bat.write(scriptText.toUtf8());
         if (!bat.commit()) {
-            fail(QStringLiteral("Не вдалося записати скрипт оновлення"));
+            fail(trText("Failed to write update script", "Не вдалося записати скрипт оновлення"));
             return;
         }
 
-        const QString msg = QStringLiteral("Оновлено до %1! Перезапуск…").arg(m_winTargetTag);
+        const QString msg = trText("Updated to %1! Restarting...", "Оновлено до %1! Перезапуск…").arg(m_winTargetTag);
         m_step = Step::None;
         setState(State::Restarting, msg);
         emit finished(true, msg);
@@ -529,8 +534,8 @@ void AppUpdater::finalizeAndRestart() {
 
     const QString installedBin = m_installPrefix + QStringLiteral("/bin/battery-widget");
     const QString msg = m_targetCommit.isEmpty()
-                            ? QStringLiteral("Оновлено! Перезапуск…")
-                            : QStringLiteral("Оновлено до %1! Перезапуск…").arg(m_targetCommit);
+                            ? trText("Updated! Restarting...", "Оновлено! Перезапуск…")
+                            : trText("Updated to %1! Restarting...", "Оновлено до %1! Перезапуск…").arg(m_targetCommit);
     m_step = Step::None;
     setState(State::Restarting, msg);
     emit finished(true, msg);

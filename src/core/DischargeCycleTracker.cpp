@@ -1,5 +1,7 @@
 #include "core/DischargeCycleTracker.h"
 
+#include "core/I18n.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -217,43 +219,43 @@ std::optional<CycleSnapshot> DischargeCycleTracker::snapshot(const QString &devi
 QString DischargeCycleTracker::formatCompactDuration(uint64_t seconds) {
     const uint64_t totalMinutes = seconds / 60;
     if (totalMinutes < 60) {
-        return QStringLiteral("%1 хв").arg(totalMinutes);
+        return trText("%1m", "%1 хв").arg(totalMinutes);
     }
     const uint64_t totalHours = totalMinutes / 60;
     if (totalHours < 24) {
         const uint64_t mins = totalMinutes % 60;
         if (mins == 0) {
-            return QStringLiteral("%1г").arg(totalHours);
+            return trText("%1h", "%1г").arg(totalHours);
         }
-        return QStringLiteral("%1г %2хв").arg(totalHours).arg(mins);
+        return trText("%1h %2m", "%1г %2хв").arg(totalHours).arg(mins);
     }
     const uint64_t days = totalHours / 24;
     const uint64_t hours = totalHours % 24;
     if (hours == 0) {
-        return QStringLiteral("%1д").arg(days);
+        return trText("%1d", "%1д").arg(days);
     }
-    return QStringLiteral("%1д %2г").arg(days).arg(hours);
+    return trText("%1d %2h", "%1д %2г").arg(days).arg(hours);
 }
 
 QString DischargeCycleTracker::formatDetailedDuration(uint64_t seconds) {
     const uint64_t totalMinutes = seconds / 60;
     if (totalMinutes < 60) {
-        return QStringLiteral("%1 хв").arg(totalMinutes);
+        return trText("%1 min", "%1 хв").arg(totalMinutes);
     }
     const uint64_t totalHours = totalMinutes / 60;
     if (totalHours < 24) {
         const uint64_t mins = totalMinutes % 60;
         if (mins == 0) {
-            return QStringLiteral("%1 год").arg(totalHours);
+            return trText("%1 hr", "%1 год").arg(totalHours);
         }
-        return QStringLiteral("%1 год %2 хв").arg(totalHours).arg(mins);
+        return trText("%1 hr %2 min", "%1 год %2 хв").arg(totalHours).arg(mins);
     }
     const uint64_t days = totalHours / 24;
     const uint64_t hours = totalHours % 24;
     if (hours == 0) {
-        return QStringLiteral("%1 дн.").arg(days);
+        return trText("%1 d", "%1 дн.").arg(days);
     }
-    return QStringLiteral("%1 дн. %2 год").arg(days).arg(hours);
+    return trText("%1 d %2 hr", "%1 дн. %2 год").arg(days).arg(hours);
 }
 
 } // namespace bw

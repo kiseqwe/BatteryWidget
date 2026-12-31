@@ -41,6 +41,7 @@ public:
     void refreshLists();
     void openSection(int index);
     void openAddDeviceSubView();
+    int currentSection() const { return m_currentSection; }
 
 protected:
     void resizeEvent(QResizeEvent *event) override;
@@ -175,6 +176,7 @@ private:
     QString m_editingTriggersProfileId;
 
     // Section 4: System
+    SegmentedControl *m_languageSeg = nullptr;
     ToggleSwitch *m_autostartSwitch = nullptr;
     AppUpdater *m_updater = nullptr;
     QPushButton *m_updateBtn = nullptr;

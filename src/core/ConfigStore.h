@@ -23,6 +23,7 @@ struct AppConfig {
     bool pauseLiveOnFullscreen = true;
     QString trayIconMode = QStringLiteral("default"); // "default" | "lowest" | "device"
     QString trayDeviceId;
+    QString language = QStringLiteral("en"); // "en" | "uk"
     bool autoSwitchProfiles = false;
     QString activeProfileId;
     AppearanceConfig appearance;

@@ -117,6 +117,8 @@ public:
     Q_INVOKABLE void setLiveWallpaperPaused(bool paused);
     bool pauseLiveOnFullscreen() const;
     void setPauseLiveOnFullscreen(bool enabled);
+    QString language() const;
+    void setLanguage(const QString &code);
     QString traySummary() const;
 
     // Convenience for Tooltip HTML / C++ callers
@@ -136,6 +138,7 @@ signals:
     void customWindowSizeChanged();
     void widgetVisibleChanged();
     void performanceSettingsChanged();
+    void languageChanged();
     void anyChargingChanged();
     void discoveryReady(const QList<bw::DiscoveredDevice> &devices);
     void hubLaunchFailed(const QString &message);

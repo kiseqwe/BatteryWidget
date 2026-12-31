@@ -27,6 +27,7 @@ signals:
     void quitRequested();
 
 private slots:
+    void retranslateUi();
     void updateTooltip();
     void updateStatusHeader();
     void syncVisibilityAction();
@@ -48,8 +49,11 @@ private:
     QAction *m_statusHeaderAction = nullptr;
     QAction *m_toggleVisibleAction = nullptr;
     QAction *m_livePauseAction = nullptr;
+    QAction *m_refreshAction = nullptr;
     QMenu *m_profilesMenu = nullptr;
     QAction *m_profilesMenuAction = nullptr;
+    QAction *m_settingsAction = nullptr;
+    QAction *m_quitAction = nullptr;
     QIcon m_defaultIcon;
     QString m_lastIconKey;
 };

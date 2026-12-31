@@ -1,5 +1,7 @@
 #include "providers/UsbWiredProvider.h"
 
+#include "core/I18n.h"
+
 #include <QDir>
 #include <QFile>
 #include <QMap>
@@ -1143,7 +1145,7 @@ QList<SystemHardwareDevice> UsbWiredProvider::enumerateAllUsbAndHid() const {
                 } else if (!acc.manufacturer.isEmpty()) {
                     dev.displayName = QStringLiteral("%1 (%2)").arg(acc.manufacturer, acc.vidPid);
                 } else {
-                    dev.displayName = QStringLiteral("Пристрій %1").arg(acc.vidPid.toUpper());
+                    dev.displayName = trText("Device %1", "Пристрій %1").arg(acc.vidPid.toUpper());
                 }
             }
             const QString combinedLower =

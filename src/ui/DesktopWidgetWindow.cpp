@@ -1,5 +1,6 @@
 #include "ui/DesktopWidgetWindow.h"
 
+#include "core/I18n.h"
 #include "core/LiquidGlassRenderer.h"
 #include "core/UserProfileStore.h"
 #include "core/WebHubLauncher.h"
@@ -856,8 +857,8 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
         if (devOpt.has_value() && !devOpt->hubUrl.isEmpty()) {
             const QString host = WebHubLauncher::shortHostLabel(devOpt->hubUrl);
             const QString label = host.isEmpty()
-                                      ? QStringLiteral("Відкрити веб-хаб у Chrome")
-                                      : QStringLiteral("Відкрити %1 у Chrome").arg(host);
+                                      ? trText("Open web hub in Chrome", "Відкрити веб-хаб у Chrome")
+                                      : trText("Open %1 in Chrome", "Відкрити %1 у Chrome").arg(host);
             QAction *hubAct = menu->addAction(label);
             connect(hubAct, &QAction::triggered, this, [this, deviceId]() {
                 openDeviceHub(deviceId);
@@ -865,7 +866,7 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
             addedDeviceAction = true;
         }
         if (!devOpt.has_value() || !isWiredOnlyProvider(devOpt->provider)) {
-            QAction *resetAct = menu->addAction(QStringLiteral("Скинути цикл розряду"));
+            QAction *resetAct = menu->addAction(trText("Reset discharge cycle", "Скинути цикл розряду"));
             connect(resetAct, &QAction::triggered, this, [this, deviceId]() {
                 m_deviceManager->resetDeviceCycle(deviceId);
             });
@@ -878,12 +879,12 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
 
     const bool isMinimal = m_deviceManager->minimalMode();
     QAction *toggleMinimalAct = menu->addAction(
-        isMinimal ? QStringLiteral("Детальний режим") : QStringLiteral("Режим мінімалізму"));
+        isMinimal ? trText("Detailed mode", "Детальний режим") : trText("Minimal mode", "Режим мінімалізму"));
     connect(toggleMinimalAct, &QAction::triggered, this, [this, isMinimal]() {
         m_deviceManager->setMinimalMode(!isMinimal);
     });
 
-    QAction *lockAct = menu->addAction(QStringLiteral("Заблокувати позицію і розмір"));
+    QAction *lockAct = menu->addAction(trText("Lock position and size", "Заблокувати позицію і розмір"));
     lockAct->setCheckable(true);
     lockAct->setChecked(m_deviceManager->lockPosition());
     connect(lockAct, &QAction::toggled, this, [this](bool checked) {
@@ -891,16 +892,16 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
     });
 
     if (m_deviceManager->hasCustomWindowSize()) {
-        QAction *autoSizeAct = menu->addAction(QStringLiteral("Скинути до авторозміру"));
+        QAction *autoSizeAct = menu->addAction(trText("Reset to auto size", "Скинути до авторозміру"));
         connect(autoSizeAct, &QAction::triggered, this, [this]() {
             m_deviceManager->resetCustomWindowSize();
         });
     }
 
-    QAction *hideAct = menu->addAction(QStringLiteral("Сховати віджет"));
+    QAction *hideAct = menu->addAction(trText("Hide widget", "Сховати віджет"));
     connect(hideAct, &QAction::triggered, this, &DesktopWidgetWindow::hideWidgetRequested);
 
-    QAction *refreshAct = menu->addAction(QStringLiteral("Оновити заряд"));
+    QAction *refreshAct = menu->addAction(trText("Refresh battery", "Оновити заряд"));
     connect(refreshAct, &QAction::triggered, this, [this]() {
         if (m_deviceManager) {
             m_deviceManager->triggerPollNow(true);
@@ -909,7 +910,7 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
 
     menu->addSeparator();
 
-    QAction *settingsAct = menu->addAction(QStringLiteral("Налаштування…"));
+    QAction *settingsAct = menu->addAction(trText("Settings", "Налаштування"));
     connect(settingsAct, &QAction::triggered, this, [this]() {
         emit settingsRequested(0);
     });
@@ -956,15 +957,16 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double localY) {
 
     QString html = QStringLiteral("<b>%1</b> · %2").arg(name, stateLabel);
     if (isWiredOnly) {
-        html += QStringLiteral("<br>Провідний USB-пристрій");
+        html += trText("<br>Wired USB device", "<br>Провідний USB-пристрій");
         if (!hubHost.isEmpty()) {
-            html += QStringLiteral("<br><span style=\"color:%2;\">Клік — відкрити %1 у Chrome</span>")
+            html += trText("<br><span style=\"color:%2;\">Click to open %1 in Chrome</span>",
+                           "<br><span style=\"color:%2;\">Клік — відкрити %1 у Chrome</span>")
                         .arg(hubHost, hintColor);
         }
     } else {
         QStringList line2;
         if (hasBattery) {
-            QString battPart = QStringLiteral("Заряд: <b>%1%</b>").arg(pct);
+            QString battPart = trText("Battery: <b>%1%</b>", "Заряд: <b>%1%</b>").arg(pct);
             if (!voltage.isEmpty()) {
                 battPart += QStringLiteral(" (%1)").arg(voltage);
             }
@@ -976,16 +978,17 @@ void DesktopWidgetWindow::showHoverTooltip(int index, double, double localY) {
         if (!line2.isEmpty()) {
             html += QStringLiteral("<br>") + line2.join(QStringLiteral(" · "));
         }
-        html += QStringLiteral("<br>Активно за цикл: <b>%1</b>").arg(activeDetailed);
+        html += trText("<br>Active this cycle: <b>%1</b>", "<br>Активно за цикл: <b>%1</b>").arg(activeDetailed);
         if (!delta.isEmpty()) {
             html += QStringLiteral(" (%1)").arg(delta);
         }
-        html += QStringLiteral("<br>Календарно: <b>%1</b>").arg(calendarDetailed);
+        html += trText("<br>Elapsed: <b>%1</b>", "<br>Календарно: <b>%1</b>").arg(calendarDetailed);
         if (!startDate.isEmpty()) {
-            html += QStringLiteral(" (з %1)").arg(startDate);
+            html += trText(" (since %1)", " (з %1)").arg(startDate);
         }
         if (!hubHost.isEmpty()) {
-            html += QStringLiteral("<br><span style=\"color:%2;\">Клік — відкрити %1 у Chrome</span>")
+            html += trText("<br><span style=\"color:%2;\">Click to open %1 in Chrome</span>",
+                           "<br><span style=\"color:%2;\">Клік — відкрити %1 у Chrome</span>")
                         .arg(hubHost, hintColor);
         }
     }

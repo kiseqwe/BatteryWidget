@@ -1,5 +1,7 @@
 #include "core/WebHubLauncher.h"
 
+#include "core/I18n.h"
+
 #include <QDir>
 #include <QFileInfo>
 #include <QProcess>
@@ -180,13 +182,14 @@ HubLaunchResult WebHubLauncher::openInChromium(const QString &rawUrl,
     HubLaunchResult res;
     const QString normalized = normalizeHubUrl(rawUrl);
     if (normalized.isEmpty()) {
-        res.errorMessage = QStringLiteral("Некоректний URL веб-хабу.");
+        res.errorMessage = trText("Invalid web hub URL.", "Некоректний URL веб-хабу.");
         return res;
     }
 
     const QString binary = findChromiumBinary(defaultChromiumCandidates(), finder);
     if (binary.isEmpty()) {
-        res.errorMessage = QStringLiteral(
+        res.errorMessage = trText(
+            "Google Chrome or another Chromium browser was not found (required for WebHID).",
             "Не знайдено Google Chrome або інший Chromium-браузер (потрібен для WebHID).");
         return res;
     }
@@ -198,7 +201,7 @@ HubLaunchResult WebHubLauncher::openInChromium(const QString &rawUrl,
           };
 
     if (!effectiveStarter(binary, {normalized})) {
-        res.errorMessage = QStringLiteral("Не вдалося запустити %1.").arg(binary);
+        res.errorMessage = trText("Failed to launch %1.", "Не вдалося запустити %1.").arg(binary);
         return res;
     }
 

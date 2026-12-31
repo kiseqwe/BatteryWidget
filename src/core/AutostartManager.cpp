@@ -120,7 +120,7 @@ bool AutostartManager::setEnabled(bool enabled,
         "[Desktop Entry]\n"
         "Type=Application\n"
         "Name=BatteryWidget\n"
-        "Comment=Настільний віджет заряду та периферійних девайсів\n"
+        "Comment=Desktop peripheral battery monitor widget\n"
         "Exec=%1\n"
         "Icon=%2\n"
         "Terminal=false\n"
