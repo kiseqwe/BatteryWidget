@@ -20,6 +20,7 @@
 #include "providers/UPowerProvider.h"
 #endif
 #include "providers/LogitechHidppProvider.h"
+#include "providers/MchoseHidProvider.h"
 #include "providers/RazerHidProvider.h"
 #include "providers/RongyuanHidProvider.h"
 #include "providers/SonyHidProvider.h"
@@ -253,6 +254,7 @@ int runCliProbe(int argc, char *argv[], bool debug) {
         std::make_shared<bw::AuroraHidProvider>(hidTransport),
         std::make_shared<bw::KeychronHidProvider>(hidTransport),
         std::make_shared<bw::RongyuanHidProvider>(hidTransport),
+        std::make_shared<bw::MchoseHidProvider>(hidTransport),
         std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport),
 #ifdef Q_OS_WIN
         std::make_shared<bw::WindowsPowerProvider>(),
@@ -426,6 +428,7 @@ int main(int argc, char *argv[]) {
     auto auroraProvider = std::make_shared<bw::AuroraHidProvider>(hidTransport);
     auto keychronProvider = std::make_shared<bw::KeychronHidProvider>(hidTransport);
     auto rongyuanProvider = std::make_shared<bw::RongyuanHidProvider>(hidTransport);
+    auto mchoseProvider = std::make_shared<bw::MchoseHidProvider>(hidTransport);
     auto templateProvider = std::make_shared<bw::HidTemplateProvider>(profiles, hidTransport);
 #ifdef Q_OS_WIN
     std::shared_ptr<bw::IDeviceProvider> systemPowerProvider = std::make_shared<bw::WindowsPowerProvider>();
@@ -439,7 +442,8 @@ int main(int argc, char *argv[]) {
                                      steelseriesProvider, corsairProvider, asusRogProvider,
                                      gloriousEggProvider, sonyProvider,
                                      auroraProvider, keychronProvider, rongyuanProvider,
-                                     templateProvider, systemPowerProvider, usbWiredProvider});
+                                     mchoseProvider, templateProvider, systemPowerProvider,
+                                     usbWiredProvider});
     deviceManager.initialize();
 
     bw::ThemeEngine themeEngine;

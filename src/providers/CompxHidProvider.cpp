@@ -156,7 +156,21 @@ bool looksLikeKeyboardName(const QString &hidName) {
            lower.contains(QLatin1String("leobog")) ||
            lower.contains(QLatin1String("xinmeng")) ||
            lower.contains(QLatin1String("akko")) ||
-           lower.contains(QLatin1String("monsgeek"));
+           lower.contains(QLatin1String("monsgeek")) ||
+           (lower.contains(QLatin1String("mchose")) &&
+            (lower.contains(QLatin1String("x75")) ||
+             lower.contains(QLatin1String("g75")) ||
+             lower.contains(QLatin1String("g87")) ||
+             lower.contains(QLatin1String("g98")) ||
+             lower.contains(QLatin1String("gx87")) ||
+             lower.contains(QLatin1String("k87")) ||
+             lower.contains(QLatin1String("k99")) ||
+             lower.contains(QLatin1String("kx75")) ||
+             lower.contains(QLatin1String("z75")) ||
+             lower.contains(QLatin1String("ut98")) ||
+             lower.contains(QLatin1String("mix 87")) ||
+             lower.contains(QLatin1String("ace 6")) ||
+             lower.contains(QLatin1String("jet 75"))));
 }
 
 QString knownAutoCompxModelName(uint16_t vid, uint16_t pid) {

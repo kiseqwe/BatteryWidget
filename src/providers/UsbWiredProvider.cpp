@@ -101,7 +101,34 @@ IconType inferHardwareIcon(uint16_t vid,
     if (vid == 0x2972 || vid == 0x3302) { // FiiO, Moondrop USB DACs & DSP IEMs
         return IconType::Headphones;
     }
-    if (vid == 0x388D) { // Lofree keyboards
+    if (vid == 0x388D || vid == 0x41E4) { // Lofree & MCHOSE BY 2.4G keyboards
+        return IconType::Keyboard;
+    }
+
+    // MCHOSE keyboards (must be checked before brand-level "mchose" mouse match below)
+    if (nameLower.contains(QLatin1String("mchose")) &&
+        (nameLower.contains(QLatin1String("keyboard")) ||
+         nameLower.contains(QLatin1String("keyb")) ||
+         nameLower.contains(QLatin1String("x75")) ||
+         nameLower.contains(QLatin1String("g75")) ||
+         nameLower.contains(QLatin1String("g87")) ||
+         nameLower.contains(QLatin1String("g98")) ||
+         nameLower.contains(QLatin1String("gx87")) ||
+         nameLower.contains(QLatin1String("k87")) ||
+         nameLower.contains(QLatin1String("k99")) ||
+         nameLower.contains(QLatin1String("kx75")) ||
+         nameLower.contains(QLatin1String("z75")) ||
+         nameLower.contains(QLatin1String("ut98")) ||
+         nameLower.contains(QLatin1String("mix 87")) ||
+         nameLower.contains(QLatin1String("mix87")) ||
+         nameLower.contains(QLatin1String("ace 60")) ||
+         nameLower.contains(QLatin1String("ace 68")) ||
+         nameLower.contains(QLatin1String("ace60")) ||
+         nameLower.contains(QLatin1String("ace68")) ||
+         nameLower.contains(QLatin1String("jet 75")) ||
+         nameLower.contains(QLatin1String("jet75")) ||
+         nameLower.contains(QLatin1String("bh65")) ||
+         (hasKeyboardProto && !hasMouseProto))) {
         return IconType::Keyboard;
     }
 

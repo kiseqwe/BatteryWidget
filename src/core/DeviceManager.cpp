@@ -300,7 +300,8 @@ void DeviceManager::initialize() {
                    type == QLatin1String("sony_hid") ||
                    type == QLatin1String("aurora_hid") ||
                    type == QLatin1String("keychron_hid") ||
-                   type == QLatin1String("rongyuan_hid");
+                   type == QLatin1String("rongyuan_hid") ||
+                   type == QLatin1String("mchose_hid");
         };
         for (const auto &prov : m_providers) {
             if (isAutoAddProvider(prov->providerType())) {

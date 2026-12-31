@@ -945,6 +945,9 @@ QString providerShortTag(const DeviceConfig &dc) {
     if (dc.provider == QLatin1String("rongyuan_hid")) {
         return QStringLiteral("Akko / MonsGeek");
     }
+    if (dc.provider == QLatin1String("mchose_hid")) {
+        return QStringLiteral("MCHOSE HID");
+    }
     return QStringLiteral("Бездротовий HID");
 }
 
@@ -2330,6 +2333,8 @@ void AddDeviceDialog::populateAvailable() {
             item.badgeText = QStringLiteral("Keychron / Lemokey");
         } else if (dev.provider == QLatin1String("rongyuan_hid")) {
             item.badgeText = QStringLiteral("Akko / MonsGeek");
+        } else if (dev.provider == QLatin1String("mchose_hid")) {
+            item.badgeText = QStringLiteral("MCHOSE HID");
         } else {
             item.badgeText = QStringLiteral("Бездротовий HID");
         }

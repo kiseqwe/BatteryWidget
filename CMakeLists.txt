@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(BatteryWidget VERSION 1.6.0 LANGUAGES CXX)
+project(BatteryWidget VERSION 1.6.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -57,6 +57,8 @@ set(BW_CORE_SOURCES
     src/providers/KeychronHidProvider.cpp
     src/providers/RongyuanHidProvider.h
     src/providers/RongyuanHidProvider.cpp
+    src/providers/MchoseHidProvider.h
+    src/providers/MchoseHidProvider.cpp
     src/providers/SteelSeriesHidProvider.h
     src/providers/SteelSeriesHidProvider.cpp
     src/providers/CorsairHidProvider.h
