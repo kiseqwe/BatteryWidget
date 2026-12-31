@@ -109,6 +109,8 @@ private:
     QLineEdit *m_searchEdit = nullptr;
     QPushButton *m_rescanBtn = nullptr;
     SegmentedControl *m_discoverFilterSeg = nullptr;
+    QPushButton *m_showAllBtn = nullptr;
+    bool m_showAllDevices = false;
     DiscoverFilter m_filter = DiscoverFilter::All;
     QVBoxLayout *m_availableLayout = nullptr;
     QString m_configuringAvailableKey;
@@ -150,6 +152,8 @@ private:
     // Section 2: Widget & FPS
     SegmentedControl *m_displayModeSeg = nullptr;
     SegmentedControl *m_layoutModeSeg = nullptr;
+    QComboBox *m_monitorCombo = nullptr;
+    QString m_lastMonitorComboSig;
     QSlider *m_scaleSlider = nullptr;
     QLabel *m_scaleValueLbl = nullptr;
     QLabel *m_customSizeReadoutLbl = nullptr;

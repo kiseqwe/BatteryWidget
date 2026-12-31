@@ -895,6 +895,7 @@ QList<DiscoveredDevice> LogitechHidppProvider::discover() {
             dev.icon = IconType::Headphones;
             dev.provider = providerType();
             dev.sourceId = QStringLiteral("g435:") + pidHex;
+            dev.claimedVidPids = {formatVidPidLower(logitech::kVendorId, pid)};
 
             if (!bestNode->readableWritable) {
                 dev.connected = false;
@@ -939,6 +940,7 @@ QList<DiscoveredDevice> LogitechHidppProvider::discover() {
             dev.icon = logitech::guessLogitechIcon(pid, dev.defaultName);
             dev.provider = providerType();
             dev.sourceId = QStringLiteral("hidpp:%1:ff").arg(pidHex);
+            dev.claimedVidPids = {formatVidPidLower(logitech::kVendorId, pid)};
             dev.connected = false;
             dev.permissionDenied = true;
             dev.permissionHint = IHidTransport::formatUdevHint(logitech::kVendorId, pid);
@@ -1039,6 +1041,7 @@ QList<DiscoveredDevice> LogitechHidppProvider::discover() {
             dev.icon = icon;
             dev.provider = providerType();
             dev.sourceId = sourceId;
+            dev.claimedVidPids = {formatVidPidLower(logitech::kVendorId, pid)};
             dev.connected = true;
             if (batt.has_value()) {
                 dev.batteryPercent = batt->percent;
@@ -1076,6 +1079,9 @@ std::optional<DeviceReading> LogitechHidppProvider::pollDevice(const QString &so
         }
     }
     if (matchingNodes.isEmpty()) {
+        if (isG435) {
+            m_g435Cache[pid].chargingTracker.reset();
+        }
         DeviceReading disc;
         disc.state = DeviceState::Disconnected;
         return disc;
@@ -1107,8 +1113,8 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435(uint16_t pid,
 }
 
 std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInfo &node, bool forceRefresh) {
-    constexpr auto kNormalPollInterval = std::chrono::minutes(15);
-    constexpr auto kMaxDeferWhileAudio = std::chrono::minutes(30);
+    constexpr auto kNormalPollInterval = std::chrono::minutes(3);
+    constexpr auto kMaxDeferWhileAudio = std::chrono::minutes(15);
     constexpr auto kRetryInterval = std::chrono::seconds(60);
     constexpr auto kForceDebounce = std::chrono::seconds(2);
 
@@ -1190,11 +1196,13 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
                      fatalIo ? 1 : 0);
     }
     if (fatalIo) {
+        cache.chargingTracker.reset();
         DeviceReading disc;
         disc.state = DeviceState::Disconnected;
         return disc;
     }
     if (connected.has_value() && *connected == 0) {
+        cache.chargingTracker.reset();
         DeviceReading slp;
         slp.state = DeviceState::Sleeping;
         cache.lastReading = slp;
@@ -1227,30 +1235,40 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Acb(const HidNodeInf
     }
 
     if (rawMv.has_value() && logitech::g435IsBatteryMv(*rawMv)) {
+        const auto nowSteady = std::chrono::steady_clock::now();
+        const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  nowSteady.time_since_epoch())
+                                  .count();
+        const bool charging = cache.chargingTracker.updateVoltage(*rawMv, nowMs);
         DeviceReading r;
-        r.state = DeviceState::Active;
+        r.state = charging ? DeviceState::Charging : DeviceState::Active;
         r.voltageMv = static_cast<int>(*rawMv);
         r.batteryPercent = logitech::g435MillivoltsToPercent(*rawMv);
         if (logitech::logiDebugEnabled()) {
-            std::fprintf(stderr, "[g435] ok: %d%% (%d mV)\n", *r.batteryPercent, *r.voltageMv);
+            std::fprintf(stderr, "[g435] ok: %d%% (%d mV, charging=%d)\n",
+                         *r.batteryPercent, *r.voltageMv, charging ? 1 : 0);
         }
         cache.lastReading = r;
-        cache.lastSuccess = std::chrono::steady_clock::now();
+        cache.lastSuccess = nowSteady;
         return r;
     }
 
     if (fatalIo) {
+        cache.chargingTracker.reset();
         DeviceReading disc;
         disc.state = DeviceState::Disconnected;
         return disc;
     }
     DeviceReading slp;
     slp.state = DeviceState::Sleeping;
+    if (!cache.lastReading.has_value()) {
+        cache.chargingTracker.reset();
+    }
     return cache.lastReading.has_value() ? cache.lastReading : std::optional<DeviceReading>{slp};
 }
 
 std::optional<DeviceReading> LogitechHidppProvider::pollG435Adf(const HidNodeInfo &node, bool forceRefresh) {
-    constexpr auto kAdfInterval = std::chrono::seconds(60);
+    constexpr auto kAdfInterval = std::chrono::seconds(30);
     G435Cache &cache = m_g435Cache[logitech::kPidG435Adf];
     const auto now = std::chrono::steady_clock::now();
     if (!forceRefresh && cache.hasPolledOnce && (now - cache.lastAttempt) < kAdfInterval) {
@@ -1301,15 +1319,21 @@ std::optional<DeviceReading> LogitechHidppProvider::pollG435Adf(const HidNodeInf
     }
 
     if (auto mv = logitech::g435ParseBatteryMv(replies)) {
+        const auto nowSteady = std::chrono::steady_clock::now();
+        const int64_t nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                  nowSteady.time_since_epoch())
+                                  .count();
+        const bool charging = cache.chargingTracker.updateVoltage(*mv, nowMs);
         DeviceReading r;
-        r.state = DeviceState::Active;
+        r.state = charging ? DeviceState::Charging : DeviceState::Active;
         r.voltageMv = static_cast<int>(*mv);
         r.batteryPercent = logitech::g435MillivoltsToPercent(*mv);
         cache.lastReading = r;
-        cache.lastSuccess = std::chrono::steady_clock::now();
+        cache.lastSuccess = nowSteady;
         return r;
     }
 
+    cache.chargingTracker.reset();
     if (fatalIo) {
         DeviceReading disc;
         disc.state = DeviceState::Disconnected;

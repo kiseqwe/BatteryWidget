@@ -345,6 +345,7 @@ std::optional<DeviceReading> WindowsPowerProvider::pollDevice(const QString &sou
         }
         DeviceReading r;
         r.state = DeviceState::Active;
+        r.chargingStateKnown = false;
         if (it->percent >= 0 && it->percent <= 100) {
             r.batteryPercent = it->percent;
         }

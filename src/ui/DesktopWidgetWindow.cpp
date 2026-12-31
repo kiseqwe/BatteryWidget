@@ -233,6 +233,23 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
                 setVisibleByUser(m_deviceManager->widgetVisible());
             }
         });
+        connect(m_deviceManager, &DeviceManager::screenNameChanged, this, [this]() {
+            if (m_deviceManager) {
+                applyTargetScreen(m_deviceManager->screenName(), true);
+            }
+        });
+    }
+    if (qGuiApp) {
+        connect(qGuiApp, &QGuiApplication::screenAdded, this, [this](QScreen *) {
+            QTimer::singleShot(0, this, [this]() {
+                applyTargetScreen(m_screenName, false);
+            });
+        });
+        connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *) {
+            QTimer::singleShot(0, this, [this]() {
+                applyTargetScreen(m_screenName, false);
+            });
+        });
     }
 }
 
@@ -408,13 +425,75 @@ void DesktopWidgetWindow::updateWorkareaFromProbe() {
     }
 }
 
+void DesktopWidgetWindow::applyTargetScreen(const QString &preferredScreenName, bool userRequested) {
+    m_screenName = preferredScreenName.trimmed();
+    QScreen *target = resolveTargetScreen();
+    const bool screenChanged = (target != m_activeScreen);
+
+    if (m_layerConfigured && target && screenChanged) {
+        m_activeScreen = target;
+        hideHoverTooltip();
+#ifndef Q_OS_WIN
+        const bool shouldShow = m_view && m_view->isVisible();
+        if (shouldShow) {
+            m_view->hide();
+        }
+        if (m_workareaProbe) {
+            m_workareaProbe->close();
+            m_workareaProbe.reset();
+        }
+        m_workareaSize = QSize();
+        if (m_view) {
+            m_view->setScreen(target);
+            if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
+                layerWin->setScreen(target);
+            }
+        }
+        setupWorkareaProbe();
+        applyPositionAndMargins();
+        if (shouldShow && m_view) {
+            m_view->show();
+            updateBlurAndInputMask(true);
+            QTimer::singleShot(60, this, [this]() { updateBlurAndInputMask(true); });
+        }
+#else
+        if (m_view) {
+            m_view->setScreen(target);
+        }
+        applyPositionAndMargins();
+        pinToDesktopLayer();
+#endif
+    } else if (m_layerConfigured && target) {
+        applyPositionAndMargins();
+    } else {
+        m_activeScreen = target;
+    }
+
+    if (m_themeEngine) {
+        m_themeEngine->setScreenName(target ? target->name() : QString());
+        if (userRequested) {
+            m_themeEngine->requestLiveSnapshot();
+        }
+    }
+    if (userRequested && m_deviceManager) {
+        m_deviceManager->saveWindowGeometry(m_x, m_y, m_screenName);
+    }
+}
+
 void DesktopWidgetWindow::show() {
+    m_activeScreen = resolveTargetScreen();
     setupWorkareaProbe();
 
     const QSize area = targetWorkareaSize();
     if (!m_hasSavedPos) {
         m_x = std::max(16, area.width() - m_cardWidth - 24);
         m_y = 24;
+    }
+    if (m_view && m_activeScreen) {
+        m_view->setScreen(m_activeScreen);
+    }
+    if (m_themeEngine) {
+        m_themeEngine->setScreenName(m_activeScreen ? m_activeScreen->name() : QString());
     }
     m_view->setWidth(m_surfaceWidth);
     m_view->setHeight(m_surfaceHeight);
@@ -621,10 +700,15 @@ void DesktopWidgetWindow::endDrag() {
     m_isDragging = false;
     m_awaitingFrameSwap = false;
     QScreen *s = resolveTargetScreen();
-    m_screenName = s ? s->name() : QString();
+    m_activeScreen = s;
+#ifdef Q_OS_WIN
+    if (s) {
+        m_screenName = s->name();
+    }
+#endif
     m_deviceManager->saveWindowGeometry(m_x, m_y, m_screenName);
     if (m_themeEngine) {
-        m_themeEngine->setScreenName(m_screenName);
+        m_themeEngine->setScreenName(s ? s->name() : QString());
         m_themeEngine->requestLiveSnapshot();
     }
 #ifdef Q_OS_WIN
@@ -712,12 +796,12 @@ void DesktopWidgetWindow::endResize() {
         m_view->clearInteractiveResizeSize();
     }
     QScreen *s = resolveTargetScreen();
-    m_screenName = s ? s->name() : QString();
+    m_activeScreen = s;
     if (m_deviceManager) {
         m_deviceManager->saveWindowGeometry(m_x, m_y, m_screenName, m_cardWidth, m_cardHeight);
     }
     if (m_themeEngine) {
-        m_themeEngine->setScreenName(m_screenName);
+        m_themeEngine->setScreenName(s ? s->name() : QString());
         m_themeEngine->requestLiveSnapshot();
     }
 #ifdef Q_OS_WIN
@@ -896,6 +980,48 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
         connect(autoSizeAct, &QAction::triggered, this, [this]() {
             m_deviceManager->resetCustomWindowSize();
         });
+    }
+
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    const QString savedScreen = m_deviceManager->screenName();
+    if (screens.size() > 1 || !savedScreen.isEmpty()) {
+        QMenu *monitorMenu = menu->addMenu(trText("Monitor", "Монітор"));
+        QAction *autoAct = monitorMenu->addAction(trText("Primary monitor (Auto)", "Основний монітор (Авто)"));
+        autoAct->setCheckable(true);
+        autoAct->setChecked(savedScreen.isEmpty());
+        connect(autoAct, &QAction::triggered, this, [this]() {
+            m_deviceManager->setScreenName(QString());
+        });
+        monitorMenu->addSeparator();
+
+        QScreen *primary = QGuiApplication::primaryScreen();
+        bool foundSaved = savedScreen.isEmpty();
+        for (QScreen *scr : screens) {
+            if (!scr) continue;
+            const QSize g = scr->geometry().size();
+            QString label = QStringLiteral("%1 · %2×%3").arg(scr->name()).arg(g.width()).arg(g.height());
+            if (scr == primary) {
+                label += trText(" (Primary)", " (Основний)");
+            }
+            QAction *scrAct = monitorMenu->addAction(label);
+            scrAct->setCheckable(true);
+            const bool isCurrent = (savedScreen == scr->name());
+            scrAct->setChecked(isCurrent);
+            if (isCurrent) {
+                foundSaved = true;
+            }
+            const QString targetName = scr->name();
+            connect(scrAct, &QAction::triggered, this, [this, targetName]() {
+                m_deviceManager->setScreenName(targetName);
+            });
+        }
+        if (!foundSaved) {
+            QAction *missingAct = monitorMenu->addAction(
+                savedScreen + trText(" (Disconnected)", " (Відключено)"));
+            missingAct->setCheckable(true);
+            missingAct->setChecked(true);
+            missingAct->setEnabled(false);
+        }
     }
 
     QAction *hideAct = menu->addAction(trText("Hide widget", "Сховати віджет"));

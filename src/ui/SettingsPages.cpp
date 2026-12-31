@@ -2,6 +2,7 @@
 
 #include "core/AutostartManager.h"
 #include "core/ConfigStore.h"
+#include "core/DiscoveryCatalog.h"
 #include "core/I18n.h"
 #include "core/ProfileAutoSwitcher.h"
 #include "core/WebHubLauncher.h"
@@ -141,24 +142,6 @@ QHBoxLayout *makeToggleRow(const QString &title, const QString &subtitle, Toggle
     return row;
 }
 
-struct AvailableDeviceEntry {
-    QString key;
-    QString id;
-    QString provider;
-    QString sourceId;
-    QString name;
-    IconType icon = IconType::Generic;
-    QString defaultHubUrl;
-    QString badgeText;
-    QString secondaryBadge;
-    QString subtitle;
-    bool isWireless = false;
-    bool isUsbHid = false;
-    bool alreadyAdded = false;
-    bool permissionDenied = false;
-    QString permissionHint;
-};
-
 } // namespace
 
 void SettingsWindow::clearLayout(QLayout *layout) {
@@ -227,6 +210,15 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
     m_discoverFilterSeg->setCurrentId(QStringLiteral("all"));
     filterRow->addWidget(m_discoverFilterSeg);
     filterRow->addStretch();
+    m_showAllBtn = new QPushButton(trText("Show all", "Показати все"), addPage);
+    m_showAllBtn->setObjectName(QStringLiteral("secondaryBtn"));
+    m_showAllBtn->setCheckable(true);
+    m_showAllBtn->setChecked(m_showAllDevices);
+    m_showAllBtn->setCursor(Qt::PointingHandCursor);
+    m_showAllBtn->setToolTip(trText(
+        "Show raw USB dongles, cables, and all HID interfaces",
+        "Показати сирі USB-донгли, кабелі та всі HID-інтерфейси"));
+    filterRow->addWidget(m_showAllBtn);
     addOuter->addLayout(filterRow);
 
     auto *availScroll = new QScrollArea(addPage);
@@ -308,6 +300,10 @@ void SettingsWindow::buildDevicesPage(QWidget *parent) {
         if (id == QLatin1String("wireless")) m_filter = DiscoverFilter::Wireless;
         else if (id == QLatin1String("usb")) m_filter = DiscoverFilter::UsbHid;
         else m_filter = DiscoverFilter::All;
+        populateAvailable();
+    });
+    connect(m_showAllBtn, &QPushButton::toggled, this, [this](bool checked) {
+        m_showAllDevices = checked;
         populateAvailable();
     });
     connect(m_manualToggleBtn, &QPushButton::toggled, this, [this](bool checked) {
@@ -558,56 +554,12 @@ void SettingsWindow::populateAvailable() {
     clearLayout(m_availableLayout);
     if (!m_deviceManager) return;
 
-    QSet<QString> trackedIds;
-    QSet<QString> trackedSources;
-    for (const DeviceConfig &dc : m_deviceManager->trackedDevices()) {
-        trackedIds.insert(dc.id);
-        trackedSources.insert(dc.provider + QLatin1Char('|') + dc.sourceId.toLower());
-    }
-
-    QList<AvailableDeviceEntry> items;
-    for (const DiscoveredDevice &d : m_lastDiscovered) {
-        AvailableDeviceEntry it;
-        it.key = QStringLiteral("w:") + d.provider + QLatin1Char(':') + d.sourceId;
-        it.id = d.id;
-        it.provider = d.provider;
-        it.sourceId = d.sourceId;
-        it.name = d.defaultName;
-        it.icon = d.icon;
-        it.defaultHubUrl = d.defaultHubUrl;
-        it.isWireless = !d.isWiredOnly;
-        it.isUsbHid = d.isWiredOnly;
-        it.permissionDenied = d.permissionDenied;
-        it.permissionHint = d.permissionHint;
-        it.alreadyAdded = trackedIds.contains(d.id) ||
-                          trackedSources.contains(d.provider + QLatin1Char('|') + d.sourceId.toLower());
-        if (d.batteryPercent.has_value()) {
-            it.badgeText = QStringLiteral("%1%").arg(*d.batteryPercent);
-        } else if (d.isWiredOnly) {
-            it.badgeText = QStringLiteral("USB");
-        }
-        it.secondaryBadge = d.provider;
-        it.subtitle = d.sourceId;
-        items.append(it);
-    }
-
-    for (const SystemHardwareDevice &hw : m_lastHardware) {
-        AvailableDeviceEntry it;
-        it.key = QStringLiteral("hw:") + hw.vidPid.toLower();
-        it.id = QStringLiteral("usb:") + hw.vidPid.toLower();
-        it.provider = QStringLiteral("usb_wired");
-        it.sourceId = hw.vidPid.toLower();
-        it.name = hw.displayName;
-        it.icon = hw.suggestedIcon;
-        it.defaultHubUrl = hw.defaultHubUrl;
-        it.isWireless = hw.isBluetoothHid;
-        it.isUsbHid = true;
-        it.alreadyAdded = trackedSources.contains(QStringLiteral("usb_wired|") + hw.vidPid.toLower());
-        it.badgeText = hw.busLabel;
-        it.secondaryBadge = hw.vidPid;
-        it.subtitle = hw.detailLabel;
-        items.append(it);
-    }
+    const QList<AvailableDeviceEntry> items = DiscoveryCatalog::build(
+        m_deviceManager->trackedDevices(),
+        m_lastDiscovered,
+        m_lastHardware,
+        m_showAllDevices,
+        m_deviceManager->trackedWirelessVidPids());
 
     const QString query = m_searchEdit ? m_searchEdit->text().trimmed().toLower() : QString();
     int visibleCount = 0;
@@ -644,6 +596,9 @@ void SettingsWindow::populateAvailable() {
         }
         if (!it.secondaryBadge.isEmpty()) {
             tRow->addWidget(makePill(it.secondaryBadge, QStringLiteral("neutral"), card, true));
+        }
+        if (it.isRawDuplicate) {
+            tRow->addWidget(makePill(trText("Raw USB", "Сирий USB"), QStringLiteral("warning"), card));
         }
         tRow->addStretch();
         metaCol->addLayout(tRow);
@@ -1035,6 +990,26 @@ void SettingsWindow::buildWidgetFpsPage(QWidget *parent) {
     layRow->addWidget(m_layoutModeSeg);
     layRow->addStretch();
     layoutCard->bodyLayout()->addLayout(layRow);
+
+    auto *monRow = new QHBoxLayout();
+    monRow->setSpacing(10);
+    auto *monLbl = new QLabel(trText("Monitor", "Монітор"), layoutCard);
+    monLbl->setObjectName(QStringLiteral("fieldLabel"));
+    monLbl->setFixedWidth(112);
+    m_monitorCombo = new QComboBox(layoutCard);
+    m_monitorCombo->setCursor(Qt::PointingHandCursor);
+    connect(m_monitorCombo, QOverload<int>::of(&QComboBox::currentIndexChanged), this, [this](int index) {
+        if (m_syncingControls || !m_deviceManager || index < 0) return;
+        const QString target = m_monitorCombo->itemData(index).toString();
+        m_deviceManager->setScreenName(target);
+        const QString label = target.isEmpty()
+                                  ? trText("primary monitor", "основний монітор")
+                                  : target;
+        showToast(trText("Widget moved to %1", "Віджет переміщено на %1").arg(label));
+    });
+    monRow->addWidget(monLbl);
+    monRow->addWidget(m_monitorCombo, 1);
+    layoutCard->bodyLayout()->addLayout(monRow);
 
     auto *scaleRow = new QHBoxLayout();
     scaleRow->setSpacing(12);
@@ -1669,6 +1644,50 @@ void SettingsWindow::syncWidgetFpsControls() {
         m_displayModeSeg->setCurrentId(m_deviceManager->minimalMode() ? QStringLiteral("minimal") : QStringLiteral("detailed"));
     }
     if (m_layoutModeSeg) m_layoutModeSeg->setCurrentId(ap.layoutMode);
+    if (m_monitorCombo) {
+        const QString savedScreen = m_deviceManager->screenName();
+        const QList<QScreen *> screens = QGuiApplication::screens();
+        QScreen *primary = QGuiApplication::primaryScreen();
+        QStringList sigParts;
+        sigParts.append(QStringLiteral("saved=") + savedScreen);
+        for (QScreen *scr : screens) {
+            if (!scr) continue;
+            const QSize g = scr->geometry().size();
+            sigParts.append(QStringLiteral("%1:%2x%3:%4")
+                                .arg(scr->name())
+                                .arg(g.width())
+                                .arg(g.height())
+                                .arg(scr == primary ? 1 : 0));
+        }
+        const QString sig = sigParts.join(QLatin1Char('|'));
+        if (sig != m_lastMonitorComboSig) {
+            m_lastMonitorComboSig = sig;
+            m_monitorCombo->clear();
+            m_monitorCombo->addItem(trText("Primary monitor (Auto)", "Основний монітор (Авто)"), QString());
+            bool foundSaved = savedScreen.isEmpty();
+            for (QScreen *scr : screens) {
+                if (!scr) continue;
+                const QSize g = scr->geometry().size();
+                QString label = QStringLiteral("%1 · %2×%3").arg(scr->name()).arg(g.width()).arg(g.height());
+                if (scr == primary) {
+                    label += trText(" (Primary)", " (Основний)");
+                }
+                m_monitorCombo->addItem(label, scr->name());
+                if (savedScreen == scr->name()) {
+                    foundSaved = true;
+                }
+            }
+            if (!foundSaved) {
+                m_monitorCombo->addItem(
+                    savedScreen + trText(" (Disconnected)", " (Відключено)"),
+                    savedScreen);
+            }
+        }
+        const int matchIdx = m_monitorCombo->findData(savedScreen);
+        if (matchIdx >= 0 && m_monitorCombo->currentIndex() != matchIdx) {
+            m_monitorCombo->setCurrentIndex(matchIdx);
+        }
+    }
     const int scalePct = static_cast<int>(std::lround(std::clamp(ap.widgetScale, 0.80, 1.40) * 100.0));
     if (m_scaleSlider) m_scaleSlider->setValue(scalePct);
     if (m_scaleValueLbl) m_scaleValueLbl->setText(QStringLiteral("%1%").arg(scalePct));

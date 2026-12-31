@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <thread>
+#include <utility>
 
 namespace bw {
 
@@ -154,6 +155,37 @@ bool isKnownWiredChargingPid(uint16_t pid) {
     }
 }
 
+// Verified dual-mode (canonicalWirelessPid, wiredChargingPid) pairs for Razer mice.
+// Returns {canonicalPid, wiredPid} (wiredPid == 0 if unpaired).
+std::pair<uint16_t, uint16_t> pairedRazerPids(uint16_t pid) {
+    switch (pid) {
+    case 0x005A: case 0x0059: return {0x005A, 0x0059};
+    case 0x006F: case 0x0070: return {0x006F, 0x0070};
+    case 0x0072: case 0x0073: return {0x0072, 0x0073};
+    case 0x007B: case 0x007A: return {0x007B, 0x007A};
+    case 0x007D: case 0x007C: return {0x007D, 0x007C};
+    case 0x0088: case 0x0086: return {0x0088, 0x0086};
+    case 0x0090: case 0x008F: return {0x0090, 0x008F};
+    case 0x009F: case 0x009E: return {0x009F, 0x009E};
+    case 0x00A6: case 0x00A5: return {0x00A6, 0x00A5};
+    case 0x00AB: case 0x00AA: return {0x00AB, 0x00AA};
+    case 0x00B0: case 0x00AF: return {0x00B0, 0x00AF};
+    case 0x00B7: case 0x00B6: return {0x00B7, 0x00B6};
+    case 0x00C1: case 0x00C0: return {0x00C1, 0x00C0};
+    default: return {pid, 0};
+    }
+}
+
+int stateRank(DeviceState s) {
+    switch (s) {
+    case DeviceState::Charging:     return 3;
+    case DeviceState::Active:       return 2;
+    case DeviceState::Sleeping:     return 1;
+    case DeviceState::Disconnected: return 0;
+    }
+    return 0;
+}
+
 bool isKnownWirelessPid(uint16_t pid) {
     switch (pid) {
     case 0x005A: case 0x0062: case 0x006F: case 0x0072: case 0x0077:
@@ -226,14 +258,23 @@ QList<DiscoveredDevice> RazerHidProvider::discover() {
     QHash<uint16_t, QList<HidNodeInfo>> byPid;
     for (const HidNodeInfo &node : m_transport->enumerateNodes()) {
         if (node.vendorId == razer::kVendorId) {
-            byPid[node.productId].append(node);
+            const auto [canonicalPid, wiredPid] = razer::pairedRazerPids(node.productId);
+            Q_UNUSED(wiredPid);
+            byPid[canonicalPid].append(node);
         }
     }
 
     for (auto it = byPid.constBegin(); it != byPid.constEnd(); ++it) {
         const uint16_t pid = it.key();
+        const auto [canonicalPid, wiredPid] = razer::pairedRazerPids(pid);
         const QList<HidNodeInfo> &nodes = it.value();
-        const QString pidHex = QStringLiteral("%1").arg(pid, 4, 16, QLatin1Char('0'));
+        const QString pidHex = QStringLiteral("%1").arg(canonicalPid, 4, 16, QLatin1Char('0'));
+
+        QStringList claimed;
+        claimed.append(formatVidPidLower(razer::kVendorId, canonicalPid));
+        if (wiredPid != 0) {
+            claimed.append(formatVidPidLower(razer::kVendorId, wiredPid));
+        }
 
         bool anyReadable = false;
         for (const HidNodeInfo &n : nodes) {
@@ -245,57 +286,63 @@ QList<DiscoveredDevice> RazerHidProvider::discover() {
 
         if (!anyReadable) {
             // Only show permission hint for known wireless Razer PIDs to avoid cluttering with wired keyboards/pads
-            if (razer::isKnownWirelessPid(pid)) {
+            if (razer::isKnownWirelessPid(canonicalPid)) {
                 DiscoveredDevice dev;
                 dev.id = QStringLiteral("razer-") + pidHex;
-                const QString known = razer::knownModelName(pid);
+                const QString known = razer::knownModelName(canonicalPid);
                 dev.defaultName = known.isEmpty() ? nodes.first().hidName : known;
                 if (dev.defaultName.isEmpty()) {
                     dev.defaultName = QStringLiteral("Razer (%1)").arg(pidHex);
                 }
-                dev.icon = razer::guessRazerIcon(pid, dev.defaultName);
+                dev.icon = razer::guessRazerIcon(canonicalPid, dev.defaultName);
                 dev.provider = providerType();
                 dev.sourceId = QStringLiteral("razer:") + pidHex;
                 dev.connected = false;
                 dev.permissionDenied = true;
-                dev.permissionHint = IHidTransport::formatUdevHint(razer::kVendorId, pid);
+                dev.permissionHint = IHidTransport::formatUdevHint(razer::kVendorId, nodes.first().productId);
+                dev.claimedVidPids = claimed;
                 result.append(dev);
             }
             continue;
         }
 
         // Probe readable nodes to check if this Razer device actually responds to battery queries
-        std::optional<DeviceReading> reading;
-        bool supported = false;
+        std::optional<DeviceReading> bestReading;
+        bool anySupported = false;
         for (const HidNodeInfo &n : nodes) {
             if (!n.readableWritable) {
                 continue;
             }
+            bool supported = false;
             bool fatalIo = false;
-            auto r = queryNode(n, pid, supported, fatalIo);
+            auto r = queryNode(n, n.productId, supported, fatalIo);
             if (supported) {
-                reading = r;
-                break;
+                anySupported = true;
+                if (r.has_value() &&
+                    (!bestReading.has_value() || razer::stateRank(r->state) > razer::stateRank(bestReading->state))) {
+                    bestReading = r;
+                }
             }
         }
 
-        if (!supported && !razer::isKnownWirelessPid(pid)) {
+        if (!anySupported && !razer::isKnownWirelessPid(canonicalPid)) {
             continue; // Wired Razer mouse/keyboard without battery support
         }
 
         DiscoveredDevice dev;
         dev.id = QStringLiteral("razer-") + pidHex;
-        const QString known = razer::knownModelName(pid);
+        const QString known = razer::knownModelName(canonicalPid);
         dev.defaultName = known.isEmpty() ? nodes.first().hidName : known;
         if (dev.defaultName.isEmpty()) {
             dev.defaultName = QStringLiteral("Razer (%1)").arg(pidHex);
         }
-        dev.icon = razer::guessRazerIcon(pid, dev.defaultName);
+        dev.icon = razer::guessRazerIcon(canonicalPid, dev.defaultName);
         dev.provider = providerType();
         dev.sourceId = QStringLiteral("razer:") + pidHex;
         dev.connected = true;
-        if (reading.has_value()) {
-            dev.batteryPercent = reading->batteryPercent;
+        dev.claimedVidPids = claimed;
+        if (bestReading.has_value()) {
+            dev.batteryPercent = bestReading->batteryPercent;
         }
         result.append(dev);
     }
@@ -314,10 +361,16 @@ std::optional<DeviceReading> RazerHidProvider::pollDevice(const QString &sourceI
         return std::nullopt;
     }
 
+    const auto [canonicalPid, wiredPid] = razer::pairedRazerPids(pid);
     QList<HidNodeInfo> matching;
+    bool hasWiredNode = false;
     for (const HidNodeInfo &node : m_transport->enumerateNodes()) {
-        if (node.vendorId == razer::kVendorId && node.productId == pid) {
+        if (node.vendorId == razer::kVendorId &&
+            (node.productId == canonicalPid || (wiredPid != 0 && node.productId == wiredPid))) {
             matching.append(node);
+            if (razer::isKnownWiredChargingPid(node.productId)) {
+                hasWiredNode = true;
+            }
         }
     }
     if (matching.isEmpty()) {
@@ -326,24 +379,45 @@ std::optional<DeviceReading> RazerHidProvider::pollDevice(const QString &sourceI
         return disc;
     }
 
+    std::optional<DeviceReading> best;
+    int readableQueried = 0;
+    int fatalIoCount = 0;
     for (const HidNodeInfo &n : matching) {
         if (!n.readableWritable) {
             continue;
         }
+        ++readableQueried;
         bool supported = false;
         bool fatalIo = false;
-        if (auto r = queryNode(n, pid, supported, fatalIo)) {
-            return r;
+        if (auto r = queryNode(n, n.productId, supported, fatalIo)) {
+            if (!best.has_value() || razer::stateRank(r->state) > razer::stateRank(best->state)) {
+                best = r;
+            }
+            continue;
         }
         if (fatalIo) {
-            DeviceReading disc;
-            disc.state = DeviceState::Disconnected;
-            return disc;
+            ++fatalIoCount;
+            continue;
         }
     }
 
+    if (best.has_value()) {
+        if (hasWiredNode && best->state == DeviceState::Sleeping) {
+            best->state = DeviceState::Charging;
+        }
+        return best;
+    }
+
+    if (readableQueried > 0 && fatalIoCount == readableQueried) {
+        DeviceReading disc;
+        disc.state = DeviceState::Disconnected;
+        return disc;
+    }
+
     DeviceReading slp;
-    slp.state = razer::isKnownWiredChargingPid(pid) ? DeviceState::Charging : DeviceState::Sleeping;
+    slp.state = (hasWiredNode || razer::isKnownWiredChargingPid(pid))
+                    ? DeviceState::Charging
+                    : DeviceState::Sleeping;
     return slp;
 }
 

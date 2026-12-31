@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ChargingInferenceTracker.h"
 #include "providers/IDeviceProvider.h"
 #include "providers/IHidTransport.h"
 
@@ -47,6 +48,8 @@ struct BatteryResult {
     std::optional<int> voltageMv;
 };
 
+using G435ChargingTracker = ChargingInferenceTracker;
+
 // Pure G435 protocol helpers
 uint16_t g435Crc16Xmodem(std::span<const uint8_t> data);
 std::vector<uint8_t> g435PaCommand(uint8_t category, uint8_t seq, uint8_t len,
@@ -92,6 +95,7 @@ private:
         std::chrono::steady_clock::time_point lastAttempt{};
         std::chrono::steady_clock::time_point lastSuccess{};
         bool hasPolledOnce = false;
+        logitech::G435ChargingTracker chargingTracker;
     };
 
     struct HidppFeatureCache {

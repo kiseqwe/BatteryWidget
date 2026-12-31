@@ -1,5 +1,6 @@
 #include "core/DeviceManager.h"
 
+#include "core/DiscoveryCatalog.h"
 #include "core/I18n.h"
 
 #include "core/WebHubLauncher.h"
@@ -370,7 +371,19 @@ void DeviceManager::initialize() {
     connect(m_worker, &PollWorker::readingReady,
             this, &DeviceManager::onReadingArrived, Qt::QueuedConnection);
     connect(m_worker, &PollWorker::discoveryFinished,
-            this, &DeviceManager::discoveryReady, Qt::QueuedConnection);
+            this, [this](const QList<bw::DiscoveredDevice> &devices) {
+                for (const DiscoveredDevice &d : devices) {
+                    if (!d.isWiredOnly && !isWiredOnlyProvider(d.provider)) {
+                        for (const QString &vp : d.claimedVidPids) {
+                            const QString lower = vp.trimmed().toLower();
+                            if (!lower.isEmpty()) {
+                                m_knownWirelessVidPids.insert(lower);
+                            }
+                        }
+                    }
+                }
+                emit discoveryReady(devices);
+            }, Qt::QueuedConnection);
     syncWorkerTargets();
     m_workerThread.start();
     QMetaObject::invokeMethod(m_worker, "start", Qt::QueuedConnection);
@@ -407,7 +420,31 @@ void DeviceManager::shutdown() {
 QList<DiscoveredDevice> DeviceManager::discoverAll() {
     QList<DiscoveredDevice> out;
     for (const auto &prov : m_providers) {
-        out.append(prov->discover());
+        const QList<DiscoveredDevice> part = prov->discover();
+        for (const DiscoveredDevice &d : part) {
+            if (!d.isWiredOnly && !isWiredOnlyProvider(d.provider)) {
+                for (const QString &vp : d.claimedVidPids) {
+                    const QString lower = vp.trimmed().toLower();
+                    if (!lower.isEmpty()) {
+                        m_knownWirelessVidPids.insert(lower);
+                    }
+                }
+            }
+        }
+        out.append(part);
+    }
+    return out;
+}
+
+QSet<QString> DeviceManager::trackedWirelessVidPids() const {
+    QSet<QString> out = m_knownWirelessVidPids;
+    for (const DeviceConfig &dc : m_config.devices) {
+        if (!isWiredOnlyProvider(dc.provider)) {
+            const QString vp = DiscoveryCatalog::extractVidPidFromSourceId(dc.provider, dc.sourceId);
+            if (!vp.isEmpty()) {
+                out.insert(vp);
+            }
+        }
     }
     return out;
 }
@@ -477,6 +514,7 @@ bool DeviceManager::removeDevice(const QString &deviceId) {
         m_cycleTracker->removeDevice(deviceId);
         m_cycleTracker->saveAtomic();
     }
+    m_chargingTrackers.remove(deviceId);
     persistConfig();
     syncWorkerTargets();
     emit countChanged();
@@ -705,6 +743,7 @@ void DeviceManager::applyUserProfile(const UserConfigProfile &profile, bool manu
     beginResetModel();
     m_items.clear();
     m_config.devices.clear();
+    m_chargingTrackers.clear();
     for (const DeviceConfig &raw : profile.devices) {
         if (raw.id.isEmpty() || raw.provider.isEmpty() || raw.sourceId.isEmpty()) {
             continue;
@@ -775,9 +814,11 @@ bool DeviceManager::hasCustomWindowSize() const {
 void DeviceManager::saveWindowGeometry(int x, int y, const QString &screenName,
                                        int customWidth, int customHeight) {
     bool sizeChanged = false;
+    const QString cleanScreen = screenName.trimmed();
+    const bool screenChanged = (m_config.screenName != cleanScreen);
     m_config.windowX = x;
     m_config.windowY = y;
-    m_config.screenName = screenName;
+    m_config.screenName = cleanScreen;
     if (customWidth >= 0 && customHeight >= 0) {
         const int cw = std::max(0, customWidth);
         const int ch = std::max(0, customHeight);
@@ -791,6 +832,23 @@ void DeviceManager::saveWindowGeometry(int x, int y, const QString &screenName,
     if (sizeChanged) {
         emit customWindowSizeChanged();
     }
+    if (screenChanged) {
+        emit screenNameChanged();
+    }
+}
+
+QString DeviceManager::screenName() const {
+    return m_config.screenName;
+}
+
+void DeviceManager::setScreenName(const QString &screenName) {
+    const QString clean = screenName.trimmed();
+    if (m_config.screenName == clean) {
+        return;
+    }
+    m_config.screenName = clean;
+    persistConfig();
+    emit screenNameChanged();
 }
 
 void DeviceManager::resetCustomWindowSize() {
@@ -929,12 +987,25 @@ QVariantMap DeviceManager::deviceTooltipData(int row) const {
     return m;
 }
 
-void DeviceManager::onReadingArrived(const QString &deviceId, const DeviceReading &reading) {
+void DeviceManager::onReadingArrived(const QString &deviceId, const DeviceReading &rawReading) {
     const int row = indexOfDeviceId(deviceId);
     if (row < 0) {
         return;
     }
     const bool wiredOnly = isWiredOnlyProvider(m_items[row].config.provider);
+    DeviceReading reading = rawReading;
+    if (!wiredOnly) {
+        if (reading.state == DeviceState::Sleeping || reading.state == DeviceState::Disconnected) {
+            m_chargingTrackers[deviceId].reset();
+        } else if (!reading.chargingStateKnown) {
+            const int64_t nowMs = QDateTime::currentMSecsSinceEpoch();
+            if (m_chargingTrackers[deviceId].update(reading, nowMs)) {
+                reading.state = DeviceState::Charging;
+            }
+        } else if (reading.state == DeviceState::Charging) {
+            m_chargingTrackers[deviceId].reset();
+        }
+    }
     m_items[row].state = reading.state;
     if (!wiredOnly && m_cycleTracker) {
         const auto prevSnap = m_cycleTracker->snapshot(deviceId);

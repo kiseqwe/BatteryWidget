@@ -1508,6 +1508,7 @@ QList<DiscoveredDevice> MchoseHidProvider::discover() {
         dev.provider = providerType();
         dev.sourceId = QStringLiteral("mchose:%1:%2").arg(vidHex, pidHex);
         dev.defaultHubUrl = QStringLiteral("https://www.mchose.com.cn/");
+        dev.claimedVidPids = {formatVidPidLower(vid, pid)};
 
         if (!nodes.first().readableWritable) {
             // Do not emit permission-denied phantom entries on shared USB IDs

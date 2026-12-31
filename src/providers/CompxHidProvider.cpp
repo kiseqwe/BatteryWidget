@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <utility>
 
 namespace bw {
 
@@ -214,6 +215,35 @@ QString knownAutoCompxModelName(uint16_t vid, uint16_t pid) {
     return {};
 }
 
+// Verified dual-mode (wireless dongle PID, wired cable PID) pairs for CompX auto-discovered mice.
+// Returns {canonicalWirelessPid, wiredPid} (wiredPid == 0 if unpaired).
+std::pair<uint16_t, uint16_t> pairedCompxAutoPids(uint16_t vid, uint16_t pid) {
+    if (vid == 0x373B) {
+        switch (pid) {
+        case 0x1031: case 0x102E: return {0x1031, 0x102E};
+        case 0x104D: case 0x103F: return {0x104D, 0x103F};
+        case 0x1040: case 0x104C: return {0x1040, 0x104C};
+        case 0x11D9: case 0x11B6: return {0x11D9, 0x11B6};
+        case 0x1155: case 0x1154: return {0x1155, 0x1154};
+        default: break;
+        }
+    } else if (vid == 0x3554) {
+        switch (pid) {
+        case 0xF503: case 0xF502: return {0xF503, 0xF502};
+        case 0xF58A: case 0xF58C: return {0xF58A, 0xF58C};
+        case 0xF58E: case 0xF58F: return {0xF58E, 0xF58F};
+        default: break;
+        }
+    } else if (vid == 0x25A7) {
+        if (pid == 0xFA7C || pid == 0xFA7B) return {0xFA7C, 0xFA7B};
+    } else if (vid == 0x1D57) {
+        if (pid == 0xFA56 || pid == 0xFA62) return {0xFA56, 0xFA62};
+    } else if (vid == 0x093A) {
+        if (pid == 0x522C || pid == 0x622C) return {0x522C, 0x622C};
+    }
+    return {pid, 0};
+}
+
 QString guessAutoCompxHubUrl(uint16_t vid, const QString &name) {
     const QString lower = name.toLower();
     if (vid == 0x373B || lower.contains(QLatin1String("atk ")) || lower.contains(QLatin1String("vxe")) ||
@@ -324,6 +354,7 @@ std::optional<DeviceReading> tryAtkProtocol2Battery(IHidHandle &handle, bool &fa
             DeviceReading reading;
             reading.state = DeviceState::Active;
             reading.batteryPercent = rx[7];
+            reading.chargingStateKnown = false;
             return reading;
         }
     }
@@ -352,9 +383,6 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
         if (matched.isEmpty()) {
             continue;
         }
-        for (const MatchedNode &mn : matched) {
-            claimedVidPids.insert((static_cast<uint32_t>(mn.node.vendorId) << 16) | mn.node.productId);
-        }
 
         DiscoveredDevice dev;
         dev.id = profile.id;
@@ -363,6 +391,22 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
         dev.provider = providerType();
         dev.sourceId = profile.id;
         dev.defaultHubUrl = profile.hubUrl;
+        for (const HidMatchRule &rule : profile.match) {
+            for (uint16_t pid : rule.productIds) {
+                claimedVidPids.insert((static_cast<uint32_t>(rule.vendorId) << 16) | pid);
+                const QString vp = formatVidPidLower(rule.vendorId, pid);
+                if (!dev.claimedVidPids.contains(vp)) {
+                    dev.claimedVidPids.append(vp);
+                }
+            }
+        }
+        for (const MatchedNode &mn : matched) {
+            claimedVidPids.insert((static_cast<uint32_t>(mn.node.vendorId) << 16) | mn.node.productId);
+            const QString vp = formatVidPidLower(mn.node.vendorId, mn.node.productId);
+            if (!dev.claimedVidPids.contains(vp)) {
+                dev.claimedVidPids.append(vp);
+            }
+        }
 
         bool anyReadable = false;
         for (const MatchedNode &mn : matched) {
@@ -409,19 +453,23 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
                 continue;
             }
         }
-        autoByVidPid[key].append(node);
+        const auto [canonicalPid, wiredPid] = pairedCompxAutoPids(node.vendorId, node.productId);
+        Q_UNUSED(wiredPid);
+        const uint32_t canonicalKey = (static_cast<uint32_t>(node.vendorId) << 16) | canonicalPid;
+        autoByVidPid[canonicalKey].append(node);
     }
 
     for (auto it = autoByVidPid.constBegin(); it != autoByVidPid.constEnd(); ++it) {
         const uint16_t vid = static_cast<uint16_t>(it.key() >> 16);
         const uint16_t pid = static_cast<uint16_t>(it.key() & 0xFFFF);
+        const auto [canonicalPid, wiredPid] = pairedCompxAutoPids(vid, pid);
         const QList<HidNodeInfo> &nodes = it.value();
 
         const QString vidHex = QStringLiteral("%1").arg(vid, 4, 16, QLatin1Char('0'));
-        const QString pidHex = QStringLiteral("%1").arg(pid, 4, 16, QLatin1Char('0'));
+        const QString pidHex = QStringLiteral("%1").arg(canonicalPid, 4, 16, QLatin1Char('0'));
         const QString sourceId = QStringLiteral("compx-auto:%1:%2").arg(vidHex, pidHex);
 
-        QString name = knownAutoCompxModelName(vid, pid);
+        QString name = knownAutoCompxModelName(vid, canonicalPid);
         if (name.isEmpty()) {
             name = nodes.first().hidName.trimmed();
         }
@@ -436,6 +484,10 @@ QList<DiscoveredDevice> CompxHidProvider::discover() {
         dev.provider = providerType();
         dev.sourceId = sourceId;
         dev.defaultHubUrl = guessAutoCompxHubUrl(vid, name);
+        dev.claimedVidPids.append(formatVidPidLower(vid, canonicalPid));
+        if (wiredPid != 0) {
+            dev.claimedVidPids.append(formatVidPidLower(vid, wiredPid));
+        }
 
         bool anyReadable = false;
         for (const HidNodeInfo &n : nodes) {
@@ -482,14 +534,24 @@ std::optional<DeviceReading> CompxHidProvider::pollDeviceLocked(const QString &s
         profile.id = sourceId;
         profile.protocol = providerType();
         profile.pollSettingsSec = 60;
-        HidMatchRule rule;
-        rule.vendorId = autoVid;
-        rule.productIds = {autoPid};
-        rule.reportId = compx::kReportId;
+        const auto [canonicalPid, wiredPid] = pairedCompxAutoPids(autoVid, autoPid);
+        HidMatchRule wirelessRule;
+        wirelessRule.vendorId = autoVid;
+        wirelessRule.productIds = {canonicalPid};
+        wirelessRule.reportId = compx::kReportId;
         // Auto-detected CompX mice (ATK, VXE, Lamzu, Pulsar, etc.): skip 0x03 online gate because
         // many CompX OEM firmwares reply directly to 0x04 battery without implementing 0x03 online
-        rule.skipOnlineCheck = true;
-        profile.match = {rule};
+        wirelessRule.skipOnlineCheck = true;
+        profile.match.append(wirelessRule);
+        if (wiredPid != 0) {
+            HidMatchRule wiredRule;
+            wiredRule.vendorId = autoVid;
+            wiredRule.productIds = {wiredPid};
+            wiredRule.reportId = compx::kReportId;
+            wiredRule.wired = true;
+            wiredRule.skipOnlineCheck = true;
+            profile.match.append(wiredRule);
+        }
     } else {
         const auto profileOpt = m_registry.findById(sourceId);
         if (!profileOpt.has_value() || profileOpt->protocol != providerType()) {

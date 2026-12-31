@@ -5,10 +5,12 @@
 
 #include <QEasingCurve>
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QIcon>
 #include <QResizeEvent>
 #include <QStyle>
+#include <QTimer>
 #include <algorithm>
 
 namespace bw {
@@ -236,6 +238,9 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
         connect(m_deviceManager, &DeviceManager::lockPositionChanged, this, [this]() {
             syncWidgetFpsControls();
         });
+        connect(m_deviceManager, &DeviceManager::screenNameChanged, this, [this]() {
+            syncWidgetFpsControls();
+        });
         connect(m_deviceManager, &DeviceManager::performanceSettingsChanged, this, [this]() {
             syncWidgetFpsControls();
             updateSidebarBadgesAndStatus();
@@ -250,6 +255,15 @@ SettingsWindow::SettingsWindow(DeviceManager *deviceManager,
             if (isVisible()) {
                 populateProfiles();
             }
+        });
+    }
+
+    if (qGuiApp) {
+        connect(qGuiApp, &QGuiApplication::screenAdded, this, [this](QScreen *) {
+            QTimer::singleShot(0, this, [this]() { syncWidgetFpsControls(); });
+        });
+        connect(qGuiApp, &QGuiApplication::screenRemoved, this, [this](QScreen *) {
+            QTimer::singleShot(0, this, [this]() { syncWidgetFpsControls(); });
         });
     }
 
@@ -492,6 +506,7 @@ void SettingsWindow::applyThemeStyle() {
             QPushButton#secondaryBtn { background-color: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 500; }
             QPushButton#secondaryBtn:hover { background-color: #f1f5f9; border-color: #94a3b8; }
             QPushButton#secondaryBtn:pressed { background-color: #e2e8f0; }
+            QPushButton#secondaryBtn:checked { background-color: #ecfdf5; border: 1.5px solid #059669; color: #065f46; font-weight: 600; }
             QPushButton#secondaryBtn:focus { border: 1.5px solid #059669; }
             QPushButton#secondaryBtn:disabled { color: #94a3b8; background-color: #f8fafc; }
             QPushButton#ghostBtn { background-color: transparent; color: #475569; border: 1px solid transparent; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; }
@@ -570,6 +585,7 @@ void SettingsWindow::applyThemeStyle() {
         QPushButton#secondaryBtn { background-color: #232833; color: #e2e8f0; border: 1px solid #343c4a; border-radius: 8px; padding: 6px 12px; font-size: 12px; font-weight: 500; }
         QPushButton#secondaryBtn:hover { background-color: #2b3240; border-color: #4b5568; color: #f8fafc; }
         QPushButton#secondaryBtn:pressed { background-color: #1e232c; }
+        QPushButton#secondaryBtn:checked { background-color: rgba(52, 211, 153, 0.14); border: 1.5px solid #34d399; color: #ecfdf5; font-weight: 600; }
         QPushButton#secondaryBtn:focus { border: 1.5px solid #34d399; }
         QPushButton#secondaryBtn:disabled { color: #64748b; background-color: #191d24; border-color: #252b35; }
         QPushButton#ghostBtn { background-color: transparent; color: #94a3b8; border: 1px solid transparent; border-radius: 7px; padding: 5px 10px; font-size: 12px; font-weight: 500; }

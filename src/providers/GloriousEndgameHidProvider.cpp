@@ -220,6 +220,7 @@ QList<DiscoveredDevice> GloriousEndgameHidProvider::discover() {
         dev.icon = spec.icon;
         dev.provider = providerType();
         dev.sourceId = QStringLiteral("gloriousegg:%1:%2").arg(vidHex, pidHex);
+        dev.claimedVidPids = {formatVidPidLower(vid, pid)};
 
         bool anyRw = false;
         for (const HidNodeInfo &n : candidates) {

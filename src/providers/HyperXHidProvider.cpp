@@ -238,6 +238,7 @@ QList<DiscoveredDevice> HyperXHidProvider::discover() {
         dev.icon = IconType::Headphones;
         dev.provider = providerType();
         dev.sourceId = QStringLiteral("hyperx:%1:%2").arg(vidHex, pidHex);
+        dev.claimedVidPids = {formatVidPidLower(vid, pid)};
 
         if (!nodes.first().readableWritable) {
             dev.connected = false;

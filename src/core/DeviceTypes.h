@@ -75,6 +75,13 @@ inline bool isWiredOnlyProvider(const QString &provider) {
     return provider == QLatin1String("usb_wired");
 }
 
+inline QString formatVidPidLower(uint16_t vid, uint16_t pid) {
+    return QStringLiteral("%1:%2")
+        .arg(vid, 4, 16, QLatin1Char('0'))
+        .arg(pid, 4, 16, QLatin1Char('0'))
+        .toLower();
+}
+
 inline QString deviceStateToLabel(DeviceState state, bool wiredOnly = false) {
     if (wiredOnly) {
         return (state == DeviceState::Disconnected)
@@ -98,6 +105,7 @@ struct DeviceReading {
     std::optional<int> activeDpiX;
     std::optional<int> activeDpiY;
     QList<int> dpiStages;
+    bool chargingStateKnown = true;
 };
 
 struct HidMatchRule {
@@ -172,6 +180,7 @@ struct DiscoveredDevice {
     QString permissionHint;
     QString defaultHubUrl;
     bool isWiredOnly = false;
+    QStringList claimedVidPids;
 };
 
 struct SystemHardwareDevice {

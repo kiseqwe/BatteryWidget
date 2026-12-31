@@ -9,7 +9,9 @@
 #include <QLabel>
 #include <QObject>
 #include <QPoint>
+#include <QPointer>
 #include <QPropertyAnimation>
+#include <QScreen>
 #include <QSize>
 #include <QString>
 #include <QWidget>
@@ -63,6 +65,7 @@ private:
     void updateBlurAndInputMask(bool force = false);
     void setupWorkareaProbe();
     void updateWorkareaFromProbe();
+    void applyTargetScreen(const QString &preferredScreenName, bool userRequested = false);
     QScreen *resolveTargetScreen() const;
     QRect targetScreenGeometry() const;
     QSize targetWorkareaSize() const;
@@ -87,6 +90,7 @@ private:
     QRect m_appliedCardRect;
     QSize m_workareaSize;
     QString m_screenName;
+    QPointer<QScreen> m_activeScreen;
     bool m_hasSavedPos = false;
     bool m_layerConfigured = false;
     bool m_isDragging = false;

@@ -168,6 +168,7 @@ QList<DiscoveredDevice> KeychronHidProvider::discover() {
         dev.provider = providerType();
         dev.sourceId = QStringLiteral("keychron:%1:%2").arg(vidHex, pidHex);
         dev.defaultHubUrl = keychron::defaultHubUrl(vid, name);
+        dev.claimedVidPids = {formatVidPidLower(vid, pid)};
 
         if (!nodes.first().readableWritable) {
             dev.connected = false;

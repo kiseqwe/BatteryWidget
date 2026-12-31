@@ -112,6 +112,14 @@ QList<DiscoveredDevice> HidTemplateProvider::discover() {
         dev.provider = providerType();
         dev.sourceId = profile.id;
         dev.defaultHubUrl = profile.hubUrl;
+        for (const HidMatchRule &rule : profile.match) {
+            for (uint16_t pid : rule.productIds) {
+                const QString vp = formatVidPidLower(rule.vendorId, pid);
+                if (!dev.claimedVidPids.contains(vp)) {
+                    dev.claimedVidPids.append(vp);
+                }
+            }
+        }
 
         bool anyReadable = false;
         for (const MatchedTemplateNode &mn : matched) {
@@ -307,6 +315,7 @@ std::optional<DeviceReading> HidTemplateProvider::pollDeviceLocked(const QString
         reading.state = (charging || mn.rule.wired) ? DeviceState::Charging : DeviceState::Active;
         reading.batteryPercent = pct;
         reading.voltageMv = mv;
+        reading.chargingStateKnown = profile.chargingOffset.has_value() || mn.rule.wired;
         consider(reading);
     }
 

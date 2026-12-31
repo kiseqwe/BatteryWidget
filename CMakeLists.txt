@@ -21,10 +21,14 @@ set(BW_CORE_SOURCES
     src/core/AutostartManager.h
     src/core/AutostartManager.cpp
     src/core/DeviceTypes.h
+    src/core/ChargingInferenceTracker.h
+    src/core/ChargingInferenceTracker.cpp
     src/core/ConfigStore.h
     src/core/ConfigStore.cpp
     src/core/DeviceManager.h
     src/core/DeviceManager.cpp
+    src/core/DiscoveryCatalog.h
+    src/core/DiscoveryCatalog.cpp
     src/core/DischargeCycleTracker.h
     src/core/DischargeCycleTracker.cpp
     src/core/ProfileRegistry.h

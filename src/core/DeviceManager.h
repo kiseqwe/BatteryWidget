@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ChargingInferenceTracker.h"
 #include "core/ConfigStore.h"
 #include "core/DeviceTypes.h"
 #include "core/DischargeCycleTracker.h"
@@ -7,6 +8,8 @@
 #include "providers/IDeviceProvider.h"
 
 #include <QAbstractListModel>
+#include <QHash>
+#include <QSet>
 #include <QSize>
 #include <QThread>
 #include <QTimer>
@@ -72,6 +75,7 @@ public:
 
     QList<DiscoveredDevice> discoverAll();
     QList<SystemHardwareDevice> enumerateAllUsbAndHid() const;
+    QSet<QString> trackedWirelessVidPids() const;
     Q_INVOKABLE void requestDiscovery();
     bool addDevice(const DeviceConfig &cfg);
     bool removeDevice(const QString &deviceId);
@@ -119,6 +123,8 @@ public:
     void setPauseLiveOnFullscreen(bool enabled);
     QString language() const;
     void setLanguage(const QString &code);
+    QString screenName() const;
+    Q_INVOKABLE void setScreenName(const QString &screenName);
     QString traySummary() const;
 
     // Convenience for Tooltip HTML / C++ callers
@@ -139,6 +145,7 @@ signals:
     void widgetVisibleChanged();
     void performanceSettingsChanged();
     void languageChanged();
+    void screenNameChanged();
     void anyChargingChanged();
     void discoveryReady(const QList<bw::DiscoveredDevice> &devices);
     void hubLaunchFailed(const QString &message);
@@ -166,6 +173,8 @@ private:
 
     AppConfig m_config;
     QList<TrackedItem> m_items;
+    QSet<QString> m_knownWirelessVidPids;
+    QHash<QString, ChargingInferenceTracker> m_chargingTrackers;
 
     QThread m_workerThread;
     PollWorker *m_worker = nullptr;

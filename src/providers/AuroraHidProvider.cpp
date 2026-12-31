@@ -190,6 +190,7 @@ QList<DiscoveredDevice> AuroraHidProvider::discover() {
         dev.provider = providerType();
         dev.sourceId = QStringLiteral("aurora:%1:%2").arg(vidHex, pidHex);
         dev.defaultHubUrl = aurora::defaultHubUrl(vid, name);
+        dev.claimedVidPids = {formatVidPidLower(vid, pid)};
 
         if (!nodes.first().readableWritable) {
             dev.connected = false;

@@ -1210,6 +1210,7 @@ QList<DiscoveredDevice> UsbWiredProvider::discover() {
         dev.connected = true;
         dev.isWiredOnly = true;
         dev.defaultHubUrl = hw.defaultHubUrl;
+        dev.claimedVidPids = {hw.vidPid.toLower()};
         result.append(dev);
     }
 

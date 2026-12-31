@@ -72,9 +72,14 @@ std::optional<DeviceReading> UPowerProvider::parseUPowerProperties(const QVarian
     }
 
     DeviceReading reading;
-    // UPower State: 1=Charging, 2=Discharging, 3=Empty, 4=FullyCharged, 5=PendingCharge, 6=PendingDischarge
+    // UPower State: 0=Unknown, 1=Charging, 2=Discharging, 3=Empty, 4=FullyCharged, 5=PendingCharge, 6=PendingDischarge
     const uint32_t state = props.value(QStringLiteral("State")).toUInt();
-    reading.state = (state == 1 || state == 5) ? DeviceState::Charging : DeviceState::Active;
+    const bool explicitCharging = (state == 1 || state == 5);
+    reading.state = explicitCharging ? DeviceState::Charging : DeviceState::Active;
+    // Bluetooth peripherals (Type >= 5: mouse, keyboard, headset, gamepad, etc.) frequently
+    // omit charging state in GATT Battery Service (reporting Unknown/Discharging while plugged in).
+    const bool isPeripheral = (type >= 5);
+    reading.chargingStateKnown = explicitCharging || !isPeripheral;
 
     if (props.contains(QStringLiteral("Percentage"))) {
         const double pct = props.value(QStringLiteral("Percentage")).toDouble();

@@ -199,6 +199,7 @@ std::optional<DeviceReading> parseArctis1Battery(std::span<const uint8_t> resp) 
     DeviceReading r;
     r.state = DeviceState::Active;
     r.batteryPercent = static_cast<int>(resp[3]);
+    r.chargingStateKnown = false;
     return r;
 }
 
@@ -212,6 +213,7 @@ std::optional<DeviceReading> parseArctis7Battery(std::span<const uint8_t> resp) 
     DeviceReading r;
     r.state = DeviceState::Active;
     r.batteryPercent = static_cast<int>(resp[2]);
+    r.chargingStateKnown = false;
     return r;
 }
 
@@ -248,6 +250,7 @@ std::optional<DeviceReading> parseArctisProWirelessBattery(std::span<const uint8
     DeviceReading r;
     r.state = DeviceState::Active;
     r.batteryPercent = mapRangePercent(battResp[0], 0, 4);
+    r.chargingStateKnown = false;
     return r;
 }
 
@@ -428,6 +431,7 @@ QList<DiscoveredDevice> SteelSeriesHidProvider::discover() {
         dev.icon = spec.icon;
         dev.provider = providerType();
         dev.sourceId = QStringLiteral("steelseries:%1:%2").arg(vidHex, pidHex);
+        dev.claimedVidPids = {formatVidPidLower(vid, pid)};
 
         bool anyRw = false;
         for (const HidNodeInfo &n : candidates) {

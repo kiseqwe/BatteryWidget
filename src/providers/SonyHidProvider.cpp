@@ -210,6 +210,7 @@ std::optional<DeviceReading> parseInzoneBudsReport(std::span<const uint8_t> resp
     DeviceReading r;
     r.state = DeviceState::Active;
     r.batteryPercent = static_cast<int>(std::min(left, right));
+    r.chargingStateKnown = false;
     return r;
 }
 
@@ -257,6 +258,7 @@ QList<DiscoveredDevice> SonyHidProvider::discover() {
         dev.icon = spec.icon;
         dev.provider = providerType();
         dev.sourceId = sourceId;
+        dev.claimedVidPids = {formatVidPidLower(vid, pid)};
 
         bool anyRw = false;
         for (const HidNodeInfo &n : candidates) {
