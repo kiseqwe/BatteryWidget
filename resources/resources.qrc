@@ -15,6 +15,11 @@
         <file alias="app-icon-128.png">icons/app/battery-widget-128.png</file>
         <file alias="app-icon-256.png">icons/app/battery-widget-256.png</file>
         <file alias="chevron-down.svg">icons/chevron-down.svg</file>
+        <file alias="nav-devices.svg">icons/nav-devices.svg</file>
+        <file alias="nav-appearance.svg">icons/nav-appearance.svg</file>
+        <file alias="nav-widget.svg">icons/nav-widget.svg</file>
+        <file alias="nav-profiles.svg">icons/nav-profiles.svg</file>
+        <file alias="nav-system.svg">icons/nav-system.svg</file>
     </qresource>
     <qresource prefix="/profiles">
         <file alias="vgn-dragonfly.json">../profiles/vgn-dragonfly.json</file>

@@ -22,7 +22,13 @@
 #include <vector>
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
 #include <functional>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <windows.h>
 #ifndef PW_CLIENTONLY
 #define PW_CLIENTONLY 0x00000001
@@ -631,6 +637,107 @@ QImage captureLiveWindowForMonitor(HWND hwnd,
     return result;
 }
 
+struct PersistentDib {
+    HDC memDC = nullptr;
+    HBITMAP hBmp = nullptr;
+    HGDIOBJ oldObj = nullptr;
+    uint32_t *pixels = nullptr;
+    int width = 0;
+    int height = 0;
+
+    ~PersistentDib() { release(); }
+
+    void release() {
+        if (memDC && oldObj) {
+            SelectObject(memDC, oldObj);
+            oldObj = nullptr;
+        }
+        if (hBmp) {
+            DeleteObject(hBmp);
+            hBmp = nullptr;
+        }
+        if (memDC) {
+            DeleteDC(memDC);
+            memDC = nullptr;
+        }
+        pixels = nullptr;
+        width = 0;
+        height = 0;
+    }
+
+    bool ensureSize(int w, int h) {
+        if (w < 2 || h < 2 || w > 8192 || h > 8192 ||
+            static_cast<uint64_t>(w) * static_cast<uint64_t>(h) > 36000000ULL) {
+            release();
+            return false;
+        }
+        if (memDC && hBmp && pixels && width == w && height == h) {
+            return true;
+        }
+        release();
+        HDC screenDC = GetDC(nullptr);
+        if (!screenDC) {
+            return false;
+        }
+        memDC = CreateCompatibleDC(screenDC);
+        ReleaseDC(nullptr, screenDC);
+        if (!memDC) {
+            return false;
+        }
+        BITMAPINFO bmi{};
+        bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h;
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        void *bits = nullptr;
+        hBmp = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+        if (!hBmp || !bits) {
+            release();
+            return false;
+        }
+        oldObj = SelectObject(memDC, hBmp);
+        pixels = static_cast<uint32_t *>(bits);
+        width = w;
+        height = h;
+        return true;
+    }
+};
+
+bool validateDibGrid(const uint32_t *pixels, int strideW, int offX, int offY, int cropW, int cropH,
+                     uint32_t sentinel, bool checkSentinel) {
+    constexpr int kCols = 8;
+    constexpr int kRows = 6;
+    int nonSentinel = 0;
+    int nonZeroRgb = 0;
+    for (int r = 0; r < kRows; ++r) {
+        const int sy = offY + ((r * 2 + 1) * cropH) / (kRows * 2);
+        const uint32_t *row = pixels + static_cast<size_t>(sy) * static_cast<size_t>(strideW);
+        for (int c = 0; c < kCols; ++c) {
+            const int sx = offX + ((c * 2 + 1) * cropW) / (kCols * 2);
+            const uint32_t px = row[sx];
+            if (!checkSentinel || px != sentinel) {
+                ++nonSentinel;
+                if ((px & 0x00FFFFFFu) != 0u) {
+                    ++nonZeroRgb;
+                }
+            }
+        }
+    }
+    return nonSentinel > 0 && nonZeroRgb >= 2;
+}
+
+QImage copyCropFromDib(const uint32_t *pixels, int strideW, int srcOffX, int srcOffY, int cropW, int cropH) {
+    QImage out(cropW, cropH, QImage::Format_RGB32);
+    const size_t rowBytes = static_cast<size_t>(cropW) * sizeof(uint32_t);
+    for (int y = 0; y < cropH; ++y) {
+        const uint32_t *srcRow = pixels + static_cast<size_t>(srcOffY + y) * static_cast<size_t>(strideW) + srcOffX;
+        std::memcpy(out.scanLine(y), srcRow, rowBytes);
+    }
+    return out;
+}
+
 QString findWallpaperEngineConfigNearProcess(const QString &exePath) {
     if (!exePath.isEmpty()) {
         const QDir exeDir = QFileInfo(exePath).dir();
@@ -697,6 +804,489 @@ private:
 
 } // namespace
 
+#ifdef Q_OS_WIN
+class ThemeEngine::LiveWallpaperWorker {
+public:
+    struct Config {
+        QString screenName;
+        QRect cardScreenRect;
+        QSize screenSize;
+        double dpr = 1.0;
+        bool widgetVisible = true;
+        bool wantBackdrop = true;
+        bool wantPalette = false;
+        int fpsLimit = 0;
+        bool paused = false;
+        bool pauseOnFullscreen = true;
+        double monitorRefreshHz = 60.0;
+        bool snapshotRequested = false;
+        bool discoveryInvalidated = true;
+    };
+
+    struct PendingFrame {
+        bool hasData = false;
+        bool isLive = false;
+        bool hasBackdrop = false;
+        QImage backdrop;
+        QRectF backdropSourceRect;
+        QString displayLabel;
+        QString previewPath;
+        bool hasPalette = false;
+        WallpaperPalette palette;
+        int captureFps = 0;
+        QString statusText;
+        bool forceThemeEmit = false;
+    };
+
+    explicit LiveWallpaperWorker(ThemeEngine *owner) : m_owner(owner) {}
+
+    ~LiveWallpaperWorker() { stop(); }
+
+    void start() {
+        if (m_thread.joinable()) {
+            return;
+        }
+        m_stop.store(false);
+        m_thread = std::thread([this]() { run(); });
+    }
+
+    void stop() {
+        m_stop.store(true);
+        {
+            std::lock_guard lock(m_cfgMutex);
+            m_cv.notify_all();
+        }
+        if (m_thread.joinable()) {
+            m_thread.join();
+        }
+    }
+
+    void updateConfig(const Config &next) {
+        {
+            std::lock_guard lock(m_cfgMutex);
+            const bool keepSnap = m_cfg.snapshotRequested || next.snapshotRequested;
+            const bool keepInv = m_cfg.discoveryInvalidated || next.discoveryInvalidated;
+            m_cfg = next;
+            m_cfg.snapshotRequested = keepSnap;
+            m_cfg.discoveryInvalidated = keepInv;
+            ++m_cfgVersion;
+        }
+        m_cv.notify_all();
+    }
+
+    void requestSnapshot() {
+        {
+            std::lock_guard lock(m_cfgMutex);
+            m_cfg.snapshotRequested = true;
+            ++m_cfgVersion;
+        }
+        m_cv.notify_all();
+    }
+
+    PendingFrame takePendingFrame() {
+        std::lock_guard lock(m_frameMutex);
+        m_framePending.store(false);
+        PendingFrame out = std::move(m_pending);
+        m_pending = PendingFrame{};
+        return out;
+    }
+
+private:
+    void postFrame(PendingFrame &&frame) {
+        {
+            std::lock_guard lock(m_frameMutex);
+            if (m_pending.hasData) {
+                if (!frame.hasPalette && m_pending.hasPalette) {
+                    frame.hasPalette = true;
+                    frame.palette = m_pending.palette;
+                }
+                frame.forceThemeEmit = frame.forceThemeEmit || m_pending.forceThemeEmit;
+            }
+            m_pending = std::move(frame);
+            m_pending.hasData = true;
+        }
+        if (!m_framePending.exchange(true)) {
+            QMetaObject::invokeMethod(m_owner, &ThemeEngine::consumePendingLiveFrame, Qt::QueuedConnection);
+        }
+    }
+
+    void run() {
+        using Clock = std::chrono::steady_clock;
+        constexpr uint32_t kSentinel = 0x00010203u;
+
+        struct HwndCapState {
+            bool bitBltSupported = true;
+            bool bitBltChecked = false;
+            UINT printFlags = PW_RENDERFULLCONTENT;
+            bool printFlagsCached = false;
+        };
+
+        PersistentDib cropDib;
+        PersistentDib fullDib;
+        std::vector<WinLiveTarget> cachedTargets;
+        std::unordered_map<HWND, HwndCapState> hwndCaps;
+        RECT cachedMonRect{};
+        int cachedMonIdx = 0;
+        HWND activeHwnd = nullptr;
+        QString activeExePath;
+        QString cachedLabel;
+        QString cachedPreviewPath;
+        bool wasLive = false;
+        bool lastOccluded = false;
+        QString lastPostedStatus;
+        bool lastPostedLive = false;
+        int frameCounter = 0;
+        int fpsFrames = 0;
+        int rollingFps = 0;
+
+        auto lastDiscovery = Clock::now() - std::chrono::seconds(10);
+        auto lastOcclusion = Clock::now() - std::chrono::seconds(10);
+        auto lastPalette = Clock::now() - std::chrono::seconds(10);
+        auto fpsWindowStart = Clock::now();
+
+        auto postStatusIfChanged = [&](bool live, const QString &status, bool forceTheme = false) {
+            if (!forceTheme && live == lastPostedLive && status == lastPostedStatus) {
+                return;
+            }
+            lastPostedLive = live;
+            lastPostedStatus = status;
+            PendingFrame f;
+            f.isLive = live;
+            f.hasBackdrop = false;
+            f.displayLabel = live ? cachedLabel : QString();
+            f.previewPath = live ? cachedPreviewPath : QString();
+            f.captureFps = 0;
+            f.statusText = status;
+            f.forceThemeEmit = forceTheme;
+            postFrame(std::move(f));
+        };
+
+        while (!m_stop.load()) {
+            Config cfg;
+            uint64_t seenVersion = 0;
+            {
+                std::unique_lock lock(m_cfgMutex);
+                cfg = m_cfg;
+                seenVersion = m_cfgVersion;
+                m_cfg.snapshotRequested = false;
+                m_cfg.discoveryInvalidated = false;
+            }
+
+            // 1. True 0% CPU sleep when widget is hidden, or glass doesn't need backdrop/palette
+            if (!cfg.widgetVisible) {
+                rollingFps = 0;
+                fpsFrames = 0;
+                if (wasLive) {
+                    postStatusIfChanged(true, QStringLiteral("Пауза (віджет сховано)"));
+                }
+                std::unique_lock lock(m_cfgMutex);
+                m_cv.wait(lock, [&]() { return m_stop.load() || m_cfgVersion != seenVersion; });
+                continue;
+            }
+
+            if (!cfg.wantBackdrop && !cfg.wantPalette) {
+                rollingFps = 0;
+                fpsFrames = 0;
+                if (wasLive) {
+                    postStatusIfChanged(true, QStringLiteral("Неактивно (класичне скло)"));
+                }
+                std::unique_lock lock(m_cfgMutex);
+                m_cv.wait(lock, [&]() { return m_stop.load() || m_cfgVersion != seenVersion; });
+                continue;
+            }
+
+            if (cfg.paused && !cfg.snapshotRequested) {
+                rollingFps = 0;
+                fpsFrames = 0;
+                if (wasLive && lastPostedStatus != QStringLiteral("Пауза (останній знімок)")) {
+                    postStatusIfChanged(true, QStringLiteral("Пауза"));
+                }
+                std::unique_lock lock(m_cfgMutex);
+                m_cv.wait(lock, [&]() { return m_stop.load() || m_cfgVersion != seenVersion; });
+                continue;
+            }
+
+            const auto now = Clock::now();
+            const bool needDiscovery = cfg.discoveryInvalidated || cachedTargets.empty() ||
+                                       std::chrono::duration_cast<std::chrono::milliseconds>(now - lastDiscovery).count() >= 2500;
+            if (needDiscovery) {
+                lastDiscovery = now;
+                if (resolveWindowsTargetMonitor(cfg.screenName, cachedMonRect, cachedMonIdx)) {
+                    cachedTargets = discoverWindowsLiveWallpapers(cachedMonRect);
+                } else {
+                    cachedTargets.clear();
+                }
+
+                if (cachedTargets.empty()) {
+                    activeHwnd = nullptr;
+                    hwndCaps.clear();
+                    cropDib.release();
+                    fullDib.release();
+                    if (wasLive) {
+                        wasLive = false;
+                        postStatusIfChanged(false, QStringLiteral("Статичні шпалери"), /*forceTheme=*/true);
+                    }
+                    std::unique_lock lock(m_cfgMutex);
+                    m_cv.wait_for(lock, std::chrono::milliseconds(1500), [&]() {
+                        return m_stop.load() || m_cfgVersion != seenVersion;
+                    });
+                    continue;
+                }
+
+                const WinLiveTarget &primary = cachedTargets.front();
+                if (primary.hwnd != activeHwnd || primary.exePath != activeExePath) {
+                    activeHwnd = primary.hwnd;
+                    activeExePath = primary.exePath;
+                    hwndCaps.clear();
+                }
+                const QString baseLabel = friendlyLiveWallpaperName(primary.exeLower);
+                QString weTitle;
+                QString wePreview;
+                if (baseLabel == QLatin1String("Wallpaper Engine")) {
+                    const QString cfgPath = findWallpaperEngineConfigNearProcess(primary.exePath);
+                    if (!cfgPath.isEmpty()) {
+                        wePreview = parseWallpaperEngineConfig(
+                            cfgPath, cachedMonIdx, qEnvironmentVariable("USERNAME"), &weTitle);
+                    }
+                }
+                cachedLabel = weTitle.isEmpty()
+                                  ? QStringLiteral("%1 (Live)").arg(baseLabel)
+                                  : QStringLiteral("%1 · %2").arg(baseLabel, weTitle);
+                cachedPreviewPath = wePreview;
+                wasLive = true;
+            }
+
+            if (cfg.pauseOnFullscreen && !cfg.snapshotRequested) {
+                if (std::chrono::duration_cast<std::chrono::milliseconds>(now - lastOcclusion).count() >= 350) {
+                    lastOcclusion = now;
+                    lastOccluded = isWindowsMonitorOccludedByApp(cachedMonRect);
+                }
+                if (lastOccluded) {
+                    rollingFps = 0;
+                    fpsFrames = 0;
+                    postStatusIfChanged(true, QStringLiteral("Автопауза (повноекранне вікно)"));
+                    std::unique_lock lock(m_cfgMutex);
+                    m_cv.wait_for(lock, std::chrono::milliseconds(350), [&]() {
+                        return m_stop.load() || m_cfgVersion != seenVersion;
+                    });
+                    continue;
+                }
+            }
+
+            const auto captureStart = Clock::now();
+            const double effDpr = std::max(1.0, cfg.dpr);
+            const QRect monQtRect(0, 0,
+                                  static_cast<int>(cachedMonRect.right - cachedMonRect.left),
+                                  static_cast<int>(cachedMonRect.bottom - cachedMonRect.top));
+            const QRect physCardRect = ThemeEngine::scaleRectForDpr(cfg.cardScreenRect, effDpr);
+            const int physPad = static_cast<int>(std::lround(28.0 * effDpr));
+            const QRect cropLocal = ThemeEngine::computePaddedCropRect(physCardRect, monQtRect, physPad);
+            const LONG cropScreenX = cachedMonRect.left + cropLocal.x();
+            const LONG cropScreenY = cachedMonRect.top + cropLocal.y();
+
+            QImage captured;
+            const WinLiveTarget *usedTarget = nullptr;
+            bool usedFastPath = false;
+
+            for (const WinLiveTarget &t : cachedTargets) {
+                const LONG winW = t.rect.right - t.rect.left;
+                const LONG winH = t.rect.bottom - t.rect.top;
+                if (!t.hwnd || !IsWindow(t.hwnd) || winW < 64 || winH < 64) {
+                    continue;
+                }
+                const LONG ix0 = std::max(t.rect.left, cropScreenX);
+                const LONG iy0 = std::max(t.rect.top, cropScreenY);
+                const LONG ix1 = std::min(t.rect.right, cropScreenX + cropLocal.width());
+                const LONG iy1 = std::min(t.rect.bottom, cropScreenY + cropLocal.height());
+                const int cw = static_cast<int>(ix1 - ix0);
+                const int ch = static_cast<int>(iy1 - iy0);
+                if (cw < 16 || ch < 16) {
+                    continue;
+                }
+                const int srcOffX = static_cast<int>(ix0 - t.rect.left);
+                const int srcOffY = static_cast<int>(iy0 - t.rect.top);
+                HwndCapState &cap = hwndCaps[t.hwnd];
+
+                if (cap.bitBltSupported && cropDib.ensureSize(cw, ch)) {
+                    HDC srcDC = GetDC(t.hwnd);
+                    if (srcDC) {
+                        const bool needCheck = !cap.bitBltChecked || ((frameCounter % 30) == 0);
+                        if (needCheck) {
+                            const size_t n = static_cast<size_t>(cw) * static_cast<size_t>(ch);
+                            std::fill(cropDib.pixels, cropDib.pixels + n, kSentinel);
+                        }
+                        const BOOL ok = BitBlt(cropDib.memDC, 0, 0, cw, ch, srcDC, srcOffX, srcOffY, SRCCOPY);
+                        ReleaseDC(t.hwnd, srcDC);
+                        if (ok && (!needCheck || validateDibGrid(cropDib.pixels, cw, 0, 0, cw, ch, kSentinel, true))) {
+                            cap.bitBltChecked = true;
+                            usedFastPath = true;
+                            captured = copyCropFromDib(cropDib.pixels, cw, 0, 0, cw, ch);
+                            usedTarget = &t;
+                            break;
+                        }
+                    }
+                    cap.bitBltSupported = false;
+                }
+
+                if (fullDib.ensureSize(static_cast<int>(winW), static_cast<int>(winH))) {
+                    const bool checkNow = !cap.printFlagsCached || ((frameCounter % 30) == 0);
+                    auto tryFlags = [&](UINT flags) -> bool {
+                        if (checkNow) {
+                            const size_t n = static_cast<size_t>(winW) * static_cast<size_t>(winH);
+                            std::fill(fullDib.pixels, fullDib.pixels + n, kSentinel);
+                        }
+                        if (!PrintWindow(t.hwnd, fullDib.memDC, flags)) {
+                            return false;
+                        }
+                        return !checkNow || validateDibGrid(fullDib.pixels, static_cast<int>(winW),
+                                                            srcOffX, srcOffY, cw, ch, kSentinel, true);
+                    };
+
+                    bool got = false;
+                    if (cap.printFlagsCached) {
+                        got = tryFlags(cap.printFlags);
+                        if (!got) {
+                            cap.printFlagsCached = false;
+                        }
+                    }
+                    if (!got) {
+                        const std::array<UINT, 3> order = {
+                            PW_RENDERFULLCONTENT,
+                            PW_CLIENTONLY | PW_RENDERFULLCONTENT,
+                            0u,
+                        };
+                        for (UINT fl : order) {
+                            if (tryFlags(fl)) {
+                                cap.printFlags = fl;
+                                cap.printFlagsCached = true;
+                                got = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (got) {
+                        captured = copyCropFromDib(fullDib.pixels, static_cast<int>(winW), srcOffX, srcOffY, cw, ch);
+                        usedTarget = &t;
+                        break;
+                    }
+                }
+            }
+
+            ++frameCounter;
+            const auto afterCap = Clock::now();
+            if (!captured.isNull() && !cfg.paused) {
+                ++fpsFrames;
+                const auto fpsElapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(afterCap - fpsWindowStart).count();
+                if (fpsElapsedMs >= 1000) {
+                    rollingFps = static_cast<int>(std::lround(static_cast<double>(fpsFrames) * 1000.0 / fpsElapsedMs));
+                    fpsFrames = 0;
+                    fpsWindowStart = afterCap;
+                }
+            } else {
+                fpsFrames = 0;
+                rollingFps = 0;
+                fpsWindowStart = afterCap;
+            }
+
+            PendingFrame f;
+            f.isLive = true;
+            f.displayLabel = cachedLabel;
+            f.previewPath = cachedPreviewPath;
+
+            if (!captured.isNull() && usedTarget) {
+                const LONG ix0 = std::max(usedTarget->rect.left, cropScreenX);
+                const LONG iy0 = std::max(usedTarget->rect.top, cropScreenY);
+                const QRectF physCropOut(
+                    static_cast<double>(ix0 - cachedMonRect.left),
+                    static_cast<double>(iy0 - cachedMonRect.top),
+                    static_cast<double>(captured.width()),
+                    static_cast<double>(captured.height()));
+                f.hasBackdrop = cfg.wantBackdrop;
+                f.backdrop = cfg.wantBackdrop ? captured : QImage();
+                f.backdropSourceRect = ThemeEngine::unscaleRectForDpr(physCropOut, effDpr);
+
+                if (cfg.paused) {
+                    f.captureFps = 0;
+                    f.statusText = QStringLiteral("Пауза (останній знімок)");
+                } else {
+                    const int shownFps = rollingFps > 0
+                                             ? rollingFps
+                                             : ThemeEngine::computeEffectiveFps(cfg.fpsLimit, cfg.monitorRefreshHz);
+                    f.captureFps = shownFps;
+                    f.statusText = QStringLiteral("%1 · %2 FPS%3")
+                                       .arg(cachedLabel)
+                                       .arg(shownFps)
+                                       .arg(usedFastPath ? QString() : QStringLiteral(" (DWM)"));
+                }
+
+                if (cfg.wantPalette &&
+                    std::chrono::duration_cast<std::chrono::milliseconds>(afterCap - lastPalette).count() >= 4000) {
+                    lastPalette = afterCap;
+                    f.hasPalette = true;
+                    f.palette = ThemeEngine::extractWallpaperPalette(captured);
+                }
+            } else {
+                f.hasBackdrop = false;
+                f.captureFps = 0;
+                f.statusText = cfg.paused
+                                   ? QStringLiteral("Пауза")
+                                   : QStringLiteral("%1 (прозоре скло)").arg(cachedLabel);
+                if (cfg.wantPalette && !cachedPreviewPath.isEmpty() &&
+                    std::chrono::duration_cast<std::chrono::milliseconds>(afterCap - lastPalette).count() >= 4000) {
+                    lastPalette = afterCap;
+                    QImageReader reader(cachedPreviewPath);
+                    reader.setAutoTransform(true);
+                    reader.setDecideFormatFromContent(true);
+                    reader.setScaledSize(QSize(64, 64));
+                    const QImage prevImg = reader.read();
+                    if (!prevImg.isNull()) {
+                        f.hasPalette = true;
+                        f.palette = ThemeEngine::extractWallpaperPalette(prevImg);
+                    }
+                }
+            }
+
+            lastPostedLive = f.isLive;
+            lastPostedStatus = f.statusText;
+            postFrame(std::move(f));
+
+            if (cfg.paused) {
+                std::unique_lock lock(m_cfgMutex);
+                m_cv.wait(lock, [&]() { return m_stop.load() || m_cfgVersion != seenVersion; });
+                continue;
+            }
+
+            const double captureMs = std::chrono::duration<double, std::milli>(afterCap - captureStart).count();
+            const int targetFps = cfg.wantBackdrop
+                                      ? ThemeEngine::computeEffectiveFps(cfg.fpsLimit, cfg.monitorRefreshHz)
+                                      : 1;
+            const double targetMs = 1000.0 / std::max(1, targetFps);
+            const double sleepMs = std::max(targetMs - captureMs, captureMs * 0.35);
+            const int waitMs = std::clamp(static_cast<int>(std::lround(sleepMs)), 4, 2000);
+
+            std::unique_lock lock(m_cfgMutex);
+            m_cv.wait_for(lock, std::chrono::milliseconds(waitMs), [&]() {
+                return m_stop.load() || m_cfgVersion != seenVersion;
+            });
+        }
+
+        cropDib.release();
+        fullDib.release();
+    }
+
+    ThemeEngine *m_owner = nullptr;
+    std::atomic<bool> m_stop{false};
+    std::atomic<bool> m_framePending{false};
+    std::mutex m_cfgMutex;
+    std::condition_variable m_cv;
+    uint64_t m_cfgVersion = 0;
+    Config m_cfg;
+    std::mutex m_frameMutex;
+    PendingFrame m_pending;
+    std::thread m_thread;
+};
+#endif
+
 ThemeEngine::ThemeEngine(QObject *parent) : QObject(parent) {
     m_reloadDebounce.setSingleShot(true);
     m_reloadDebounce.setInterval(250);
@@ -724,19 +1314,24 @@ ThemeEngine::ThemeEngine(QObject *parent) : QObject(parent) {
         });
         app->installNativeEventFilter(m_winThemeFilter.get());
     }
-    m_liveWallpaperTimer.setTimerType(Qt::CoarseTimer);
-    m_liveWallpaperTimer.setInterval(5000);
-    connect(&m_liveWallpaperTimer, &QTimer::timeout, this, &ThemeEngine::pollWindowsLiveWallpaper);
-    m_liveWallpaperTimer.start();
+    m_liveWorker = std::make_unique<LiveWallpaperWorker>(this);
 #endif
 
     setupConfigWatcher();
     refreshFromEnvironment();
+    updateLiveCaptureStatusSummary();
+#ifdef Q_OS_WIN
+    syncLiveWorkerConfig(/*requestSnapshot=*/true, /*invalidateDiscovery=*/true);
+    m_liveWorker->start();
+#endif
 }
 
 ThemeEngine::~ThemeEngine() {
 #ifdef Q_OS_WIN
-    m_liveWallpaperTimer.stop();
+    if (m_liveWorker) {
+        m_liveWorker->stop();
+        m_liveWorker.reset();
+    }
     if (m_winThemeFilter) {
         if (auto *app = QCoreApplication::instance()) {
             app->removeNativeEventFilter(m_winThemeFilter.get());
@@ -799,6 +1394,10 @@ void ThemeEngine::setAppearance(const AppearanceConfig &cfg) {
     }
 
     recomputeResolvedColors();
+    updateLiveCaptureStatusSummary();
+#ifdef Q_OS_WIN
+    syncLiveWorkerConfig(/*requestSnapshot=*/wantBackdrop, /*invalidateDiscovery=*/false);
+#endif
     emit themeChanged();
 }
 
@@ -808,6 +1407,175 @@ void ThemeEngine::setScreenName(const QString &screenName) {
     }
     m_screenName = screenName;
     refreshFromEnvironment();
+#ifdef Q_OS_WIN
+    syncLiveWorkerConfig(/*requestSnapshot=*/true, /*invalidateDiscovery=*/true);
+#endif
+}
+
+int ThemeEngine::computeEffectiveFps(int fpsLimit, double monitorRefreshHz) {
+    if (fpsLimit == 15 || fpsLimit == 30 || fpsLimit == 60 || fpsLimit == 120) {
+        return fpsLimit;
+    }
+    if (monitorRefreshHz < 1.0 || !std::isfinite(monitorRefreshHz)) {
+        return 60;
+    }
+    return std::clamp(static_cast<int>(std::lround(monitorRefreshHz)), 30, 120);
+}
+
+QRect ThemeEngine::computePaddedCropRect(const QRect &cardRect, const QRect &monitorRect, int padPx) {
+    const int monW = std::max(64, monitorRect.width());
+    const int monH = std::max(64, monitorRect.height());
+    const int pad = std::max(0, padPx);
+
+    QRect base = cardRect;
+    if (!base.isValid() || base.width() < 2 || base.height() < 2) {
+        base = QRect((monW - 240) / 2, (monH - 100) / 2, std::min(240, monW), std::min(100, monH));
+    }
+
+    int x0 = std::clamp(base.left() - pad, 0, monW - 1);
+    int y0 = std::clamp(base.top() - pad, 0, monH - 1);
+    int x1 = std::clamp(base.left() + base.width() + pad, x0 + 1, monW);
+    int y1 = std::clamp(base.top() + base.height() + pad, y0 + 1, monH);
+
+    int w = x1 - x0;
+    int h = y1 - y0;
+    if (w < 64 && monW >= 64) {
+        const int need = 64 - w;
+        x0 = std::max(0, x0 - need / 2);
+        x1 = std::min(monW, x0 + 64);
+        x0 = std::max(0, x1 - 64);
+        w = x1 - x0;
+    }
+    if (h < 64 && monH >= 64) {
+        const int need = 64 - h;
+        y0 = std::max(0, y0 - need / 2);
+        y1 = std::min(monH, y0 + 64);
+        y0 = std::max(0, y1 - 64);
+        h = y1 - y0;
+    }
+    return QRect(x0, y0, w, h);
+}
+
+double ThemeEngine::resolveMonitorRefreshHz() const {
+    if (!m_screenName.isEmpty()) {
+        for (QScreen *s : QGuiApplication::screens()) {
+            if (s->name() == m_screenName && s->refreshRate() >= 20.0) {
+                return s->refreshRate();
+            }
+        }
+    }
+    if (QScreen *primary = QGuiApplication::primaryScreen()) {
+        if (primary->refreshRate() >= 20.0) {
+            return primary->refreshRate();
+        }
+    }
+    return 60.0;
+}
+
+void ThemeEngine::setPerformanceSettings(int fpsLimit, bool paused, bool pauseOnFullscreen) {
+    int cleanFps = 0;
+    if (fpsLimit == 15 || fpsLimit == 30 || fpsLimit == 60 || fpsLimit == 120) {
+        cleanFps = fpsLimit;
+    }
+    const bool changed = (m_liveWallpaperFpsLimit != cleanFps) ||
+                         (m_liveWallpaperPaused != paused) ||
+                         (m_pauseLiveOnFullscreen != pauseOnFullscreen);
+    if (!changed) {
+        return;
+    }
+    const bool unpaused = m_liveWallpaperPaused && !paused;
+    m_liveWallpaperFpsLimit = cleanFps;
+    m_liveWallpaperPaused = paused;
+    m_pauseLiveOnFullscreen = pauseOnFullscreen;
+    updateLiveCaptureStatusSummary();
+#ifdef Q_OS_WIN
+    syncLiveWorkerConfig(/*requestSnapshot=*/unpaused || paused, /*invalidateDiscovery=*/false);
+#else
+    Q_UNUSED(unpaused);
+#endif
+    emit liveCaptureStatusChanged();
+}
+
+void ThemeEngine::setWidgetVisible(bool visible) {
+    if (m_widgetVisible == visible) {
+        return;
+    }
+    m_widgetVisible = visible;
+    updateLiveCaptureStatusSummary();
+#ifdef Q_OS_WIN
+    syncLiveWorkerConfig(/*requestSnapshot=*/visible, /*invalidateDiscovery=*/false);
+#endif
+    emit liveCaptureStatusChanged();
+}
+
+QRect ThemeEngine::scaleRectForDpr(const QRect &logicalRect, double dpr) {
+    if (!logicalRect.isValid() || logicalRect.width() < 1 || logicalRect.height() < 1) {
+        return {};
+    }
+    const double s = std::max(1.0, dpr);
+    return QRect(static_cast<int>(std::lround(logicalRect.x() * s)),
+                 static_cast<int>(std::lround(logicalRect.y() * s)),
+                 std::max(1, static_cast<int>(std::lround(logicalRect.width() * s))),
+                 std::max(1, static_cast<int>(std::lround(logicalRect.height() * s))));
+}
+
+QRectF ThemeEngine::unscaleRectForDpr(const QRectF &physRect, double dpr) {
+    if (!physRect.isValid() || physRect.width() < 1.0 || physRect.height() < 1.0) {
+        return {};
+    }
+    const double inv = 1.0 / std::max(1.0, dpr);
+    return QRectF(physRect.x() * inv,
+                  physRect.y() * inv,
+                  physRect.width() * inv,
+                  physRect.height() * inv);
+}
+
+void ThemeEngine::setCardScreenRect(const QRect &screenCardRect, const QSize &screenSize, double dpr) {
+    const double cleanDpr = (dpr >= 0.5 && std::isfinite(dpr)) ? dpr : 1.0;
+    if (m_cardScreenRect == screenCardRect && m_cardScreenSize == screenSize &&
+        std::abs(m_cardScreenDpr - cleanDpr) < 0.005) {
+        return;
+    }
+    m_cardScreenRect = screenCardRect;
+    m_cardScreenSize = screenSize;
+    m_cardScreenDpr = cleanDpr;
+#ifdef Q_OS_WIN
+    syncLiveWorkerConfig(/*requestSnapshot=*/false, /*invalidateDiscovery=*/false);
+#endif
+}
+
+void ThemeEngine::requestLiveSnapshot() {
+#ifdef Q_OS_WIN
+    if (m_liveWorker) {
+        m_liveWorker->requestSnapshot();
+    }
+#endif
+}
+
+void ThemeEngine::updateLiveCaptureStatusSummary() {
+#ifndef Q_OS_WIN
+    const int effFps = computeEffectiveFps(m_liveWallpaperFpsLimit, resolveMonitorRefreshHz());
+    if (m_isLiveWallpaper) {
+        m_liveCaptureFps = m_widgetVisible ? effFps : 0;
+        m_liveCaptureStatus = m_widgetVisible
+                                  ? QStringLiteral("Нативний KWin Blur (GPU · %1 Hz)").arg(effFps)
+                                  : QStringLiteral("Пауза (віджет сховано)");
+    } else {
+        m_liveCaptureFps = 0;
+        m_liveCaptureStatus = QStringLiteral("Статичні шпалери");
+    }
+#else
+    if (!m_winLiveActive) {
+        m_liveCaptureFps = 0;
+        m_liveCaptureStatus = QStringLiteral("Статичні шпалери");
+    } else if (!m_widgetVisible) {
+        m_liveCaptureFps = 0;
+        m_liveCaptureStatus = QStringLiteral("Пауза (віджет сховано)");
+    } else if (m_liveWallpaperPaused) {
+        m_liveCaptureFps = 0;
+        m_liveCaptureStatus = QStringLiteral("Пауза");
+    }
+#endif
 }
 
 void ThemeEngine::setupConfigWatcher() {
@@ -849,6 +1617,7 @@ void ThemeEngine::refreshFromEnvironment() {
         m_wallpaperPalette = WallpaperPalette{};
         if (!m_wallpaperBackdrop.isNull()) {
             m_wallpaperBackdrop = QImage();
+            m_backdropSourceRect = QRectF();
             ++m_wallpaperRevision;
 #ifdef __GLIBC__
             ::malloc_trim(0);
@@ -856,7 +1625,12 @@ void ThemeEngine::refreshFromEnvironment() {
         }
     }
     recomputeResolvedColors();
+    updateLiveCaptureStatusSummary();
+#ifdef Q_OS_WIN
+    syncLiveWorkerConfig(/*requestSnapshot=*/true, /*invalidateDiscovery=*/true);
+#endif
     emit themeChanged();
+    emit liveCaptureStatusChanged();
 }
 
 void ThemeEngine::ensureWallpaperLoaded() {
@@ -1631,20 +2405,106 @@ WallpaperPalette ThemeEngine::extractWallpaperPalette(const QImage &image) {
 }
 
 #ifdef Q_OS_WIN
-void ThemeEngine::pollWindowsLiveWallpaper() {
-    const bool wantPalette =
-        m_appearance.themeMode == QLatin1String("wallpaper") ||
-        m_appearance.gradientSource == QLatin1String("wallpaper");
-    const bool wantBackdrop = needsWallpaperBackdrop();
-    const bool wasLive = m_winLiveActive;
+void ThemeEngine::syncLiveWorkerConfig(bool requestSnapshot, bool invalidateDiscovery) {
+    if (!m_liveWorker) {
+        return;
+    }
+    LiveWallpaperWorker::Config cfg;
+    cfg.screenName = m_screenName;
+    cfg.cardScreenRect = m_cardScreenRect;
+    cfg.screenSize = m_cardScreenSize;
+    cfg.dpr = m_cardScreenDpr;
+    cfg.widgetVisible = m_widgetVisible;
+    cfg.wantBackdrop = needsWallpaperBackdrop();
+    cfg.wantPalette = (m_appearance.themeMode == QLatin1String("wallpaper") ||
+                       m_appearance.gradientSource == QLatin1String("wallpaper"));
+    cfg.fpsLimit = m_liveWallpaperFpsLimit;
+    cfg.paused = m_liveWallpaperPaused;
+    cfg.pauseOnFullscreen = m_pauseLiveOnFullscreen;
+    cfg.monitorRefreshHz = resolveMonitorRefreshHz();
+    cfg.snapshotRequested = requestSnapshot;
+    cfg.discoveryInvalidated = invalidateDiscovery;
+    m_liveWorker->updateConfig(cfg);
+}
 
-    if (tryReadWindowsLiveWallpaper(wantBackdrop, /*allowWhenOccluded=*/false, /*fromPollTimer=*/true)) {
+void ThemeEngine::consumePendingLiveFrame() {
+    if (!m_liveWorker) {
+        return;
+    }
+    const auto frame = m_liveWorker->takePendingFrame();
+    if (!frame.hasData) {
         return;
     }
 
-    if (wasLive && !m_winLiveActive) {
-        // Live wallpaper app was closed: revert smoothly to static Windows wallpaper
-        refreshFromEnvironment();
+    const bool statusChanged = (m_liveCaptureFps != frame.captureFps) ||
+                               (m_liveCaptureStatus != frame.statusText) ||
+                               (m_isLiveWallpaper != frame.isLive);
+    m_liveCaptureFps = frame.captureFps;
+    m_liveCaptureStatus = frame.statusText;
+
+    if (!frame.isLive) {
+        const bool wasLive = m_winLiveActive;
+        m_winLiveActive = false;
+        m_isLiveWallpaper = false;
+        m_backdropSourceRect = QRectF();
+        if (wasLive) {
+            refreshFromEnvironment();
+        } else if (statusChanged) {
+            emit liveCaptureStatusChanged();
+        }
+        return;
+    }
+
+    const bool justActivated = !m_winLiveActive;
+    m_winLiveActive = true;
+    m_isLiveWallpaper = true;
+
+    const bool labelChanged = !frame.displayLabel.isEmpty() && (m_wallpaperFileName != frame.displayLabel);
+    if (!frame.displayLabel.isEmpty()) {
+        m_wallpaperFileName = frame.displayLabel;
+        m_wallpaperPath = frame.previewPath.isEmpty() ? frame.displayLabel : frame.previewPath;
+    }
+    m_wallpaperFillMode = 0;
+
+    bool needThemeEmit = justActivated || labelChanged || frame.forceThemeEmit;
+    if (frame.hasPalette && frame.palette.valid) {
+        auto colorDist = [](const QColor &x, const QColor &y) -> int {
+            return std::abs(x.red() - y.red()) +
+                   std::abs(x.green() - y.green()) +
+                   std::abs(x.blue() - y.blue());
+        };
+        const bool shifted = (m_wallpaperPalette.valid != frame.palette.valid) ||
+                             (m_wallpaperPalette.isLight != frame.palette.isLight) ||
+                             colorDist(m_wallpaperPalette.accent1, frame.palette.accent1) >= 24 ||
+                             colorDist(m_wallpaperPalette.accent2, frame.palette.accent2) >= 24 ||
+                             colorDist(m_wallpaperPalette.surfaceTint, frame.palette.surfaceTint) >= 20;
+        if (shifted || !m_wallpaperPalette.valid) {
+            m_wallpaperPalette = frame.palette;
+            needThemeEmit = true;
+        }
+    }
+
+    bool backdropUpdated = false;
+    if (frame.hasBackdrop && !frame.backdrop.isNull()) {
+        m_wallpaperBackdrop = frame.backdrop;
+        m_backdropSourceRect = frame.backdropSourceRect;
+        ++m_wallpaperRevision;
+        backdropUpdated = true;
+    } else if (!needsWallpaperBackdrop() && !m_wallpaperBackdrop.isNull()) {
+        m_wallpaperBackdrop = QImage();
+        m_backdropSourceRect = QRectF();
+        ++m_wallpaperRevision;
+        backdropUpdated = true;
+    }
+
+    if (needThemeEmit) {
+        recomputeResolvedColors();
+        emit themeChanged();
+    } else if (backdropUpdated) {
+        emit backdropChanged();
+    }
+    if (statusChanged) {
+        emit liveCaptureStatusChanged();
     }
 }
 
@@ -1661,9 +2521,7 @@ bool ThemeEngine::tryReadWindowsLiveWallpaper(bool keepBackdrop,
     if (targets.empty()) {
         m_winLiveActive = false;
         m_isLiveWallpaper = false;
-        if (m_liveWallpaperTimer.interval() != 5000) {
-            m_liveWallpaperTimer.setInterval(5000);
-        }
+        m_backdropSourceRect = QRectF();
         return false;
     }
 
@@ -1674,14 +2532,11 @@ bool ThemeEngine::tryReadWindowsLiveWallpaper(bool keepBackdrop,
     const bool wantPalette =
         m_appearance.themeMode == QLatin1String("wallpaper") ||
         m_appearance.gradientSource == QLatin1String("wallpaper");
-    const int desiredInterval = keepBackdrop ? 1200 : (wantPalette ? 3000 : 5000);
-    if (m_liveWallpaperTimer.interval() != desiredInterval) {
-        m_liveWallpaperTimer.setInterval(desiredInterval);
-    }
 
     if (!keepBackdrop && !wantPalette) {
         if (!m_wallpaperBackdrop.isNull()) {
             m_wallpaperBackdrop = QImage();
+            m_backdropSourceRect = QRectF();
             ++m_wallpaperRevision;
         }
         return true;
@@ -1762,9 +2617,11 @@ bool ThemeEngine::tryReadWindowsLiveWallpaper(bool keepBackdrop,
 
         if (keepBackdrop) {
             m_wallpaperBackdrop = captured;
+            m_backdropSourceRect = QRectF();
             ++m_wallpaperRevision;
         } else if (!m_wallpaperBackdrop.isNull()) {
             m_wallpaperBackdrop = QImage();
+            m_backdropSourceRect = QRectF();
             ++m_wallpaperRevision;
         }
 
@@ -1820,8 +2677,19 @@ bool ThemeEngine::tryReadWindowsLiveWallpaper(bool keepBackdrop,
 
 void ThemeEngine::readWallpaper(bool keepBackdrop) {
 #ifdef Q_OS_WIN
-    if (tryReadWindowsLiveWallpaper(keepBackdrop, /*allowWhenOccluded=*/true, /*fromPollTimer=*/false)) {
-        return;
+    {
+        // Fast non-blocking check: if a live wallpaper window exists on this monitor,
+        // never run synchronous PrintWindow on the UI thread — delegate capture to LiveWallpaperWorker.
+        RECT monRect{};
+        int monIdx = 0;
+        if (resolveWindowsTargetMonitor(m_screenName, monRect, monIdx) &&
+            !discoverWindowsLiveWallpapers(monRect).empty()) {
+            m_winLiveActive = true;
+            m_isLiveWallpaper = true;
+            syncLiveWorkerConfig(/*requestSnapshot=*/keepBackdrop, /*invalidateDiscovery=*/true);
+            return;
+        }
+        m_winLiveActive = false;
     }
 #else
     {
@@ -1874,6 +2742,7 @@ void ThemeEngine::readWallpaper(bool keepBackdrop) {
 #endif
 
     m_isLiveWallpaper = false;
+    m_backdropSourceRect = QRectF();
     int fillMode = 2;
     const QString path = detectWallpaperPath(&fillMode);
     if (path.isEmpty()) {

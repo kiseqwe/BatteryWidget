@@ -2,21 +2,22 @@
 
 #include "core/UserProfileStore.h"
 
-#include <QActionGroup>
 #include <QFont>
 #include <QIcon>
 #include <QImage>
 #include <QPainter>
 #include <QPixmap>
-#include <QSignalBlocker>
 #include <algorithm>
 #include <cmath>
 
 namespace bw {
 
-TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
+TrayController::TrayController(DeviceManager *deviceManager,
+                               ThemeEngine *themeEngine,
+                               QObject *parent)
     : QObject(parent),
       m_deviceManager(deviceManager),
+      m_themeEngine(themeEngine),
       m_tray(std::make_unique<QSystemTrayIcon>(this)),
       m_menu(std::make_unique<QMenu>()) {
     m_defaultIcon.addFile(QStringLiteral(":/icons/app-icon-32.png"), QSize(32, 32));
@@ -24,109 +25,96 @@ TrayController::TrayController(DeviceManager *deviceManager, QObject *parent)
     m_defaultIcon.addFile(QStringLiteral(":/icons/app-icon-128.png"), QSize(128, 128));
     m_tray->setIcon(m_defaultIcon);
 
-    QMenu *modeMenu = m_menu->addMenu(QStringLiteral("Вигляд"));
-    auto *modeGroup = new QActionGroup(modeMenu);
-    modeGroup->setExclusive(true);
-
-    m_detailedAction = modeMenu->addAction(QStringLiteral("Детальний"));
-    m_detailedAction->setCheckable(true);
-    modeGroup->addAction(m_detailedAction);
-    connect(m_detailedAction, &QAction::triggered, this, [this]() {
-        m_deviceManager->setMinimalMode(false);
-    });
-
-    m_minimalAction = modeMenu->addAction(QStringLiteral("Мінімалізм"));
-    m_minimalAction->setCheckable(true);
-    modeGroup->addAction(m_minimalAction);
-    connect(m_minimalAction, &QAction::triggered, this, [this]() {
-        m_deviceManager->setMinimalMode(true);
-    });
-
-    QMenu *layoutMenu = m_menu->addMenu(QStringLiteral("Макет"));
-    auto *layoutGroup = new QActionGroup(layoutMenu);
-    layoutGroup->setExclusive(true);
-    const QList<QPair<QString, QString>> layouts = {
-        {QStringLiteral("horizontal"), QStringLiteral("Горизонтальний")},
-        {QStringLiteral("vertical"),   QStringLiteral("Вертикальний")},
-        {QStringLiteral("grid"),       QStringLiteral("Сітка 2×N")},
-    };
-    for (const auto &[key, label] : layouts) {
-        QAction *act = layoutMenu->addAction(label);
-        act->setCheckable(true);
-        layoutGroup->addAction(act);
-        connect(act, &QAction::triggered, this, [this, key]() {
-            m_deviceManager->setLayoutMode(key);
-        });
-        m_layoutActions.insert(key, act);
-    }
-
-    m_scaleMenu = m_menu->addMenu(QStringLiteral("Масштаб"));
-    auto *scaleGroup = new QActionGroup(m_scaleMenu);
-    scaleGroup->setExclusive(true);
-    for (int pct : {80, 90, 100, 110, 120, 140}) {
-        QAction *act = m_scaleMenu->addAction(QStringLiteral("%1%").arg(pct));
-        act->setCheckable(true);
-        scaleGroup->addAction(act);
-        connect(act, &QAction::triggered, this, [this, pct]() {
-            m_deviceManager->setWidgetScale(pct / 100.0);
-        });
-        m_scaleActions.insert(pct, act);
-    }
-
-    m_lockAction = m_menu->addAction(QStringLiteral("Заблокувати позицію"));
-    m_lockAction->setCheckable(true);
-    connect(m_lockAction, &QAction::toggled, this, [this](bool checked) {
-        if (m_deviceManager) {
-            m_deviceManager->setLockPosition(checked);
-        }
-    });
-
-    m_trayIconMenu = m_menu->addMenu(QStringLiteral("Іконка в треї"));
-    connect(m_trayIconMenu, &QMenu::aboutToShow, this, &TrayController::rebuildTrayIconMenu);
-    rebuildTrayIconMenu();
-
+    // 1. Disabled status header
+    m_statusHeaderAction = m_menu->addAction(QStringLiteral("BatteryWidget"));
+    m_statusHeaderAction->setEnabled(false);
     m_menu->addSeparator();
 
-    QAction *refreshAct = m_menu->addAction(QStringLiteral("Оновити зараз"));
+    // 2. Show / Hide widget
+    m_toggleVisibleAction = m_menu->addAction(QStringLiteral("Сховати віджет"));
+    connect(m_toggleVisibleAction, &QAction::triggered, this, &TrayController::toggleVisibilityRequested);
+
+    // 3. Windows-only Live Wallpaper Pause / Resume (hidden when static or on Linux/KWin)
+    m_livePauseAction = m_menu->addAction(QStringLiteral("Пауза живих шпалер"));
+    connect(m_livePauseAction, &QAction::triggered, this, [this]() {
+        if (m_deviceManager) {
+            m_deviceManager->setLiveWallpaperPaused(!m_deviceManager->liveWallpaperPaused());
+        }
+    });
+#ifndef Q_OS_WIN
+    m_livePauseAction->setVisible(false);
+#endif
+
+    // 4. Refresh battery readings now
+    QAction *refreshAct = m_menu->addAction(QStringLiteral("Оновити заряд"));
     connect(refreshAct, &QAction::triggered, this, [this]() {
         if (m_deviceManager) {
             m_deviceManager->triggerPollNow(true);
         }
     });
 
-    QAction *addAct = m_menu->addAction(QStringLiteral("Девайси…"));
-    connect(addAct, &QAction::triggered, this, &TrayController::addDeviceRequested);
-
-    QAction *appearAct = m_menu->addAction(QStringLiteral("Вигляд і тема…"));
-    connect(appearAct, &QAction::triggered, this, &TrayController::appearanceRequested);
-
-    m_profilesMenu = m_menu->addMenu(QStringLiteral("Профілі"));
+    // 5. Compact Profiles submenu (shown only when saved profiles exist)
+    m_profilesMenu = new QMenu(QStringLiteral("Профілі"), m_menu.get());
+    m_profilesMenuAction = m_menu->addMenu(m_profilesMenu);
     connect(m_profilesMenu, &QMenu::aboutToShow, this, &TrayController::rebuildProfilesMenu);
-    connect(m_menu.get(), &QMenu::aboutToShow, this, &TrayController::rebuildProfilesMenu);
-    rebuildProfilesMenu();
+    connect(m_menu.get(), &QMenu::aboutToShow, this, [this]() {
+        updateStatusHeader();
+        syncVisibilityAction();
+        syncLiveWallpaperAction();
+        rebuildProfilesMenu();
+    });
+
+    // 6. Open unified Settings window
+    QAction *settingsAct = m_menu->addAction(QStringLiteral("Налаштування…"));
+    connect(settingsAct, &QAction::triggered, this, [this]() {
+        emit settingsRequested(0);
+    });
 
     m_menu->addSeparator();
 
+    // 7. Quit
     QAction *quitAct = m_menu->addAction(QStringLiteral("Вийти"));
     connect(quitAct, &QAction::triggered, this, &TrayController::quitRequested);
 
     m_tray->setContextMenu(m_menu.get());
-    connect(m_deviceManager, &DeviceManager::traySummaryChanged, this, &TrayController::updateTooltip);
-    connect(m_deviceManager, &DeviceManager::traySummaryChanged, this, &TrayController::updateTrayIcon);
-    connect(m_deviceManager, &DeviceManager::trayIconConfigChanged, this, &TrayController::updateTrayIcon);
-    connect(m_deviceManager, &DeviceManager::countChanged, this, &TrayController::updateTrayIcon);
-    connect(m_deviceManager, &DeviceManager::minimalModeChanged, this, &TrayController::syncModeActions);
-    connect(m_deviceManager, &DeviceManager::appearanceChanged, this, &TrayController::syncLayoutAndScaleActions);
-    connect(m_deviceManager, &DeviceManager::lockPositionChanged, this, &TrayController::syncLockAction);
-    connect(m_deviceManager, &DeviceManager::hubLaunchFailed, this, [this](const QString &message) {
-        if (m_tray) {
-            m_tray->showMessage(QStringLiteral("BatteryWidget"), message, QSystemTrayIcon::Warning, 5000);
+    connect(m_tray.get(), &QSystemTrayIcon::activated, this, [this](QSystemTrayIcon::ActivationReason reason) {
+#ifdef Q_OS_WIN
+        if (reason == QSystemTrayIcon::Trigger) {
+            emit toggleVisibilityRequested();
         }
+#else
+        if (reason == QSystemTrayIcon::Trigger || reason == QSystemTrayIcon::DoubleClick) {
+            emit toggleVisibilityRequested();
+        }
+#endif
     });
-    syncModeActions();
-    syncLayoutAndScaleActions();
-    syncLockAction();
+
+    if (m_deviceManager) {
+        connect(m_deviceManager, &DeviceManager::traySummaryChanged, this, &TrayController::updateTooltip);
+        connect(m_deviceManager, &DeviceManager::traySummaryChanged, this, &TrayController::updateTrayIcon);
+        connect(m_deviceManager, &DeviceManager::traySummaryChanged, this, &TrayController::updateStatusHeader);
+        connect(m_deviceManager, &DeviceManager::trayIconConfigChanged, this, &TrayController::updateTrayIcon);
+        connect(m_deviceManager, &DeviceManager::countChanged, this, &TrayController::updateTrayIcon);
+        connect(m_deviceManager, &DeviceManager::countChanged, this, &TrayController::updateStatusHeader);
+        connect(m_deviceManager, &DeviceManager::widgetVisibleChanged, this, &TrayController::syncVisibilityAction);
+        connect(m_deviceManager, &DeviceManager::performanceSettingsChanged, this, &TrayController::syncLiveWallpaperAction);
+        connect(m_deviceManager, &DeviceManager::profilesChanged, this, &TrayController::rebuildProfilesMenu);
+        connect(m_deviceManager, &DeviceManager::hubLaunchFailed, this, [this](const QString &message) {
+            if (m_tray) {
+                m_tray->showMessage(QStringLiteral("BatteryWidget"), message, QSystemTrayIcon::Warning, 5000);
+            }
+        });
+    }
+    if (m_themeEngine) {
+        connect(m_themeEngine, &ThemeEngine::themeChanged, this, &TrayController::syncLiveWallpaperAction);
+        connect(m_themeEngine, &ThemeEngine::liveCaptureStatusChanged, this, &TrayController::syncLiveWallpaperAction);
+    }
+
     updateTooltip();
+    updateStatusHeader();
+    syncVisibilityAction();
+    syncLiveWallpaperAction();
+    rebuildProfilesMenu();
     updateTrayIcon();
 }
 
@@ -146,58 +134,75 @@ void TrayController::showProfileAutoSwitched(const QString &profileName, const Q
 }
 
 void TrayController::updateTooltip() {
-    m_tray->setToolTip(m_deviceManager->traySummary());
-}
-
-void TrayController::syncModeActions() {
-    const bool minimal = m_deviceManager->minimalMode();
-    if (m_detailedAction) {
-        m_detailedAction->setChecked(!minimal);
-    }
-    if (m_minimalAction) {
-        m_minimalAction->setChecked(minimal);
+    if (m_deviceManager) {
+        m_tray->setToolTip(m_deviceManager->traySummary());
     }
 }
 
-void TrayController::syncLayoutAndScaleActions() {
-    if (!m_deviceManager) {
+void TrayController::updateStatusHeader() {
+    if (!m_statusHeaderAction || !m_deviceManager) {
         return;
     }
-    const AppearanceConfig ap = m_deviceManager->appearance();
-    for (auto it = m_layoutActions.begin(); it != m_layoutActions.end(); ++it) {
-        it.value()->setChecked(it.key() == ap.layoutMode);
+    const int count = m_deviceManager->rowCount();
+    if (count == 0) {
+        m_statusHeaderAction->setText(QStringLiteral("BatteryWidget · Немає девайсів"));
+        return;
     }
-    const int curPct = static_cast<int>(std::lround(ap.widgetScale * 100.0));
-    if (m_scaleMenu) {
-        m_scaleMenu->setTitle(QStringLiteral("Масштаб (%1%)").arg(curPct));
+    if (count == 1) {
+        const QModelIndex idx = m_deviceManager->index(0, 0);
+        const QString name = m_deviceManager->data(idx, DeviceManager::NameRole).toString();
+        const bool hasBat = m_deviceManager->data(idx, DeviceManager::HasBatteryRole).toBool();
+        const int pct = m_deviceManager->data(idx, DeviceManager::BatteryPercentRole).toInt();
+        m_statusHeaderAction->setText(
+            hasBat ? QStringLiteral("%1 · %2%").arg(name).arg(pct) : name);
+        return;
     }
-    for (auto it = m_scaleActions.begin(); it != m_scaleActions.end(); ++it) {
-        it.value()->setChecked(std::abs(curPct - it.key()) <= 2);
-    }
+    m_statusHeaderAction->setText(QStringLiteral("BatteryWidget · %1 дев.").arg(count));
 }
 
-void TrayController::syncLockAction() {
-    if (m_lockAction && m_deviceManager) {
-        const QSignalBlocker blocker(m_lockAction);
-        m_lockAction->setChecked(m_deviceManager->lockPosition());
+void TrayController::syncVisibilityAction() {
+    if (!m_toggleVisibleAction || !m_deviceManager) {
+        return;
     }
+    const bool visible = m_deviceManager->widgetVisible();
+    m_toggleVisibleAction->setText(
+        visible ? QStringLiteral("Сховати віджет") : QStringLiteral("Показати віджет"));
+}
+
+void TrayController::syncLiveWallpaperAction() {
+    if (!m_livePauseAction) {
+        return;
+    }
+#ifdef Q_OS_WIN
+    const bool paused = m_deviceManager && m_deviceManager->liveWallpaperPaused();
+    const bool isLive = m_themeEngine && m_themeEngine->isLiveWallpaper();
+    m_livePauseAction->setVisible(isLive || paused);
+    m_livePauseAction->setText(
+        paused ? QStringLiteral("Відновити живі шпалери")
+               : QStringLiteral("Пауза живих шпалер"));
+#else
+    m_livePauseAction->setVisible(false);
+#endif
 }
 
 void TrayController::rebuildProfilesMenu() {
-    if (!m_profilesMenu) {
+    if (!m_profilesMenu || !m_profilesMenuAction) {
         return;
     }
     m_profilesMenu->clear();
     const UserProfileStore store;
     const QList<UserConfigProfile> profiles = store.listProfiles();
-    const QString activeId = m_deviceManager ? m_deviceManager->activeProfileId() : QString();
+    if (profiles.isEmpty()) {
+        m_profilesMenuAction->setVisible(false);
+        return;
+    }
+    m_profilesMenuAction->setVisible(true);
 
+    const QString activeId = m_deviceManager ? m_deviceManager->activeProfileId() : QString();
     for (const UserConfigProfile &prof : profiles) {
-        QString label = QStringLiteral("%1 (%2 дев.)").arg(prof.name).arg(prof.devices.size());
+        QString label = QStringLiteral("%1 (%2)").arg(prof.name).arg(prof.devices.size());
         if (prof.autoSwitch.enabled && prof.autoSwitch.hasTriggers()) {
             label += QStringLiteral(" · Авто");
-        } else if (prof.autoSwitch.isDefaultFallback) {
-            label += QStringLiteral(" · Базовий");
         }
         QAction *act = m_profilesMenu->addAction(label);
         act->setCheckable(true);
@@ -208,11 +213,9 @@ void TrayController::rebuildProfilesMenu() {
             }
         });
     }
-    if (!profiles.isEmpty()) {
-        m_profilesMenu->addSeparator();
-    }
 
-    QAction *autoAct = m_profilesMenu->addAction(QStringLiteral("Автоперемикання профілів"));
+    m_profilesMenu->addSeparator();
+    QAction *autoAct = m_profilesMenu->addAction(QStringLiteral("Автоперемикання"));
     autoAct->setCheckable(true);
     autoAct->setChecked(m_deviceManager && m_deviceManager->autoSwitchProfiles());
     connect(autoAct, &QAction::toggled, this, [this](bool checked) {
@@ -220,62 +223,6 @@ void TrayController::rebuildProfilesMenu() {
             m_deviceManager->setAutoSwitchProfiles(checked);
         }
     });
-
-    QAction *manageAct = m_profilesMenu->addAction(QStringLiteral("Керувати профілями…"));
-    connect(manageAct, &QAction::triggered, this, &TrayController::profilesRequested);
-}
-
-void TrayController::rebuildTrayIconMenu() {
-    if (!m_trayIconMenu || !m_deviceManager) {
-        return;
-    }
-    m_trayIconMenu->clear();
-    auto *group = new QActionGroup(m_trayIconMenu);
-    group->setExclusive(true);
-
-    const QString curMode = m_deviceManager->trayIconMode();
-    const QString curDevId = m_deviceManager->trayDeviceId();
-
-    QAction *defAct = m_trayIconMenu->addAction(QStringLiteral("Стандартна іконка"));
-    defAct->setCheckable(true);
-    defAct->setChecked(curMode == QLatin1String("default"));
-    group->addAction(defAct);
-    connect(defAct, &QAction::triggered, this, [this]() {
-        m_deviceManager->setTrayIconConfig(QStringLiteral("default"));
-    });
-
-    QAction *lowAct = m_trayIconMenu->addAction(QStringLiteral("Найменший заряд"));
-    lowAct->setCheckable(true);
-    lowAct->setChecked(curMode == QLatin1String("lowest"));
-    group->addAction(lowAct);
-    connect(lowAct, &QAction::triggered, this, [this]() {
-        m_deviceManager->setTrayIconConfig(QStringLiteral("lowest"));
-    });
-
-    bool addedDevice = false;
-    const int count = m_deviceManager->rowCount();
-    for (int i = 0; i < count; ++i) {
-        const QModelIndex idx = m_deviceManager->index(i, 0);
-        if (m_deviceManager->data(idx, DeviceManager::IsWiredOnlyRole).toBool()) {
-            continue;
-        }
-        if (!addedDevice) {
-            m_trayIconMenu->addSeparator();
-            addedDevice = true;
-        }
-        const QString id = m_deviceManager->data(idx, DeviceManager::IdRole).toString();
-        const QString name = m_deviceManager->data(idx, DeviceManager::NameRole).toString();
-        const bool hasBat = m_deviceManager->data(idx, DeviceManager::HasBatteryRole).toBool();
-        const int pct = m_deviceManager->data(idx, DeviceManager::BatteryPercentRole).toInt();
-        const QString label = hasBat ? QStringLiteral("%1 (%2%)").arg(name).arg(pct) : name;
-        QAction *devAct = m_trayIconMenu->addAction(label);
-        devAct->setCheckable(true);
-        devAct->setChecked(curMode == QLatin1String("device") && curDevId == id);
-        group->addAction(devAct);
-        connect(devAct, &QAction::triggered, this, [this, id]() {
-            m_deviceManager->setTrayIconConfig(QStringLiteral("device"), id);
-        });
-    }
 }
 
 void TrayController::updateTrayIcon() {
@@ -306,7 +253,6 @@ void TrayController::updateTrayIcon() {
             }
         }
     } else {
-        // "lowest": pick wireless device with lowest battery percent (prefer connected with valid reading)
         int bestPct = 101;
         bool bestActive = false;
         for (int i = 0; i < count; ++i) {
@@ -407,17 +353,14 @@ QIcon TrayController::renderRingTrayIcon(int percent,
         const QRectF bgRect(outerMargin, outerMargin, s - outerMargin * 2.0, s - outerMargin * 2.0);
         const QRectF ringRect(ringMargin, ringMargin, s - ringMargin * 2.0, s - ringMargin * 2.0);
 
-        // Dark circular backing so ring & digits stay crisp on both dark and light panels
         p.setPen(Qt::NoPen);
         p.setBrush(bgColor);
         p.drawEllipse(bgRect);
 
-        // Track ring
         p.setBrush(Qt::NoBrush);
         p.setPen(QPen(trackColor, strokeW));
         p.drawEllipse(ringRect);
 
-        // Progress arc from 12 o'clock clockwise
         if (hasBattery && percent > 0) {
             const double frac = std::clamp(percent / 100.0, 0.0, 1.0);
             QPen arcPen(arcColor, strokeW, Qt::SolidLine, Qt::RoundCap);
@@ -429,7 +372,6 @@ QIcon TrayController::renderRingTrayIcon(int percent,
             p.setOpacity(1.0);
         }
 
-        // Bold crisp number centered inside the ring
         QFont f(QStringLiteral("JetBrains Mono"));
         f.setStyleHint(QFont::SansSerif);
         f.setWeight(QFont::Bold);
@@ -439,7 +381,6 @@ QIcon TrayController::renderRingTrayIcon(int percent,
         p.setPen(textColor);
         p.drawText(QRectF(0.0, -s * 0.015, s, s), Qt::AlignCenter, text);
 
-        // Subtle green charging dot near the bottom edge when charging < 100%
         if (isCharging && hasBattery) {
             const double dotSz = std::max(4.0, s * 0.16);
             p.setPen(QPen(bgColor, std::max(1.0, s * 0.03)));

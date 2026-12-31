@@ -33,10 +33,15 @@ public:
 
     void show();
     void close();
+    void setVisibleByUser(bool visible);
+    bool isWidgetVisible() const;
 
     void beginDrag(double localX, double localY);
     void dragBy(double dx, double dy);
     void endDrag();
+    void beginResize(Qt::Edges edges, const QPointF &globalPos);
+    void resizeTo(const QPointF &globalPos);
+    void endResize();
     void updateSurfaceSize(int w, int h);
     void updateCardRect(int w, int h);
     void showContextMenu(const QString &deviceId, double localX, double localY);
@@ -48,6 +53,8 @@ signals:
     void addDeviceRequested();
     void appearanceRequested();
     void profilesRequested();
+    void settingsRequested(int sectionIndex);
+    void hideWidgetRequested();
 
 private:
     void ensureTooltipCreated();
@@ -83,6 +90,10 @@ private:
     bool m_hasSavedPos = false;
     bool m_layerConfigured = false;
     bool m_isDragging = false;
+    bool m_isResizing = false;
+    Qt::Edges m_resizeEdges;
+    QRect m_resizeStartRect;
+    QPoint m_resizeStartGlobalPos;
     bool m_awaitingFrameSwap = false;
     bool m_tooltipHiding = false;
     QElapsedTimer m_dragThrottle;

@@ -39,8 +39,8 @@ struct LiquidLensField {
     int scrW = 0;
     int scrH = 0;
     int fillMode = 2;
-    int srcW = 0;
-    int srcH = 0;
+    int scaleXQ = 0;
+    int scaleYQ = 0;
     int refrQ = 0;
     int opQ = 0;
     QRgb surfaceRgba = 0;
@@ -98,6 +98,7 @@ struct LiquidGlassParams {
 
     // Optional screen-aligned wallpaper backdrop for true Snell refraction
     const QImage *backdrop = nullptr;
+    QRectF backdropSourceRect; // Optional: when valid, `backdrop` covers this exact screen-space rect (card crop)
     QRectF screenCardRect;
     QSizeF screenSize;
     int fillMode = 2; // KDE Plasma FillMode: 0=Stretch, 1=Fit, 2=CoverCrop, 6=Center

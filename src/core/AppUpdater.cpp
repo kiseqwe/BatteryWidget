@@ -25,7 +25,7 @@ namespace bw {
 #endif
 
 #ifndef BW_APP_VERSION
-#define BW_APP_VERSION "1.6.3"
+#define BW_APP_VERSION "1.7.0"
 #endif
 
 #ifndef BW_REPO_URL

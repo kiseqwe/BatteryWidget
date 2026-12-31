@@ -26,8 +26,8 @@
 #include "providers/SonyHidProvider.h"
 #include "providers/SteelSeriesHidProvider.h"
 #include "providers/UsbWiredProvider.h"
-#include "ui/AddDeviceDialog.h"
 #include "ui/DesktopWidgetWindow.h"
+#include "ui/SettingsWindow.h"
 #include "ui/TrayController.h"
 
 #include <QApplication>
@@ -453,22 +453,32 @@ int main(int argc, char *argv[]) {
 
     bw::ThemeEngine themeEngine;
     themeEngine.setAppearance(deviceManager.appearance());
+    themeEngine.setPerformanceSettings(
+        deviceManager.liveWallpaperFpsLimit(),
+        deviceManager.liveWallpaperPaused(),
+        deviceManager.pauseLiveOnFullscreen());
     QObject::connect(&deviceManager, &bw::DeviceManager::appearanceChanged, &themeEngine, [&]() {
         themeEngine.setAppearance(deviceManager.appearance());
     });
+    QObject::connect(&deviceManager, &bw::DeviceManager::performanceSettingsChanged, &themeEngine, [&]() {
+        themeEngine.setPerformanceSettings(
+            deviceManager.liveWallpaperFpsLimit(),
+            deviceManager.liveWallpaperPaused(),
+            deviceManager.pauseLiveOnFullscreen());
+    });
 
     bw::DesktopWidgetWindow desktopWindow(&deviceManager, &themeEngine);
-    bw::TrayController tray(&deviceManager);
+    bw::TrayController tray(&deviceManager, &themeEngine);
     bw::ProfileAutoSwitcher autoSwitcher(&deviceManager);
     QObject::connect(&autoSwitcher, &bw::ProfileAutoSwitcher::profileAutoSwitched,
                      &tray, &bw::TrayController::showProfileAutoSwitched);
 
-    QPointer<bw::AddDeviceDialog> dialog;
-    auto openSettingsTab = [&](int tabIndex) {
-        if (!dialog) {
-            dialog = new bw::AddDeviceDialog(&deviceManager, &themeEngine);
-            dialog->setAttribute(Qt::WA_DeleteOnClose, true);
-            QObject::connect(dialog, &QObject::destroyed, &app, [&app]() {
+    QPointer<bw::SettingsWindow> settingsWin;
+    auto openSettingsSection = [&](int sectionIndex) {
+        if (!settingsWin) {
+            settingsWin = new bw::SettingsWindow(&deviceManager, &themeEngine);
+            settingsWin->setAttribute(Qt::WA_DeleteOnClose, true);
+            QObject::connect(settingsWin, &QObject::destroyed, &app, [&app]() {
 #ifdef __GLIBC__
                 QTimer::singleShot(150, &app, []() { ::malloc_trim(0); });
 #else
@@ -476,19 +486,31 @@ int main(int argc, char *argv[]) {
 #endif
             });
         }
-        dialog->refreshLists();
-        dialog->openTab(tabIndex);
-        dialog->show();
-        dialog->raise();
-        dialog->activateWindow();
+        settingsWin->refreshLists();
+        settingsWin->openSection(sectionIndex);
+        settingsWin->show();
+        settingsWin->raise();
+        settingsWin->activateWindow();
     };
 
-    QObject::connect(&tray, &bw::TrayController::addDeviceRequested, &app, [&]() { openSettingsTab(0); });
-    QObject::connect(&tray, &bw::TrayController::appearanceRequested, &app, [&]() { openSettingsTab(2); });
-    QObject::connect(&tray, &bw::TrayController::profilesRequested, &app, [&]() { openSettingsTab(3); });
-    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::addDeviceRequested, &app, [&]() { openSettingsTab(0); });
-    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::appearanceRequested, &app, [&]() { openSettingsTab(2); });
-    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::profilesRequested, &app, [&]() { openSettingsTab(3); });
+    QObject::connect(&tray, &bw::TrayController::settingsRequested, &app, [&](int section) { openSettingsSection(section); });
+    QObject::connect(&tray, &bw::TrayController::toggleVisibilityRequested, &app, [&]() {
+        deviceManager.setWidgetVisible(!deviceManager.widgetVisible());
+    });
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::settingsRequested, &app, [&](int section) { openSettingsSection(section); });
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::hideWidgetRequested, &app, [&]() {
+        deviceManager.setWidgetVisible(false);
+    });
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::addDeviceRequested, &app, [&]() {
+        openSettingsSection(bw::SettingsWindow::SectionDevices);
+        if (settingsWin) settingsWin->openAddDeviceSubView();
+    });
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::appearanceRequested, &app, [&]() {
+        openSettingsSection(bw::SettingsWindow::SectionAppearance);
+    });
+    QObject::connect(&desktopWindow, &bw::DesktopWidgetWindow::profilesRequested, &app, [&]() {
+        openSettingsSection(bw::SettingsWindow::SectionProfiles);
+    });
     QObject::connect(&tray, &bw::TrayController::quitRequested, &app, &QCoreApplication::quit);
     QObject::connect(&app, &QCoreApplication::aboutToQuit, [&]() {
         autoSwitcher.stop();
@@ -496,7 +518,11 @@ int main(int argc, char *argv[]) {
         deviceManager.shutdown();
     });
 
-    desktopWindow.show();
+    if (deviceManager.widgetVisible()) {
+        desktopWindow.show();
+    } else {
+        themeEngine.setWidgetVisible(false);
+    }
     tray.show();
     autoSwitcher.start();
 

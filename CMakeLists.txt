@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(BatteryWidget VERSION 1.6.3 LANGUAGES CXX)
+project(BatteryWidget VERSION 1.7.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -39,6 +39,8 @@ set(BW_CORE_SOURCES
     src/core/ProfileAutoSwitcher.cpp
     src/core/WebHubLauncher.h
     src/core/WebHubLauncher.cpp
+    src/core/WidgetLayoutEngine.h
+    src/core/WidgetLayoutEngine.cpp
     src/providers/CompxProtocol.h
     src/providers/CompxProtocol.cpp
     src/providers/IDeviceProvider.h
@@ -178,8 +180,11 @@ set(BW_APP_SOURCES
     src/ui/WidgetCanvasWindow.cpp
     src/ui/TrayController.h
     src/ui/TrayController.cpp
-    src/ui/AddDeviceDialog.h
-    src/ui/AddDeviceDialog.cpp
+    src/ui/UiControls.h
+    src/ui/UiControls.cpp
+    src/ui/SettingsWindow.h
+    src/ui/SettingsWindow.cpp
+    src/ui/SettingsPages.cpp
     resources/resources.qrc
 )
 
@@ -209,6 +214,10 @@ else()
         KF6::WindowSystem
     )
 endif()
+
+target_compile_definitions(battery-widget PRIVATE
+    BW_APP_VERSION="${PROJECT_VERSION}"
+)
 
 if(MSVC)
     target_compile_options(battery-widget PRIVATE /W4 /utf-8 /Zc:__cplusplus /permissive-)

@@ -1,5 +1,5 @@
 #ifndef MyAppVersion
-  #define MyAppVersion "1.6.3"
+  #define MyAppVersion "1.7.0"
 #endif
 #ifndef DistDir
   #define DistDir "..\..\dist\BatteryWidget"

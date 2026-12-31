@@ -7,6 +7,7 @@
 #include "providers/IDeviceProvider.h"
 
 #include <QAbstractListModel>
+#include <QSize>
 #include <QThread>
 #include <QTimer>
 #include <memory>
@@ -103,7 +104,19 @@ public:
     Q_INVOKABLE void setMinimalMode(bool minimal);
     void applyUserProfile(const UserConfigProfile &profile, bool manual = true);
     bool anyCharging() const;
-    void saveWindowGeometry(int x, int y, const QString &screenName);
+    QSize customWindowSize() const;
+    bool hasCustomWindowSize() const;
+    void saveWindowGeometry(int x, int y, const QString &screenName,
+                            int customWidth = -1, int customHeight = -1);
+    Q_INVOKABLE void resetCustomWindowSize();
+    bool widgetVisible() const;
+    Q_INVOKABLE void setWidgetVisible(bool visible);
+    int liveWallpaperFpsLimit() const;
+    void setLiveWallpaperFpsLimit(int fps);
+    bool liveWallpaperPaused() const;
+    Q_INVOKABLE void setLiveWallpaperPaused(bool paused);
+    bool pauseLiveOnFullscreen() const;
+    void setPauseLiveOnFullscreen(bool enabled);
     QString traySummary() const;
 
     // Convenience for Tooltip HTML / C++ callers
@@ -120,6 +133,9 @@ signals:
     void profileAppliedManually(const QString &profileId);
     void profilesChanged();
     void appearanceChanged();
+    void customWindowSizeChanged();
+    void widgetVisibleChanged();
+    void performanceSettingsChanged();
     void anyChargingChanged();
     void discoveryReady(const QList<bw::DiscoveredDevice> &devices);
     void hubLaunchFailed(const QString &message);

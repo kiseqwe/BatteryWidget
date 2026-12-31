@@ -31,12 +31,17 @@ public:
     int targetHeight() const;
     int surfaceWidth() const;
     int surfaceHeight() const;
+    QSize minimumCardSize() const;
     double uiScale() const;
     QString layoutMode() const;
     bool isLocked() const;
+    bool hasCustomSize() const;
 
     void setCardOffset(int x, int y);
     void setScreenBackdropGeometry(const QRect &screenCardRect, const QSize &screenSize);
+    void setInteractiveResizeSize(const QSize &size);
+    void clearInteractiveResizeSize();
+    void syncAnimationInterval();
     void requestCompositorSync();
     void startAppearAnimation();
 
@@ -49,6 +54,10 @@ signals:
     void dragStarted(double localX, double localY);
     void dragMoved(double dx, double dy);
     void dragEnded();
+    void resizeStarted(Qt::Edges edges, const QPointF &globalPos);
+    void resizeMoved(const QPointF &globalPos);
+    void resizeEnded();
+    void resetAutoSizeRequested();
     void contextMenuRequested(const QString &deviceId, double localX, double localY);
     void hoverTooltipRequested(int index, double localX, double localY);
     void hoverTooltipHideRequested();
@@ -59,6 +68,7 @@ protected:
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
+    void mouseDoubleClickEvent(QMouseEvent *event) override;
     bool event(QEvent *ev) override;
 
 private:
@@ -152,6 +162,7 @@ private:
     void paintMultiDevices(QPainter &p, const QRectF &content);
     void paintVerticalDetailedRows(QPainter &p, const QRectF &content);
     void paintLockBadge(QPainter &p, const QRectF &card);
+    void paintResizeAffordance(QPainter &p, const QRectF &card);
     void paintDeviceRing(QPainter &p,
                          const QRectF &ringBox,
                          const DeviceSnapshot &dev,
@@ -252,6 +263,11 @@ private:
     int m_hoveredIndex = -1;
     bool m_pointerDown = false;
     bool m_dragging = false;
+    bool m_resizing = false;
+    Qt::Edges m_hoveredResizeEdges;
+    Qt::Edges m_activeResizeEdges;
+    AnimDouble m_resizeHoverGlow;
+    QSize m_interactiveResizeSize;
     int m_pressedIndex = -1;
     QPointF m_pressPos;
     QPointF m_lastHoverPos;

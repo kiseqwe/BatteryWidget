@@ -562,8 +562,17 @@ void DeviceManager::setAppearance(const AppearanceConfig &appearance) {
     if (m_config.appearance == appearance) {
         return;
     }
+    const bool layoutChanged = (m_config.appearance.layoutMode != appearance.layoutMode);
+    const bool hadCustomSize = hasCustomWindowSize();
     m_config.appearance = appearance;
+    if (layoutChanged && hadCustomSize) {
+        m_config.windowWidth = 0;
+        m_config.windowHeight = 0;
+    }
     persistConfig();
+    if (layoutChanged && hadCustomSize) {
+        emit customWindowSizeChanged();
+    }
     emit appearanceChanged();
 }
 
@@ -572,9 +581,21 @@ void DeviceManager::setLayoutMode(const QString &layoutMode) {
     const QString clean = (lower == QLatin1String("vertical") || lower == QLatin1String("grid"))
                               ? lower
                               : QStringLiteral("horizontal");
-    AppearanceConfig next = m_config.appearance;
-    next.layoutMode = clean;
-    setAppearance(next);
+    const bool hadCustomSize = hasCustomWindowSize();
+    const bool layoutChanged = (m_config.appearance.layoutMode != clean);
+    if (!layoutChanged && !hadCustomSize) {
+        return;
+    }
+    m_config.appearance.layoutMode = clean;
+    m_config.windowWidth = 0;
+    m_config.windowHeight = 0;
+    persistConfig();
+    if (hadCustomSize) {
+        emit customWindowSizeChanged();
+    }
+    if (layoutChanged) {
+        emit appearanceChanged();
+    }
 }
 
 void DeviceManager::setWidgetScale(double scale) {
@@ -671,6 +692,7 @@ void DeviceManager::applyUserProfile(const UserConfigProfile &profile, bool manu
     const bool minimalChanged = (m_config.minimalMode != profile.minimalMode);
     const bool appearanceDiff = !(m_config.appearance == profile.appearance);
     const bool activeChanged = (m_config.activeProfileId != profile.id);
+    const bool hadCustomSize = hasCustomWindowSize();
 
     beginResetModel();
     m_items.clear();
@@ -696,6 +718,8 @@ void DeviceManager::applyUserProfile(const UserConfigProfile &profile, bool manu
     m_config.minimalMode = profile.minimalMode;
     m_config.appearance = profile.appearance;
     m_config.activeProfileId = profile.id;
+    m_config.windowWidth = 0;
+    m_config.windowHeight = 0;
     endResetModel();
 
     persistConfig();
@@ -703,6 +727,9 @@ void DeviceManager::applyUserProfile(const UserConfigProfile &profile, bool manu
 
     emit countChanged();
     emit traySummaryChanged();
+    if (hadCustomSize) {
+        emit customWindowSizeChanged();
+    }
     if (activeChanged) {
         emit activeProfileChanged();
     }
@@ -729,11 +756,99 @@ void DeviceManager::applyUserProfile(const UserConfigProfile &profile, bool manu
     triggerPollNow(true);
 }
 
-void DeviceManager::saveWindowGeometry(int x, int y, const QString &screenName) {
+QSize DeviceManager::customWindowSize() const {
+    return QSize(std::max(0, m_config.windowWidth), std::max(0, m_config.windowHeight));
+}
+
+bool DeviceManager::hasCustomWindowSize() const {
+    return m_config.windowWidth > 0 && m_config.windowHeight > 0;
+}
+
+void DeviceManager::saveWindowGeometry(int x, int y, const QString &screenName,
+                                       int customWidth, int customHeight) {
+    bool sizeChanged = false;
     m_config.windowX = x;
     m_config.windowY = y;
     m_config.screenName = screenName;
+    if (customWidth >= 0 && customHeight >= 0) {
+        const int cw = std::max(0, customWidth);
+        const int ch = std::max(0, customHeight);
+        if (m_config.windowWidth != cw || m_config.windowHeight != ch) {
+            m_config.windowWidth = cw;
+            m_config.windowHeight = ch;
+            sizeChanged = true;
+        }
+    }
     persistConfig();
+    if (sizeChanged) {
+        emit customWindowSizeChanged();
+    }
+}
+
+void DeviceManager::resetCustomWindowSize() {
+    if (!hasCustomWindowSize()) {
+        return;
+    }
+    m_config.windowWidth = 0;
+    m_config.windowHeight = 0;
+    persistConfig();
+    emit customWindowSizeChanged();
+}
+
+bool DeviceManager::widgetVisible() const {
+    return m_config.widgetVisible;
+}
+
+void DeviceManager::setWidgetVisible(bool visible) {
+    if (m_config.widgetVisible == visible) {
+        return;
+    }
+    m_config.widgetVisible = visible;
+    persistConfig();
+    emit widgetVisibleChanged();
+}
+
+int DeviceManager::liveWallpaperFpsLimit() const {
+    return m_config.liveWallpaperFpsLimit;
+}
+
+void DeviceManager::setLiveWallpaperFpsLimit(int fps) {
+    int clean = 0;
+    if (fps == 15 || fps == 30 || fps == 60 || fps == 120) {
+        clean = fps;
+    }
+    if (m_config.liveWallpaperFpsLimit == clean) {
+        return;
+    }
+    m_config.liveWallpaperFpsLimit = clean;
+    persistConfig();
+    emit performanceSettingsChanged();
+}
+
+bool DeviceManager::liveWallpaperPaused() const {
+    return m_config.liveWallpaperPaused;
+}
+
+void DeviceManager::setLiveWallpaperPaused(bool paused) {
+    if (m_config.liveWallpaperPaused == paused) {
+        return;
+    }
+    m_config.liveWallpaperPaused = paused;
+    persistConfig();
+    emit performanceSettingsChanged();
+}
+
+bool DeviceManager::pauseLiveOnFullscreen() const {
+    return m_config.pauseLiveOnFullscreen;
+}
+
+void DeviceManager::setPauseLiveOnFullscreen(bool enabled) {
+    if (m_config.pauseLiveOnFullscreen == enabled) {
+        return;
+    }
+    m_config.pauseLiveOnFullscreen = enabled;
+    persistConfig();
+    emit performanceSettingsChanged();
 }
 
 QString DeviceManager::traySummary() const {

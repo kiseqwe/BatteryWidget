@@ -37,18 +37,33 @@ struct ScreenToImgMap {
     int imgH = 0;
     bool valid = false;
 
-    static ScreenToImgMap create(const QImage &img, const QSizeF &screenSize, int fillMode) {
+    static ScreenToImgMap create(const QImage &img,
+                                 const QSizeF &screenSize,
+                                 int fillMode,
+                                 const QRectF &backdropSourceRect = {}) {
         ScreenToImgMap m;
-        if (img.isNull() || img.width() < 2 || img.height() < 2 ||
-            screenSize.width() < 1.0 || screenSize.height() < 1.0) {
+        if (img.isNull() || img.width() < 2 || img.height() < 2) {
             return m;
         }
         m.imgW = img.width();
         m.imgH = img.height();
-        const double sw = screenSize.width();
-        const double sh = screenSize.height();
         const double iw = static_cast<double>(m.imgW);
         const double ih = static_cast<double>(m.imgH);
+
+        if (backdropSourceRect.isValid() && backdropSourceRect.width() >= 1.0 && backdropSourceRect.height() >= 1.0) {
+            m.scaleX = iw / backdropSourceRect.width();
+            m.scaleY = ih / backdropSourceRect.height();
+            m.offX = backdropSourceRect.x();
+            m.offY = backdropSourceRect.y();
+            m.valid = true;
+            return m;
+        }
+
+        if (screenSize.width() < 1.0 || screenSize.height() < 1.0) {
+            return m;
+        }
+        const double sw = screenSize.width();
+        const double sh = screenSize.height();
 
         if (fillMode == 0) {
             // Stretch
@@ -253,7 +268,7 @@ bool LiquidGlassRenderer::renderRefractedBodyInto(const LiquidGlassParams &param
                            ? *params.backdrop
                            : params.backdrop->convertToFormat(QImage::Format_RGB32);
 
-    const ScreenToImgMap mapper = ScreenToImgMap::create(src, params.screenSize, params.fillMode);
+    const ScreenToImgMap mapper = ScreenToImgMap::create(src, params.screenSize, params.fillMode, params.backdropSourceRect);
     if (!mapper.valid) {
         return false;
     }
@@ -613,7 +628,7 @@ bool LiquidGlassRenderer::renderRefractedBodyWithCache(const LiquidGlassParams &
                               ? *params.backdrop
                               : params.backdrop->convertToFormat(QImage::Format_RGB32);
 
-    const ScreenToImgMap mapper = ScreenToImgMap::create(srcRaw, params.screenSize, params.fillMode);
+    const ScreenToImgMap mapper = ScreenToImgMap::create(srcRaw, params.screenSize, params.fillMode, params.backdropSourceRect);
     if (!mapper.valid) {
         return false;
     }
@@ -639,6 +654,8 @@ bool LiquidGlassRenderer::renderRefractedBodyWithCache(const LiquidGlassParams &
     const int dprQ = static_cast<int>(std::lround(dpr * 100.0));
     const int scrW = static_cast<int>(std::lround(params.screenSize.width()));
     const int scrH = static_cast<int>(std::lround(params.screenSize.height()));
+    const int scaleXQ = static_cast<int>(std::lround(mapper.scaleX * 10000.0));
+    const int scaleYQ = static_cast<int>(std::lround(mapper.scaleY * 10000.0));
     const int refrQ = static_cast<int>(std::lround(refr * 1000.0));
     const int opQ = static_cast<int>(std::lround(std::clamp(params.glassOpacity, 0.15, 0.90) * 1000.0));
     const QRgb surfaceRgba = params.surfaceColor.rgba();
@@ -654,7 +671,7 @@ bool LiquidGlassRenderer::renderRefractedBodyWithCache(const LiquidGlassParams &
     const bool lutMatch = cache.valid &&
                           cache.pw == pw && cache.ph == ph && cache.dprQ == dprQ &&
                           cache.scrW == scrW && cache.scrH == scrH && cache.fillMode == params.fillMode &&
-                          cache.srcW == srcRaw.width() && cache.srcH == srcRaw.height() &&
+                          cache.scaleXQ == scaleXQ && cache.scaleYQ == scaleYQ &&
                           cache.refrQ == refrQ && cache.opQ == opQ && cache.surfaceRgba == surfaceRgba &&
                           cache.isLight == params.isLight && cache.hoverQ == hoverQ &&
                           cache.tiltXQ == tiltXQ && cache.tiltYQ == tiltYQ &&
@@ -808,8 +825,8 @@ bool LiquidGlassRenderer::renderRefractedBodyWithCache(const LiquidGlassParams &
         cache.scrW = scrW;
         cache.scrH = scrH;
         cache.fillMode = params.fillMode;
-        cache.srcW = srcRaw.width();
-        cache.srcH = srcRaw.height();
+        cache.scaleXQ = scaleXQ;
+        cache.scaleYQ = scaleYQ;
         cache.refrQ = refrQ;
         cache.opQ = opQ;
         cache.surfaceRgba = surfaceRgba;
@@ -838,8 +855,8 @@ bool LiquidGlassRenderer::renderRefractedBodyWithCache(const LiquidGlassParams &
     }
     out.setDevicePixelRatio(dpr);
 
-    const float baseImgX = static_cast<float>((params.screenCardRect.x() - cache.offX) * cache.scaleX);
-    const float baseImgY = static_cast<float>((params.screenCardRect.y() - cache.offY) * cache.scaleY);
+    const float baseImgX = static_cast<float>((params.screenCardRect.x() - mapper.offX) * mapper.scaleX);
+    const float baseImgY = static_cast<float>((params.screenCardRect.y() - mapper.offY) * mapper.scaleY);
 
     for (int y = 0; y < ph; ++y) {
         QRgb *dstRow = reinterpret_cast<QRgb *>(out.scanLine(y));

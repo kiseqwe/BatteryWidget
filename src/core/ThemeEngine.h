@@ -8,8 +8,12 @@
 #include <QImage>
 #include <QList>
 #include <QObject>
+#include <QRect>
+#include <QRectF>
+#include <QSize>
 #include <QString>
 #include <QTimer>
+#include <atomic>
 #include <memory>
 
 #ifdef Q_OS_WIN
@@ -72,6 +76,8 @@ class ThemeEngine : public QObject {
     Q_PROPERTY(QColor wallpaperColor2 READ wallpaperColor2 NOTIFY themeChanged)
     Q_PROPERTY(bool wallpaperIsLight READ wallpaperIsLight NOTIFY themeChanged)
     Q_PROPERTY(bool isLiveWallpaper READ isLiveWallpaper NOTIFY themeChanged)
+    Q_PROPERTY(int liveCaptureFps READ liveCaptureFps NOTIFY liveCaptureStatusChanged)
+    Q_PROPERTY(QString liveCaptureStatus READ liveCaptureStatus NOTIFY liveCaptureStatusChanged)
 
 public:
     explicit ThemeEngine(QObject *parent = nullptr);
@@ -81,6 +87,10 @@ public:
     AppearanceConfig appearance() const { return m_appearance; }
 
     void setScreenName(const QString &screenName);
+    void setPerformanceSettings(int fpsLimit, bool paused, bool pauseOnFullscreen);
+    void setWidgetVisible(bool visible);
+    void setCardScreenRect(const QRect &screenCardRect, const QSize &screenSize, double dpr = 1.0);
+    void requestLiveSnapshot();
     Q_INVOKABLE void refreshFromEnvironment();
     void ensureWallpaperLoaded();
 
@@ -118,8 +128,14 @@ public:
     bool hasWallpaper() const { return m_wallpaperPalette.valid; }
     bool isLiveWallpaper() const { return m_isLiveWallpaper; }
     const QImage &wallpaperBackdrop() const { return m_wallpaperBackdrop; }
+    QRectF backdropSourceRect() const { return m_backdropSourceRect; }
     int wallpaperFillMode() const { return m_wallpaperFillMode; }
     quint64 wallpaperRevision() const { return m_wallpaperRevision; }
+    int liveCaptureFps() const { return m_liveCaptureFps; }
+    QString liveCaptureStatus() const { return m_liveCaptureStatus; }
+    bool liveWallpaperPaused() const { return m_liveWallpaperPaused; }
+    int liveWallpaperFpsLimit() const { return m_liveWallpaperFpsLimit; }
+    bool pauseLiveOnFullscreen() const { return m_pauseLiveOnFullscreen; }
 
     QColor systemAccent1() const { return m_systemAccent1; }
     QColor systemAccent2() const { return m_systemAccent2; }
@@ -142,31 +158,50 @@ public:
     static bool isBackdropSignificantlyDifferent(const QImage &a, const QImage &b);
     static int mapWindowsWallpaperStyle(const QString &wallpaperStyle,
                                         const QString &tileWallpaper);
+    static int computeEffectiveFps(int fpsLimit, double monitorRefreshHz);
+    static QRect computePaddedCropRect(const QRect &cardRect, const QRect &monitorRect, int padPx = 28);
+    static QRect scaleRectForDpr(const QRect &logicalRect, double dpr);
+    static QRectF unscaleRectForDpr(const QRectF &physRect, double dpr);
 
 signals:
     void themeChanged();
     void backdropChanged();
+    void liveCaptureStatusChanged();
 
 private:
     void setupConfigWatcher();
     void readSystemTheme();
     void readWallpaper(bool keepBackdrop);
     void recomputeResolvedColors();
+    void updateLiveCaptureStatusSummary();
+    double resolveMonitorRefreshHz() const;
     QString detectWallpaperPath(int *outFillMode = nullptr) const;
     bool needsWallpaperBackdrop() const;
 #ifdef Q_OS_WIN
-    void pollWindowsLiveWallpaper();
+    class LiveWallpaperWorker;
+    void syncLiveWorkerConfig(bool requestSnapshot = false, bool invalidateDiscovery = false);
+    void consumePendingLiveFrame();
     bool tryReadWindowsLiveWallpaper(bool keepBackdrop, bool allowWhenOccluded, bool fromPollTimer);
 #endif
 
     AppearanceConfig m_appearance;
     QString m_screenName;
+    int m_liveWallpaperFpsLimit = 0;
+    bool m_liveWallpaperPaused = false;
+    bool m_pauseLiveOnFullscreen = true;
+    bool m_widgetVisible = true;
+    QRect m_cardScreenRect;
+    QSize m_cardScreenSize;
+    double m_cardScreenDpr = 1.0;
+    QRectF m_backdropSourceRect;
+    int m_liveCaptureFps = 0;
+    QString m_liveCaptureStatus;
 
     QFileSystemWatcher m_watcher;
     QTimer m_reloadDebounce;
 #ifdef Q_OS_WIN
     std::unique_ptr<QAbstractNativeEventFilter> m_winThemeFilter;
-    QTimer m_liveWallpaperTimer;
+    std::unique_ptr<LiveWallpaperWorker> m_liveWorker;
     QElapsedTimer m_lastPaletteRefresh;
     bool m_winLiveActive = false;
 #endif

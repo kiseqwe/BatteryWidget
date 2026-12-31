@@ -3,6 +3,7 @@
 #include "core/LiquidGlassRenderer.h"
 #include "core/UserProfileStore.h"
 #include "core/WebHubLauncher.h"
+#include "core/WidgetLayoutEngine.h"
 
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
@@ -15,7 +16,6 @@
 #include <LayerShellQt/Window>
 #endif
 
-#include <QActionGroup>
 #include <QApplication>
 #include <QCursor>
 #include <QEasingCurve>
@@ -197,11 +197,11 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
     connect(m_view.get(), &WidgetCanvasWindow::surfaceSizeChanged, this, &DesktopWidgetWindow::updateSurfaceSize);
     connect(m_view.get(), &WidgetCanvasWindow::cardRectChanged, this, &DesktopWidgetWindow::updateCardRect);
     connect(m_view.get(), &WidgetCanvasWindow::framePainted, this, [this]() {
-        if (m_isDragging && m_awaitingFrameSwap) {
+        if ((m_isDragging || m_isResizing) && m_awaitingFrameSwap) {
             // Queue compositor sync AFTER QBackingStore::flush() commits wl_surface + setMargins,
             // so QtWayland holds the next UpdateRequest until KWin actually presents the moved frame.
             QMetaObject::invokeMethod(this, [this]() {
-                if (m_isDragging && m_awaitingFrameSwap && m_view) {
+                if ((m_isDragging || m_isResizing) && m_awaitingFrameSwap && m_view) {
                     m_view->requestCompositorSync();
                 }
             }, Qt::QueuedConnection);
@@ -213,10 +213,26 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
     connect(m_view.get(), &WidgetCanvasWindow::dragStarted, this, &DesktopWidgetWindow::beginDrag);
     connect(m_view.get(), &WidgetCanvasWindow::dragMoved, this, &DesktopWidgetWindow::dragBy);
     connect(m_view.get(), &WidgetCanvasWindow::dragEnded, this, &DesktopWidgetWindow::endDrag);
+    connect(m_view.get(), &WidgetCanvasWindow::resizeStarted, this, &DesktopWidgetWindow::beginResize);
+    connect(m_view.get(), &WidgetCanvasWindow::resizeMoved, this, &DesktopWidgetWindow::resizeTo);
+    connect(m_view.get(), &WidgetCanvasWindow::resizeEnded, this, &DesktopWidgetWindow::endResize);
+    connect(m_view.get(), &WidgetCanvasWindow::resetAutoSizeRequested, this, [this]() {
+        if (m_deviceManager) {
+            m_deviceManager->resetCustomWindowSize();
+        }
+    });
     connect(m_view.get(), &WidgetCanvasWindow::contextMenuRequested, this, &DesktopWidgetWindow::showContextMenu);
     connect(m_view.get(), &WidgetCanvasWindow::hoverTooltipRequested, this, &DesktopWidgetWindow::showHoverTooltip);
     connect(m_view.get(), &WidgetCanvasWindow::hoverTooltipHideRequested, this, &DesktopWidgetWindow::hideHoverTooltip);
     connect(m_view.get(), &WidgetCanvasWindow::deviceHubRequested, this, &DesktopWidgetWindow::openDeviceHub);
+
+    if (m_deviceManager) {
+        connect(m_deviceManager, &DeviceManager::widgetVisibleChanged, this, [this]() {
+            if (m_deviceManager) {
+                setVisibleByUser(m_deviceManager->widgetVisible());
+            }
+        });
+    }
 }
 
 DesktopWidgetWindow::~DesktopWidgetWindow() {
@@ -457,6 +473,9 @@ void DesktopWidgetWindow::show() {
 
     applyPositionAndMargins();
     m_view->show();
+    if (m_themeEngine) {
+        m_themeEngine->setWidgetVisible(true);
+    }
 #ifdef Q_OS_WIN
     pinToDesktopLayer();
 #endif
@@ -464,6 +483,26 @@ void DesktopWidgetWindow::show() {
     updateBlurAndInputMask(true);
     QTimer::singleShot(0, this, [this]() { updateBlurAndInputMask(true); });
     QTimer::singleShot(120, this, [this]() { updateBlurAndInputMask(true); });
+}
+
+void DesktopWidgetWindow::setVisibleByUser(bool visible) {
+    if (visible) {
+        if (!m_view || !m_view->isVisible()) {
+            show();
+        }
+        return;
+    }
+    hideHoverTooltip();
+    if (m_view && m_view->isVisible()) {
+        m_view->hide();
+    }
+    if (m_themeEngine) {
+        m_themeEngine->setWidgetVisible(false);
+    }
+}
+
+bool DesktopWidgetWindow::isWidgetVisible() const {
+    return m_view && m_view->isVisible();
 }
 
 #ifdef Q_OS_WIN
@@ -500,6 +539,9 @@ void DesktopWidgetWindow::close() {
     }
     if (m_view) {
         m_view->close();
+    }
+    if (m_themeEngine) {
+        m_themeEngine->setWidgetVisible(false);
     }
 }
 
@@ -582,6 +624,100 @@ void DesktopWidgetWindow::endDrag() {
     m_deviceManager->saveWindowGeometry(m_x, m_y, m_screenName);
     if (m_themeEngine) {
         m_themeEngine->setScreenName(m_screenName);
+        m_themeEngine->requestLiveSnapshot();
+    }
+#ifdef Q_OS_WIN
+    pinToDesktopLayer();
+#endif
+}
+
+void DesktopWidgetWindow::beginResize(Qt::Edges edges, const QPointF &globalPos) {
+    if (m_deviceManager && m_deviceManager->lockPosition()) {
+        return;
+    }
+    hideHoverTooltip();
+    m_isResizing = true;
+    m_resizeEdges = edges;
+    m_resizeStartRect = QRect(m_x, m_y, m_cardWidth, m_cardHeight);
+    m_resizeStartGlobalPos = QPoint(static_cast<int>(std::lround(globalPos.x())),
+                                    static_cast<int>(std::lround(globalPos.y())));
+    m_awaitingFrameSwap = false;
+    m_dragThrottle.restart();
+}
+
+void DesktopWidgetWindow::resizeTo(const QPointF &globalPos) {
+    if (!m_isResizing || (m_deviceManager && m_deviceManager->lockPosition())) {
+        return;
+    }
+#ifndef Q_OS_WIN
+    const QScreen *scr = resolveTargetScreen();
+    const double hz = (scr && scr->refreshRate() >= 24.0) ? scr->refreshRate() : 60.0;
+    const int frameMs = std::clamp(static_cast<int>(std::ceil(1000.0 / hz)), 4, 17);
+    const int fallbackMs = std::max(frameMs * 4, 24);
+    if (m_awaitingFrameSwap && m_dragThrottle.isValid() && m_dragThrottle.elapsed() < fallbackMs) {
+        return;
+    }
+#endif
+    const QPoint cur(static_cast<int>(std::lround(globalPos.x())),
+                     static_cast<int>(std::lround(globalPos.y())));
+    const QPoint delta = cur - m_resizeStartGlobalPos;
+    const QSize minSz = m_view ? m_view->minimumCardSize() : QSize(120, 76);
+    const QSize area = targetWorkareaSize();
+    const QRect next = WidgetLayoutEngine::applyResizeDrag(m_resizeStartRect, m_resizeEdges, delta, minSz, area);
+    if (next == QRect(m_x, m_y, m_cardWidth, m_cardHeight)) {
+        return;
+    }
+
+    m_x = next.x();
+    m_y = next.y();
+    m_hasSavedPos = true;
+    m_cardWidth = next.width();
+    m_cardHeight = next.height();
+    m_surfaceWidth = next.width();
+    m_surfaceHeight = next.height();
+
+    if (m_view) {
+        m_view->setInteractiveResizeSize(next.size());
+        m_view->setMinimumSize(next.size());
+        m_view->setMaximumSize(next.size());
+#ifdef Q_OS_WIN
+        const QScreen *scr = resolveTargetScreen();
+        const QRect avail = scr ? scr->availableGeometry() : QRect(0, 0, 1920, 1080);
+        // Atomic position+size update prevents 1-frame flicker of anchored right/bottom edge on Win32
+        m_view->setGeometry(avail.x() + m_x, avail.y() + m_y, next.width(), next.height());
+#else
+        m_view->resize(next.size());
+        if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
+            layerWin->setDesiredSize(next.size());
+        }
+#endif
+    }
+#ifndef Q_OS_WIN
+    m_awaitingFrameSwap = true;
+    m_dragThrottle.restart();
+#endif
+    applyPositionAndMargins();
+    updateBlurAndInputMask(true);
+}
+
+void DesktopWidgetWindow::endResize() {
+    if (!m_isResizing) {
+        return;
+    }
+    m_isResizing = false;
+    m_resizeEdges = {};
+    m_awaitingFrameSwap = false;
+    if (m_view) {
+        m_view->clearInteractiveResizeSize();
+    }
+    QScreen *s = resolveTargetScreen();
+    m_screenName = s ? s->name() : QString();
+    if (m_deviceManager) {
+        m_deviceManager->saveWindowGeometry(m_x, m_y, m_screenName, m_cardWidth, m_cardHeight);
+    }
+    if (m_themeEngine) {
+        m_themeEngine->setScreenName(m_screenName);
+        m_themeEngine->requestLiveSnapshot();
     }
 #ifdef Q_OS_WIN
     pinToDesktopLayer();
@@ -649,7 +785,10 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
     const QRect avail = scr ? scr->availableGeometry() : scrGeom;
 
 #ifdef Q_OS_WIN
-    m_view->setPosition(avail.x() + surfX, avail.y() + surfY);
+    const QPoint targetPos(avail.x() + surfX, avail.y() + surfY);
+    if (m_view->position() != targetPos) {
+        m_view->setPosition(targetPos);
+    }
 #else
     if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
         layerWin->setMargins(QMargins(surfX, surfY, 0, 0));
@@ -665,6 +804,10 @@ void DesktopWidgetWindow::applyPositionAndMargins() {
                              std::max(0, avail.y() - scrGeom.y()));
     const QRect screenCardRect(m_x + panelOffset.x(), m_y + panelOffset.y(), cw, ch);
     m_view->setScreenBackdropGeometry(screenCardRect, scrGeom.size());
+    if (m_themeEngine) {
+        const double dpr = scr ? scr->devicePixelRatio() : 1.0;
+        m_themeEngine->setCardScreenRect(screenCardRect, scrGeom.size(), dpr);
+    }
 }
 
 void DesktopWidgetWindow::updateBlurAndInputMask(bool force) {
@@ -707,73 +850,6 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
     auto *menu = new QMenu();
     menu->setAttribute(Qt::WA_DeleteOnClose);
 
-    auto *modeGroup = new QActionGroup(menu);
-    modeGroup->setExclusive(true);
-    const bool isMinimal = m_deviceManager->minimalMode();
-
-    QAction *detailedAct = menu->addAction(QStringLiteral("Детальний режим"));
-    detailedAct->setCheckable(true);
-    detailedAct->setChecked(!isMinimal);
-    modeGroup->addAction(detailedAct);
-    connect(detailedAct, &QAction::triggered, this, [this]() {
-        m_deviceManager->setMinimalMode(false);
-    });
-
-    QAction *minimalAct = menu->addAction(QStringLiteral("Мінімалізм"));
-    minimalAct->setCheckable(true);
-    minimalAct->setChecked(isMinimal);
-    modeGroup->addAction(minimalAct);
-    connect(minimalAct, &QAction::triggered, this, [this]() {
-        m_deviceManager->setMinimalMode(true);
-    });
-
-    menu->addSeparator();
-
-    const AppearanceConfig ap = m_deviceManager->appearance();
-
-    QMenu *layoutMenu = menu->addMenu(QStringLiteral("Макет"));
-    auto *layoutGroup = new QActionGroup(layoutMenu);
-    layoutGroup->setExclusive(true);
-    const QList<QPair<QString, QString>> layouts = {
-        {QStringLiteral("horizontal"), QStringLiteral("Горизонтальний")},
-        {QStringLiteral("vertical"),   QStringLiteral("Вертикальний")},
-        {QStringLiteral("grid"),       QStringLiteral("Сітка 2×N")},
-    };
-    for (const auto &[key, label] : layouts) {
-        QAction *act = layoutMenu->addAction(label);
-        act->setCheckable(true);
-        act->setChecked(ap.layoutMode == key);
-        layoutGroup->addAction(act);
-        connect(act, &QAction::triggered, this, [this, key]() {
-            m_deviceManager->setLayoutMode(key);
-        });
-    }
-
-    QMenu *scaleMenu = menu->addMenu(
-        QStringLiteral("Масштаб (%1%)").arg(static_cast<int>(std::lround(ap.widgetScale * 100.0))));
-    auto *scaleGroup = new QActionGroup(scaleMenu);
-    scaleGroup->setExclusive(true);
-    const QList<int> scales = {80, 90, 100, 110, 120, 140};
-    const int curPct = static_cast<int>(std::lround(ap.widgetScale * 100.0));
-    for (int pct : scales) {
-        QAction *act = scaleMenu->addAction(QStringLiteral("%1%").arg(pct));
-        act->setCheckable(true);
-        act->setChecked(std::abs(curPct - pct) <= 2);
-        scaleGroup->addAction(act);
-        connect(act, &QAction::triggered, this, [this, pct]() {
-            m_deviceManager->setWidgetScale(pct / 100.0);
-        });
-    }
-
-    QAction *lockAct = menu->addAction(QStringLiteral("Заблокувати позицію"));
-    lockAct->setCheckable(true);
-    lockAct->setChecked(m_deviceManager->lockPosition());
-    connect(lockAct, &QAction::toggled, this, [this](bool checked) {
-        m_deviceManager->setLockPosition(checked);
-    });
-
-    menu->addSeparator();
-
     if (!deviceId.isEmpty()) {
         const auto devOpt = m_deviceManager->findTrackedDevice(deviceId);
         bool addedDeviceAction = false;
@@ -789,7 +865,7 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
             addedDeviceAction = true;
         }
         if (!devOpt.has_value() || !isWiredOnlyProvider(devOpt->provider)) {
-            QAction *resetAct = menu->addAction(QStringLiteral("Скинути цикл"));
+            QAction *resetAct = menu->addAction(QStringLiteral("Скинути цикл розряду"));
             connect(resetAct, &QAction::triggered, this, [this, deviceId]() {
                 m_deviceManager->resetDeviceCycle(deviceId);
             });
@@ -800,36 +876,43 @@ void DesktopWidgetWindow::showContextMenu(const QString &deviceId, double localX
         }
     }
 
-    QAction *refreshAct = menu->addAction(QStringLiteral("Оновити зараз"));
+    const bool isMinimal = m_deviceManager->minimalMode();
+    QAction *toggleMinimalAct = menu->addAction(
+        isMinimal ? QStringLiteral("Детальний режим") : QStringLiteral("Режим мінімалізму"));
+    connect(toggleMinimalAct, &QAction::triggered, this, [this, isMinimal]() {
+        m_deviceManager->setMinimalMode(!isMinimal);
+    });
+
+    QAction *lockAct = menu->addAction(QStringLiteral("Заблокувати позицію і розмір"));
+    lockAct->setCheckable(true);
+    lockAct->setChecked(m_deviceManager->lockPosition());
+    connect(lockAct, &QAction::toggled, this, [this](bool checked) {
+        m_deviceManager->setLockPosition(checked);
+    });
+
+    if (m_deviceManager->hasCustomWindowSize()) {
+        QAction *autoSizeAct = menu->addAction(QStringLiteral("Скинути до авторозміру"));
+        connect(autoSizeAct, &QAction::triggered, this, [this]() {
+            m_deviceManager->resetCustomWindowSize();
+        });
+    }
+
+    QAction *hideAct = menu->addAction(QStringLiteral("Сховати віджет"));
+    connect(hideAct, &QAction::triggered, this, &DesktopWidgetWindow::hideWidgetRequested);
+
+    QAction *refreshAct = menu->addAction(QStringLiteral("Оновити заряд"));
     connect(refreshAct, &QAction::triggered, this, [this]() {
         if (m_deviceManager) {
             m_deviceManager->triggerPollNow(true);
         }
     });
 
-    QAction *addAct = menu->addAction(QStringLiteral("Девайси…"));
-    connect(addAct, &QAction::triggered, this, &DesktopWidgetWindow::addDeviceRequested);
+    menu->addSeparator();
 
-    QAction *appearAct = menu->addAction(QStringLiteral("Вигляд і тема…"));
-    connect(appearAct, &QAction::triggered, this, &DesktopWidgetWindow::appearanceRequested);
-
-    QMenu *profilesMenu = menu->addMenu(QStringLiteral("Профілі"));
-    const UserProfileStore profileStore;
-    const QList<UserConfigProfile> savedProfiles = profileStore.listProfiles();
-    for (const UserConfigProfile &prof : savedProfiles) {
-        QAction *pAct = profilesMenu->addAction(
-            QStringLiteral("%1 (%2 дев.)").arg(prof.name).arg(prof.devices.size()));
-        connect(pAct, &QAction::triggered, this, [this, prof]() {
-            if (m_deviceManager) {
-                m_deviceManager->applyUserProfile(prof);
-            }
-        });
-    }
-    if (!savedProfiles.isEmpty()) {
-        profilesMenu->addSeparator();
-    }
-    QAction *manageProfAct = profilesMenu->addAction(QStringLiteral("Керувати профілями…"));
-    connect(manageProfAct, &QAction::triggered, this, &DesktopWidgetWindow::profilesRequested);
+    QAction *settingsAct = menu->addAction(QStringLiteral("Налаштування…"));
+    connect(settingsAct, &QAction::triggered, this, [this]() {
+        emit settingsRequested(0);
+    });
 
 #ifdef Q_OS_WIN
     const QPoint localPt(static_cast<int>(std::lround(localX)), static_cast<int>(std::lround(localY)));

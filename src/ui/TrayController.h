@@ -1,8 +1,8 @@
 #pragma once
 
 #include "core/DeviceManager.h"
+#include "core/ThemeEngine.h"
 
-#include <QMap>
 #include <QMenu>
 #include <QObject>
 #include <QSystemTrayIcon>
@@ -13,25 +13,25 @@ namespace bw {
 class TrayController : public QObject {
     Q_OBJECT
 public:
-    explicit TrayController(DeviceManager *deviceManager, QObject *parent = nullptr);
+    explicit TrayController(DeviceManager *deviceManager,
+                            ThemeEngine *themeEngine,
+                            QObject *parent = nullptr);
     ~TrayController() override = default;
 
     void show();
     void showProfileAutoSwitched(const QString &profileName, const QString &reason);
 
 signals:
-    void addDeviceRequested();
-    void appearanceRequested();
-    void profilesRequested();
+    void settingsRequested(int sectionIndex);
+    void toggleVisibilityRequested();
     void quitRequested();
 
 private slots:
     void updateTooltip();
-    void syncModeActions();
-    void syncLayoutAndScaleActions();
-    void syncLockAction();
+    void updateStatusHeader();
+    void syncVisibilityAction();
+    void syncLiveWallpaperAction();
     void rebuildProfilesMenu();
-    void rebuildTrayIconMenu();
     void updateTrayIcon();
 
 private:
@@ -42,16 +42,14 @@ private:
                              bool isDisconnected) const;
 
     DeviceManager *m_deviceManager = nullptr;
+    ThemeEngine *m_themeEngine = nullptr;
     std::unique_ptr<QSystemTrayIcon> m_tray;
     std::unique_ptr<QMenu> m_menu;
+    QAction *m_statusHeaderAction = nullptr;
+    QAction *m_toggleVisibleAction = nullptr;
+    QAction *m_livePauseAction = nullptr;
     QMenu *m_profilesMenu = nullptr;
-    QMenu *m_trayIconMenu = nullptr;
-    QMenu *m_scaleMenu = nullptr;
-    QAction *m_detailedAction = nullptr;
-    QAction *m_minimalAction = nullptr;
-    QMap<QString, QAction *> m_layoutActions;
-    QMap<int, QAction *> m_scaleActions;
-    QAction *m_lockAction = nullptr;
+    QAction *m_profilesMenuAction = nullptr;
     QIcon m_defaultIcon;
     QString m_lastIconKey;
 };

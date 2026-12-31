@@ -12,9 +12,15 @@ namespace bw {
 struct AppConfig {
     int windowX = -1;
     int windowY = -1;
+    int windowWidth = 0;  // 0 = auto-size
+    int windowHeight = 0; // 0 = auto-size
+    bool widgetVisible = true;
     QString screenName;
     bool lockPosition = false;
     bool minimalMode = false;
+    int liveWallpaperFpsLimit = 0; // 0 = Auto (monitor Hz, clamped 30..120), else 15|30|60|120
+    bool liveWallpaperPaused = false;
+    bool pauseLiveOnFullscreen = true;
     QString trayIconMode = QStringLiteral("default"); // "default" | "lowest" | "device"
     QString trayDeviceId;
     bool autoSwitchProfiles = false;

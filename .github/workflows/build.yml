@@ -86,7 +86,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             throw "Inno Setup 6 (ISCC.exe) not found on runner"
           }
-          $ver = if ($env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { "1.6.3" }
+          $ver = if ($env:GITHUB_REF_NAME -match '^v(\d+\.\d+\.\d+)') { $Matches[1] } else { "1.7.0" }
           & $iscc "/DMyAppVersion=$ver" "/DDistDir=$PWD\dist\BatteryWidget" "/O$PWD" "packaging\windows\installer.iss"
 
       - name: Upload Windows artifacts

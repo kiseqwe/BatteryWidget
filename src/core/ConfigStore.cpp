@@ -27,6 +27,19 @@ QString sanitizeHexColor(const QString &val, const QString &fallback) {
     return c.isValid() ? c.name(QColor::HexRgb).toLower() : fallback;
 }
 
+int sanitizeLiveFpsLimit(int fps) {
+    switch (fps) {
+    case 0:
+    case 15:
+    case 30:
+    case 60:
+    case 120:
+        return fps;
+    default:
+        return 0;
+    }
+}
+
 } // namespace
 
 ConfigStore::ConfigStore(QString configFilePath)
@@ -59,8 +72,24 @@ AppConfig ConfigStore::load() const {
     if (win.contains(QStringLiteral("y")) && win.value(QStringLiteral("y")).isDouble()) {
         cfg.windowY = win.value(QStringLiteral("y")).toInt(-1);
     }
+    if (win.contains(QStringLiteral("width")) && win.value(QStringLiteral("width")).isDouble()) {
+        cfg.windowWidth = std::max(0, win.value(QStringLiteral("width")).toInt(0));
+    }
+    if (win.contains(QStringLiteral("height")) && win.value(QStringLiteral("height")).isDouble()) {
+        cfg.windowHeight = std::max(0, win.value(QStringLiteral("height")).toInt(0));
+    }
+    cfg.widgetVisible = win.value(QStringLiteral("visible")).toBool(true);
     cfg.screenName = win.value(QStringLiteral("screen")).toString();
     cfg.lockPosition = win.value(QStringLiteral("locked")).toBool(false);
+
+    const QJsonObject perf = root.value(QStringLiteral("performance")).toObject();
+    if (perf.contains(QStringLiteral("live_wallpaper_fps_limit")) &&
+        perf.value(QStringLiteral("live_wallpaper_fps_limit")).isDouble()) {
+        cfg.liveWallpaperFpsLimit = sanitizeLiveFpsLimit(
+            perf.value(QStringLiteral("live_wallpaper_fps_limit")).toInt(0));
+    }
+    cfg.liveWallpaperPaused = perf.value(QStringLiteral("live_wallpaper_paused")).toBool(false);
+    cfg.pauseLiveOnFullscreen = perf.value(QStringLiteral("pause_live_on_fullscreen")).toBool(true);
     const QJsonObject tray = root.value(QStringLiteral("tray")).toObject();
     cfg.trayIconMode = sanitizeEnum(
         tray.value(QStringLiteral("icon_mode")).toString(),
@@ -195,8 +224,16 @@ bool ConfigStore::saveAtomic(const AppConfig &config) const {
     QJsonObject win;
     win.insert(QStringLiteral("x"), config.windowX);
     win.insert(QStringLiteral("y"), config.windowY);
+    win.insert(QStringLiteral("width"), std::max(0, config.windowWidth));
+    win.insert(QStringLiteral("height"), std::max(0, config.windowHeight));
+    win.insert(QStringLiteral("visible"), config.widgetVisible);
     win.insert(QStringLiteral("screen"), config.screenName);
     win.insert(QStringLiteral("locked"), config.lockPosition);
+
+    QJsonObject perf;
+    perf.insert(QStringLiteral("live_wallpaper_fps_limit"), sanitizeLiveFpsLimit(config.liveWallpaperFpsLimit));
+    perf.insert(QStringLiteral("live_wallpaper_paused"), config.liveWallpaperPaused);
+    perf.insert(QStringLiteral("pause_live_on_fullscreen"), config.pauseLiveOnFullscreen);
 
     const QJsonArray devArr = serializeDevices(config.devices);
     const QJsonObject ap = serializeAppearance(config.appearance);
@@ -221,6 +258,7 @@ bool ConfigStore::saveAtomic(const AppConfig &config) const {
     root.insert(QStringLiteral("display_mode"),
                 config.minimalMode ? QStringLiteral("minimal") : QStringLiteral("detailed"));
     root.insert(QStringLiteral("tray"), tray);
+    root.insert(QStringLiteral("performance"), perf);
     root.insert(QStringLiteral("profiles"), profObj);
     root.insert(QStringLiteral("appearance"), ap);
     root.insert(QStringLiteral("window"), win);
