@@ -16,6 +16,12 @@ struct HidNodeInfo {
     QString hidName;
     QByteArray reportDescriptor;
     bool readableWritable = false;
+    bool featureOnly = false;
+    uint16_t usagePage = 0;
+    uint16_t usage = 0;
+    uint16_t inputReportLen = 0;
+    uint16_t outputReportLen = 0;
+    uint16_t featureReportLen = 0;
 };
 
 class IHidHandle {

@@ -231,11 +231,16 @@ int runCliProbe(int argc, char *argv[], bool debug) {
         std::fprintf(stderr, "[probe] знайдено %d /dev/hidraw вузлів:\n", static_cast<int>(nodes.size()));
 #endif
         for (const auto &n : nodes) {
-            std::fprintf(stderr, "  %s  %04x:%04x  [%s]  desc=%dB  \"%s\"\n",
+            std::fprintf(stderr, "  %s  %04x:%04x  [%s]  up=%04x:%04x in=%u out=%u feat=%u desc=%dB  \"%s\"\n",
                          n.devPath.toUtf8().constData(),
                          n.vendorId,
                          n.productId,
-                         n.readableWritable ? "rw" : "NO-PERM",
+                         n.readableWritable ? (n.featureOnly ? "feat" : "rw") : "NO-PERM",
+                         static_cast<unsigned>(n.usagePage),
+                         static_cast<unsigned>(n.usage),
+                         static_cast<unsigned>(n.inputReportLen),
+                         static_cast<unsigned>(n.outputReportLen),
+                         static_cast<unsigned>(n.featureReportLen),
                          static_cast<int>(n.reportDescriptor.size()),
                          n.hidName.toUtf8().constData());
         }

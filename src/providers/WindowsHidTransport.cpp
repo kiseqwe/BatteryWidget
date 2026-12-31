@@ -606,9 +606,14 @@ QList<HidNodeInfo> WindowsHidTransport::enumerateNodes() {
 
         HIDP_CAPS caps{};
         info.reportDescriptor = synthesizeDescriptorFromHandle(queryHandle, &caps);
+        info.usagePage = static_cast<uint16_t>(caps.UsagePage);
+        info.usage = static_cast<uint16_t>(caps.Usage);
+        info.inputReportLen = static_cast<uint16_t>(caps.InputReportByteLength);
+        info.outputReportLen = static_cast<uint16_t>(caps.OutputReportByteLength);
+        info.featureReportLen = static_cast<uint16_t>(caps.FeatureReportByteLength);
         CloseHandle(queryHandle);
 
-        // Probe read/write access; also allow feature-only handles (e.g. Razer feature reports on Mouse TLC)
+        // Probe read/write access; also allow feature-only handles (e.g. Razer / MCHOSE feature reports)
         HANDLE rwHandle = CreateFileW(detail->DevicePath,
                                       GENERIC_READ | GENERIC_WRITE,
                                       FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -618,9 +623,11 @@ QList<HidNodeInfo> WindowsHidTransport::enumerateNodes() {
                                       nullptr);
         if (rwHandle != INVALID_HANDLE_VALUE) {
             info.readableWritable = true;
+            info.featureOnly = false;
             CloseHandle(rwHandle);
         } else {
             info.readableWritable = (caps.FeatureReportByteLength > 0);
+            info.featureOnly = info.readableWritable;
         }
 
         result.append(info);

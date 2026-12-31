@@ -101,8 +101,32 @@ IconType inferHardwareIcon(uint16_t vid,
     if (vid == 0x2972 || vid == 0x3302) { // FiiO, Moondrop USB DACs & DSP IEMs
         return IconType::Headphones;
     }
-    if (vid == 0x388D || vid == 0x41E4) { // Lofree & MCHOSE BY 2.4G keyboards
+    if (vid == 0x291D) { // MCHOSE V9 / V9 Pro / S9 Pro / G9 Pro wireless headsets
+        return IconType::Headphones;
+    }
+    if (vid == 0x5253 || vid == 0x2023) { // MCHOSE classic / A5 Gen-1 wireless mice
+        return IconType::Mouse;
+    }
+    if (vid == 0x388D || (vid == 0x41E4 && !nameLower.contains(QLatin1String("a5")) &&
+                          !nameLower.contains(QLatin1String("v9")) &&
+                          !nameLower.contains(QLatin1String("s9")) &&
+                          !nameLower.contains(QLatin1String("g9")))) { // Lofree & MCHOSE keyboards
         return IconType::Keyboard;
+    }
+
+    // MCHOSE headsets (must be checked before brand-level "mchose" mouse match below)
+    if (nameLower.contains(QLatin1String("mchose")) &&
+        (hasAudioClass ||
+         nameLower.contains(QLatin1String("headset")) ||
+         nameLower.contains(QLatin1String("v9")) ||
+         nameLower.contains(QLatin1String("s9")) ||
+         nameLower.contains(QLatin1String("g9")) ||
+         nameLower.contains(QLatin1String("x9")) ||
+         nameLower.contains(QLatin1String("k9")) ||
+         nameLower.contains(QLatin1String("r9")) ||
+         nameLower.contains(QLatin1String("k20")) ||
+         nameLower.contains(QLatin1String("g20")))) {
+        return IconType::Headphones;
     }
 
     // MCHOSE keyboards (must be checked before brand-level "mchose" mouse match below)
@@ -123,10 +147,17 @@ IconType inferHardwareIcon(uint16_t vid,
          nameLower.contains(QLatin1String("mix87")) ||
          nameLower.contains(QLatin1String("ace 60")) ||
          nameLower.contains(QLatin1String("ace 68")) ||
+         nameLower.contains(QLatin1String("ace 75")) ||
          nameLower.contains(QLatin1String("ace60")) ||
          nameLower.contains(QLatin1String("ace68")) ||
+         nameLower.contains(QLatin1String("ace75")) ||
          nameLower.contains(QLatin1String("jet 75")) ||
          nameLower.contains(QLatin1String("jet75")) ||
+         nameLower.contains(QLatin1String("gt 75")) ||
+         nameLower.contains(QLatin1String("gt75")) ||
+         nameLower.contains(QLatin1String("god 60")) ||
+         nameLower.contains(QLatin1String("god60")) ||
+         nameLower.contains(QLatin1String("zero75")) ||
          nameLower.contains(QLatin1String("bh65")) ||
          (hasKeyboardProto && !hasMouseProto))) {
         return IconType::Keyboard;
@@ -391,7 +422,8 @@ QString guessWiredHubUrl(uint16_t vid, const QString &nameLower) {
     if (nameLower.contains(QLatin1String("kysona"))) {
         return QStringLiteral("https://shop.kysona.com/");
     }
-    if (nameLower.contains(QLatin1String("mchose"))) {
+    if (vid == 0x3837 || vid == 0x41E4 || vid == 0x5253 || vid == 0x2023 || vid == 0x291D ||
+        nameLower.contains(QLatin1String("mchose"))) {
         return QStringLiteral("https://www.mchose.com.cn/");
     }
     if (vid == 0x260D || nameLower.contains(QLatin1String("darmoshark"))) {

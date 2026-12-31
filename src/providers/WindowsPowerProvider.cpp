@@ -140,7 +140,15 @@ IconType guessBluetoothIcon(const QString &name, const QString &devClass) {
         lower.contains(QLatin1String("monsgeek")) ||
         lower.contains(QLatin1String("lofree")) ||
         lower.contains(QLatin1String("aula")) ||
-        lower.contains(QLatin1String("melgeek"))) {
+        lower.contains(QLatin1String("melgeek")) ||
+        (lower.contains(QLatin1String("mchose")) &&
+         (lower.contains(QLatin1String("x75")) || lower.contains(QLatin1String("g75")) ||
+          lower.contains(QLatin1String("g87")) || lower.contains(QLatin1String("g98")) ||
+          lower.contains(QLatin1String("gx87")) || lower.contains(QLatin1String("k87")) ||
+          lower.contains(QLatin1String("k99")) || lower.contains(QLatin1String("kx75")) ||
+          lower.contains(QLatin1String("z75")) || lower.contains(QLatin1String("ut98")) ||
+          lower.contains(QLatin1String("mix")) || lower.contains(QLatin1String("ace")) ||
+          lower.contains(QLatin1String("jet"))))) {
         return IconType::Keyboard;
     }
     if (lower.contains(QLatin1String("controller")) ||
