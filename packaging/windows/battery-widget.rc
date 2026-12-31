@@ -6,8 +6,8 @@ IDI_ICON1 ICON DISCARDABLE "../../resources/icons/app/battery-widget.ico"
 #endif
 
 VS_VERSION_INFO VERSIONINFO
-FILEVERSION 1,6,1,0
-PRODUCTVERSION 1,6,1,0
+FILEVERSION 1,6,2,0
+PRODUCTVERSION 1,6,2,0
 FILEFLAGSMASK VS_FFI_FILEFLAGSMASK
 FILEFLAGS 0x0L
 FILEOS VOS__WINDOWS32
@@ -20,11 +20,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "BatteryWidget\0"
             VALUE "FileDescription", "BatteryWidget — Desktop Peripheral Battery Monitor\0"
-            VALUE "FileVersion", "1.6.1.0\0"
+            VALUE "FileVersion", "1.6.2.0\0"
             VALUE "InternalName", "battery-widget\0"
             VALUE "OriginalFilename", "battery-widget.exe\0"
             VALUE "ProductName", "BatteryWidget\0"
-            VALUE "ProductVersion", "1.6.1.0\0"
+            VALUE "ProductVersion", "1.6.2.0\0"
         END
     END
     BLOCK "VarFileInfo"

@@ -170,6 +170,11 @@ WidgetCanvasWindow::WidgetCanvasWindow(DeviceManager *deviceManager,
 
     if (m_themeEngine) {
         connect(m_themeEngine, &ThemeEngine::themeChanged, this, [this]() { syncFromTheme(true); });
+        connect(m_themeEngine, &ThemeEngine::backdropChanged, this, [this]() {
+            m_cachedGlassKey.valid = false;
+            m_hasDirtyPaint = true;
+            update();
+        });
     }
 }
 

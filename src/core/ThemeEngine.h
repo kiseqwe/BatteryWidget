@@ -3,6 +3,7 @@
 #include "core/DeviceTypes.h"
 
 #include <QColor>
+#include <QElapsedTimer>
 #include <QFileSystemWatcher>
 #include <QImage>
 #include <QList>
@@ -31,6 +32,13 @@ struct WallpaperPalette {
     QColor surfaceTint;
     QColor accent1;
     QColor accent2;
+};
+
+struct PlasmaWallpaperInfo {
+    QString imagePath;
+    QString displayLabel;
+    int fillMode = 2;
+    bool isLive = false;
 };
 
 class ThemeEngine : public QObject {
@@ -63,6 +71,7 @@ class ThemeEngine : public QObject {
     Q_PROPERTY(QColor wallpaperColor1 READ wallpaperColor1 NOTIFY themeChanged)
     Q_PROPERTY(QColor wallpaperColor2 READ wallpaperColor2 NOTIFY themeChanged)
     Q_PROPERTY(bool wallpaperIsLight READ wallpaperIsLight NOTIFY themeChanged)
+    Q_PROPERTY(bool isLiveWallpaper READ isLiveWallpaper NOTIFY themeChanged)
 
 public:
     explicit ThemeEngine(QObject *parent = nullptr);
@@ -107,6 +116,7 @@ public:
     QColor wallpaperColor2() const { return m_wallpaperPalette.accent2; }
     bool wallpaperIsLight() const { return m_wallpaperPalette.isLight; }
     bool hasWallpaper() const { return m_wallpaperPalette.valid; }
+    bool isLiveWallpaper() const { return m_isLiveWallpaper; }
     const QImage &wallpaperBackdrop() const { return m_wallpaperBackdrop; }
     int wallpaperFillMode() const { return m_wallpaperFillMode; }
     quint64 wallpaperRevision() const { return m_wallpaperRevision; }
@@ -118,14 +128,24 @@ public:
     static QList<GradientPresetInfo> presets();
     static GradientPresetInfo findPreset(const QString &id);
     static WallpaperPalette extractWallpaperPalette(const QImage &image);
+    static PlasmaWallpaperInfo parsePlasmaWallpaperInfo(const QString &appletsrcPath,
+                                                        int screenIndex = -1);
     static QString parsePlasmaWallpaperFromConfig(const QString &appletsrcPath,
                                                   int screenIndex = -1,
                                                   int *outFillMode = nullptr);
+    static QString parseWallpaperEngineProjectPreview(const QString &projectOrAssetPath,
+                                                      QString *outTitle = nullptr);
+    static QString parseWallpaperEngineConfig(const QString &configJsonPath,
+                                              int monitorIndex = 0,
+                                              const QString &userName = {},
+                                              QString *outTitle = nullptr);
+    static bool isBackdropSignificantlyDifferent(const QImage &a, const QImage &b);
     static int mapWindowsWallpaperStyle(const QString &wallpaperStyle,
                                         const QString &tileWallpaper);
 
 signals:
     void themeChanged();
+    void backdropChanged();
 
 private:
     void setupConfigWatcher();
@@ -134,6 +154,10 @@ private:
     void recomputeResolvedColors();
     QString detectWallpaperPath(int *outFillMode = nullptr) const;
     bool needsWallpaperBackdrop() const;
+#ifdef Q_OS_WIN
+    void pollWindowsLiveWallpaper();
+    bool tryReadWindowsLiveWallpaper(bool keepBackdrop, bool allowWhenOccluded, bool fromPollTimer);
+#endif
 
     AppearanceConfig m_appearance;
     QString m_screenName;
@@ -142,6 +166,9 @@ private:
     QTimer m_reloadDebounce;
 #ifdef Q_OS_WIN
     std::unique_ptr<QAbstractNativeEventFilter> m_winThemeFilter;
+    QTimer m_liveWallpaperTimer;
+    QElapsedTimer m_lastPaletteRefresh;
+    bool m_winLiveActive = false;
 #endif
 
     // System probe state
@@ -158,6 +185,7 @@ private:
     QImage m_wallpaperBackdrop;
     int m_wallpaperFillMode = 2; // KDE Plasma FillMode: 2 = KeepAspectRatioByExpanding
     quint64 m_wallpaperRevision = 0;
+    bool m_isLiveWallpaper = false;
 
     // Resolved active theme properties
     bool m_isLight = false;

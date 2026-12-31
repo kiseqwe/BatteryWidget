@@ -5,6 +5,8 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImageReader>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPalette>
 #include <QRegularExpression>
 #include <QScreen>
@@ -16,10 +18,18 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <vector>
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
 #include <functional>
 #include <windows.h>
+#ifndef PW_CLIENTONLY
+#define PW_CLIENTONLY 0x00000001
+#endif
+#ifndef PW_RENDERFULLCONTENT
+#define PW_RENDERFULLCONTENT 0x00000002
+#endif
 #endif
 #ifdef __GLIBC__
 #include <malloc.h>
@@ -107,6 +117,547 @@ QString resolveWallpaperFile(const QString &rawValue) {
 }
 
 #ifdef Q_OS_WIN
+struct WinMonitorInfo {
+    RECT rect{};
+    QString deviceName;
+    bool isPrimary = false;
+};
+
+struct WinLiveTarget {
+    HWND hwnd = nullptr;
+    RECT rect{};
+    QString exeLower;
+    QString exePath;
+    int priority = 0; // 0 = direct live child, 1 = descendant canvas, 2 = container WorkerW
+};
+
+bool resolveWindowsTargetMonitor(const QString &screenName, RECT &outRect, int &outIndex) {
+    std::vector<WinMonitorInfo> monitors;
+    EnumDisplayMonitors(
+        nullptr,
+        nullptr,
+        [](HMONITOR hMon, HDC, LPRECT, LPARAM lParam) -> BOOL {
+            auto *list = reinterpret_cast<std::vector<WinMonitorInfo> *>(lParam);
+            MONITORINFOEXW mi{};
+            mi.cbSize = sizeof(mi);
+            if (GetMonitorInfoW(hMon, &mi)) {
+                WinMonitorInfo info;
+                info.rect = mi.rcMonitor;
+                info.deviceName = QString::fromWCharArray(mi.szDevice);
+                info.isPrimary = (mi.dwFlags & MONITORINFOF_PRIMARY) != 0;
+                list->push_back(std::move(info));
+            }
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&monitors));
+
+    if (monitors.empty()) {
+        outRect = {0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+        outIndex = 0;
+        return (outRect.right > outRect.left && outRect.bottom > outRect.top);
+    }
+
+    if (!screenName.isEmpty()) {
+        for (size_t i = 0; i < monitors.size(); ++i) {
+            if (monitors[i].deviceName.compare(screenName, Qt::CaseInsensitive) == 0) {
+                outRect = monitors[i].rect;
+                outIndex = static_cast<int>(i);
+                return true;
+            }
+        }
+    }
+
+    for (size_t i = 0; i < monitors.size(); ++i) {
+        if (monitors[i].isPrimary) {
+            outRect = monitors[i].rect;
+            outIndex = static_cast<int>(i);
+            return true;
+        }
+    }
+
+    outRect = monitors.front().rect;
+    outIndex = 0;
+    return true;
+}
+
+QString getWindowClassNameStr(HWND hwnd) {
+    wchar_t buf[128]{};
+    const int len = GetClassNameW(hwnd, buf, static_cast<int>(std::size(buf)));
+    return (len > 0) ? QString::fromWCharArray(buf, len) : QString();
+}
+
+QString queryProcessPathForHwnd(HWND hwnd, DWORD *outPid = nullptr) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(hwnd, &pid);
+    if (outPid) {
+        *outPid = pid;
+    }
+    if (pid == 0) {
+        return {};
+    }
+    HANDLE hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (!hProc) {
+        return {};
+    }
+    wchar_t pathBuf[MAX_PATH * 2]{};
+    DWORD size = static_cast<DWORD>(std::size(pathBuf));
+    QString result;
+    if (QueryFullProcessImageNameW(hProc, 0, pathBuf, &size) && size > 0) {
+        result = QString::fromWCharArray(pathBuf, static_cast<int>(size));
+    }
+    CloseHandle(hProc);
+    return result;
+}
+
+bool isShellControlClass(const QString &cls) {
+    return cls.compare(QLatin1String("SHELLDLL_DefView"), Qt::CaseInsensitive) == 0 ||
+           cls.compare(QLatin1String("SysListView32"), Qt::CaseInsensitive) == 0 ||
+           cls.compare(QLatin1String("FolderView"), Qt::CaseInsensitive) == 0 ||
+           cls.compare(QLatin1String("IME"), Qt::CaseInsensitive) == 0 ||
+           cls.compare(QLatin1String("MSCTFIME UI"), Qt::CaseInsensitive) == 0 ||
+           cls.compare(QLatin1String("tooltips_class32"), Qt::CaseInsensitive) == 0;
+}
+
+bool isKnownLiveWallpaperExe(const QString &exeLower) {
+    return exeLower.contains(QLatin1String("wallpaper32")) ||
+           exeLower.contains(QLatin1String("wallpaper64")) ||
+           exeLower.contains(QLatin1String("webwallpaper")) ||
+           exeLower.contains(QLatin1String("lively")) ||
+           exeLower.contains(QLatin1String("sucrose")) ||
+           exeLower.contains(QLatin1String("desktophut")) ||
+           exeLower.contains(QLatin1String("plastuer")) ||
+           exeLower.contains(QLatin1String("autowall")) ||
+           exeLower.contains(QLatin1String("weebp"));
+}
+
+QString friendlyLiveWallpaperName(const QString &exeLower) {
+    if (exeLower.contains(QLatin1String("wallpaper32")) ||
+        exeLower.contains(QLatin1String("wallpaper64")) ||
+        exeLower.contains(QLatin1String("webwallpaper"))) {
+        return QStringLiteral("Wallpaper Engine");
+    }
+    if (exeLower.contains(QLatin1String("lively"))) {
+        return QStringLiteral("Lively Wallpaper");
+    }
+    if (exeLower.contains(QLatin1String("sucrose"))) {
+        return QStringLiteral("Sucrose Wallpaper");
+    }
+    if (exeLower.contains(QLatin1String("desktophut"))) {
+        return QStringLiteral("DesktopHut");
+    }
+    if (exeLower.contains(QLatin1String("plastuer"))) {
+        return QStringLiteral("Plastuer");
+    }
+    if (exeLower.contains(QLatin1String("rainmeter"))) {
+        return QStringLiteral("Rainmeter");
+    }
+    return QStringLiteral("Живі шпалери");
+}
+
+bool rectCoversFraction(const RECT &winRect, const RECT &monRect, double minFraction) {
+    const LONG monW = monRect.right - monRect.left;
+    const LONG monH = monRect.bottom - monRect.top;
+    if (monW <= 0 || monH <= 0) {
+        return false;
+    }
+    const LONG ix0 = std::max(winRect.left, monRect.left);
+    const LONG iy0 = std::max(winRect.top, monRect.top);
+    const LONG ix1 = std::min(winRect.right, monRect.right);
+    const LONG iy1 = std::min(winRect.bottom, monRect.bottom);
+    if (ix1 <= ix0 || iy1 <= iy0) {
+        return false;
+    }
+    return static_cast<double>(ix1 - ix0) >= static_cast<double>(monW) * minFraction &&
+           static_cast<double>(iy1 - iy0) >= static_cast<double>(monH) * minFraction;
+}
+
+bool isWindowsMonitorOccludedByApp(const RECT &monRect) {
+    HWND fg = GetForegroundWindow();
+    if (!fg || !IsWindowVisible(fg) || IsIconic(fg)) {
+        return false;
+    }
+    DWORD fgPid = 0;
+    GetWindowThreadProcessId(fg, &fgPid);
+    if (fgPid == GetCurrentProcessId()) {
+        return false;
+    }
+    const QString cls = getWindowClassNameStr(fg);
+    if (cls.compare(QLatin1String("Progman"), Qt::CaseInsensitive) == 0 ||
+        cls.compare(QLatin1String("WorkerW"), Qt::CaseInsensitive) == 0 ||
+        cls.compare(QLatin1String("Shell_TrayWnd"), Qt::CaseInsensitive) == 0 ||
+        cls.compare(QLatin1String("Shell_SecondaryTrayWnd"), Qt::CaseInsensitive) == 0) {
+        return false;
+    }
+    RECT fgRect{};
+    if (!GetWindowRect(fg, &fgRect)) {
+        return false;
+    }
+    return rectCoversFraction(fgRect, monRect, 0.96);
+}
+
+void collectLiveChildrenRecursive(HWND container,
+                                  const RECT &monRect,
+                                  DWORD selfPid,
+                                  int depth,
+                                  std::vector<WinLiveTarget> &out) {
+    if (!container || depth > 3) {
+        return;
+    }
+    HWND child = nullptr;
+    int guard = 0;
+    while ((child = FindWindowExW(container, child, nullptr, nullptr)) != nullptr && ++guard <= 64) {
+        if (!IsWindowVisible(child) || IsIconic(child)) {
+            continue;
+        }
+        DWORD pid = 0;
+        const QString exePath = queryProcessPathForHwnd(child, &pid);
+        if (pid == selfPid) {
+            continue;
+        }
+        const QString cls = getWindowClassNameStr(child);
+        if (isShellControlClass(cls)) {
+            continue;
+        }
+        const QString exeLower = QFileInfo(exePath).fileName().toLower();
+        if (cls.compare(QLatin1String("WorkerW"), Qt::CaseInsensitive) == 0 &&
+            (exeLower.isEmpty() || exeLower == QLatin1String("explorer.exe"))) {
+            // Win11 24H2 nests wallpaper WorkerW inside Progman: inspect its children
+            collectLiveChildrenRecursive(child, monRect, selfPid, depth + 1, out);
+            continue;
+        }
+
+        RECT rc{};
+        if (!GetWindowRect(child, &rc) || !rectCoversFraction(rc, monRect, 0.40)) {
+            continue;
+        }
+
+        WinLiveTarget target;
+        target.hwnd = child;
+        target.rect = rc;
+        target.exeLower = exeLower;
+        target.exePath = exePath;
+        target.priority = (depth == 0) ? 0 : 1;
+        out.push_back(target);
+
+        // Also inspect immediate GPU/CEF child canvases (e.g. Chromium Intermediate D3D Window)
+        struct DescCtx {
+            const RECT *monRect;
+            DWORD selfPid;
+            QString parentExeLower;
+            QString parentExePath;
+            std::vector<WinLiveTarget> *out;
+        } descCtx{&monRect, selfPid, exeLower, exePath, &out};
+
+        EnumChildWindows(
+            child,
+            [](HWND sub, LPARAM lParam) -> BOOL {
+                auto *ctx = reinterpret_cast<DescCtx *>(lParam);
+                if (!IsWindowVisible(sub) || IsIconic(sub)) {
+                    return TRUE;
+                }
+                RECT subRc{};
+                if (!GetWindowRect(sub, &subRc) || !rectCoversFraction(subRc, *ctx->monRect, 0.40)) {
+                    return TRUE;
+                }
+                DWORD subPid = 0;
+                const QString subPath = queryProcessPathForHwnd(sub, &subPid);
+                if (subPid == ctx->selfPid) {
+                    return TRUE;
+                }
+                WinLiveTarget t;
+                t.hwnd = sub;
+                t.rect = subRc;
+                t.exePath = subPath.isEmpty() ? ctx->parentExePath : subPath;
+                t.exeLower = subPath.isEmpty() ? ctx->parentExeLower
+                                               : QFileInfo(subPath).fileName().toLower();
+                t.priority = 1;
+                ctx->out->push_back(std::move(t));
+                return ctx->out->size() < 24 ? TRUE : FALSE;
+            },
+            reinterpret_cast<LPARAM>(&descCtx));
+    }
+}
+
+std::vector<WinLiveTarget> discoverWindowsLiveWallpapers(const RECT &monRect) {
+    std::vector<WinLiveTarget> targets;
+    const DWORD selfPid = GetCurrentProcessId();
+    HWND hProgman = FindWindowW(L"Progman", nullptr);
+
+    HWND hDefViewHost = nullptr;
+    if (hProgman && FindWindowExW(hProgman, nullptr, L"SHELLDLL_DefView", nullptr)) {
+        hDefViewHost = hProgman;
+    } else {
+        EnumWindows(
+            [](HWND top, LPARAM lParam) -> BOOL {
+                if (FindWindowExW(top, nullptr, L"SHELLDLL_DefView", nullptr)) {
+                    *reinterpret_cast<HWND *>(lParam) = top;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&hDefViewHost));
+    }
+
+    // 1. Classic Windows 10 / Windows 11 (<24H2): sibling WorkerW behind SHELLDLL_DefView's WorkerW
+    if (hDefViewHost && hDefViewHost != hProgman) {
+        HWND bgWorker = hDefViewHost;
+        int guard = 0;
+        while ((bgWorker = FindWindowExW(nullptr, bgWorker, L"WorkerW", nullptr)) != nullptr && ++guard <= 16) {
+            if (!IsWindowVisible(bgWorker)) {
+                continue;
+            }
+            const size_t beforeCount = targets.size();
+            collectLiveChildrenRecursive(bgWorker, monRect, selfPid, 0, targets);
+            if (targets.size() > beforeCount) {
+                RECT wr{};
+                if (GetWindowRect(bgWorker, &wr) && rectCoversFraction(wr, monRect, 0.40)) {
+                    WinLiveTarget fallback;
+                    fallback.hwnd = bgWorker;
+                    fallback.rect = wr;
+                    fallback.exeLower = targets[beforeCount].exeLower;
+                    fallback.exePath = targets[beforeCount].exePath;
+                    fallback.priority = 2;
+                    targets.push_back(std::move(fallback));
+                }
+            }
+        }
+    }
+
+    // 2. Windows 11 24H2+ Raised Desktop: live wallpaper parented directly under Progman or Progman\WorkerW
+    if (hProgman) {
+        collectLiveChildrenRecursive(hProgman, monRect, selfPid, 0, targets);
+    }
+
+    // 3. Fallback for unparented borderless live wallpaper renderers (Wallpaper Engine / Lively / Sucrose)
+    if (targets.empty()) {
+        struct TopCtx {
+            const RECT *monRect;
+            DWORD selfPid;
+            std::vector<WinLiveTarget> *out;
+        } topCtx{&monRect, selfPid, &targets};
+
+        EnumWindows(
+            [](HWND top, LPARAM lParam) -> BOOL {
+                auto *ctx = reinterpret_cast<TopCtx *>(lParam);
+                if (!IsWindowVisible(top) || IsIconic(top)) {
+                    return TRUE;
+                }
+                const LONG_PTR style = GetWindowLongPtrW(top, GWL_STYLE);
+                if ((style & WS_CAPTION) != 0) {
+                    return TRUE; // Ignore titled UI / settings windows
+                }
+                RECT rc{};
+                if (!GetWindowRect(top, &rc) || !rectCoversFraction(rc, *ctx->monRect, 0.75)) {
+                    return TRUE;
+                }
+                DWORD pid = 0;
+                const QString exePath = queryProcessPathForHwnd(top, &pid);
+                if (pid == ctx->selfPid || exePath.isEmpty()) {
+                    return TRUE;
+                }
+                const QString exeLower = QFileInfo(exePath).fileName().toLower();
+                if (!isKnownLiveWallpaperExe(exeLower) || exeLower == QLatin1String("ui32.exe")) {
+                    return TRUE;
+                }
+                WinLiveTarget t;
+                t.hwnd = top;
+                t.rect = rc;
+                t.exeLower = exeLower;
+                t.exePath = exePath;
+                t.priority = 0;
+                ctx->out->push_back(std::move(t));
+                return ctx->out->size() < 8 ? TRUE : FALSE;
+            },
+            reinterpret_cast<LPARAM>(&topCtx));
+    }
+
+    std::stable_sort(targets.begin(), targets.end(), [](const WinLiveTarget &a, const WinLiveTarget &b) {
+        return a.priority < b.priority;
+    });
+    return targets;
+}
+
+QImage captureLiveWindowForMonitor(HWND hwnd,
+                                   const RECT &winRect,
+                                   const RECT &monRect,
+                                   int maxEdge) {
+    const LONG winW = winRect.right - winRect.left;
+    const LONG winH = winRect.bottom - winRect.top;
+    const LONG monW = monRect.right - monRect.left;
+    const LONG monH = monRect.bottom - monRect.top;
+    if (!hwnd || winW < 64 || winH < 64 || winW > 16384 || winH > 16384 || monW < 64 || monH < 64) {
+        return {};
+    }
+
+    const LONG ix0 = std::max(winRect.left, monRect.left);
+    const LONG iy0 = std::max(winRect.top, monRect.top);
+    const LONG ix1 = std::min(winRect.right, monRect.right);
+    const LONG iy1 = std::min(winRect.bottom, monRect.bottom);
+    const LONG cropW = ix1 - ix0;
+    const LONG cropH = iy1 - iy0;
+    if (cropW < 32 || cropH < 32) {
+        return {};
+    }
+
+    HDC screenDC = GetDC(nullptr);
+    if (!screenDC) {
+        return {};
+    }
+    HDC memDC = CreateCompatibleDC(screenDC);
+    ReleaseDC(nullptr, screenDC);
+    if (!memDC) {
+        return {};
+    }
+
+    BITMAPINFO bmi{};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = winW;
+    bmi.bmiHeader.biHeight = -winH; // Top-down DIB
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+
+    void *bitsPtr = nullptr;
+    HBITMAP hBmp = CreateDIBSection(memDC, &bmi, DIB_RGB_COLORS, &bitsPtr, nullptr, 0);
+    if (!hBmp || !bitsPtr) {
+        if (hBmp) {
+            DeleteObject(hBmp);
+        }
+        DeleteDC(memDC);
+        return {};
+    }
+
+    HGDIOBJ oldObj = SelectObject(memDC, hBmp);
+    auto *pixels = static_cast<uint32_t *>(bitsPtr);
+    const size_t totalPixels = static_cast<size_t>(winW) * static_cast<size_t>(winH);
+    constexpr uint32_t kSentinel = 0x00010203u;
+
+    const LONG srcOffX = ix0 - winRect.left;
+    const LONG srcOffY = iy0 - winRect.top;
+
+    auto validateRegion = [&]() -> bool {
+        constexpr int kCols = 16;
+        constexpr int kRows = 10;
+        int nonSentinel = 0;
+        int nonZeroRgb = 0;
+        for (int r = 0; r < kRows; ++r) {
+            const LONG sy = srcOffY + ((r * 2 + 1) * cropH) / (kRows * 2);
+            if (sy < 0 || sy >= winH) {
+                continue;
+            }
+            const uint32_t *row = pixels + static_cast<size_t>(sy) * static_cast<size_t>(winW);
+            for (int c = 0; c < kCols; ++c) {
+                const LONG sx = srcOffX + ((c * 2 + 1) * cropW) / (kCols * 2);
+                if (sx < 0 || sx >= winW) {
+                    continue;
+                }
+                const uint32_t px = row[sx];
+                if (px != kSentinel) {
+                    ++nonSentinel;
+                    if ((px & 0x00FFFFFFu) != 0u) {
+                        ++nonZeroRgb;
+                    }
+                }
+            }
+        }
+        return nonSentinel > 0 && nonZeroRgb >= 2;
+    };
+
+    bool captured = false;
+    const std::array<UINT, 3> flagOrder = {
+        PW_RENDERFULLCONTENT,
+        PW_CLIENTONLY | PW_RENDERFULLCONTENT,
+        0u,
+    };
+    for (UINT flags : flagOrder) {
+        std::fill(pixels, pixels + totalPixels, kSentinel);
+        if (PrintWindow(hwnd, memDC, flags) && validateRegion()) {
+            captured = true;
+            break;
+        }
+    }
+
+    QImage result;
+    if (captured) {
+        const double scale = (monW > maxEdge || monH > maxEdge)
+                                 ? std::min(static_cast<double>(maxEdge) / static_cast<double>(monW),
+                                            static_cast<double>(maxEdge) / static_cast<double>(monH))
+                                 : 1.0;
+        const int outW = std::max(16, static_cast<int>(std::lround(static_cast<double>(monW) * scale)));
+        const int outH = std::max(16, static_cast<int>(std::lround(static_cast<double>(monH) * scale)));
+        result = QImage(outW, outH, QImage::Format_RGB32);
+        result.fill(Qt::black);
+
+        const double stepX = static_cast<double>(monW) / static_cast<double>(outW);
+        const double stepY = static_cast<double>(monH) / static_cast<double>(outH);
+
+        for (int oy = 0; oy < outH; ++oy) {
+            const LONG my = monRect.top + static_cast<LONG>((static_cast<double>(oy) + 0.5) * stepY);
+            if (my < iy0 || my >= iy1) {
+                continue;
+            }
+            const LONG sy = std::clamp<LONG>(my - winRect.top, 0, winH - 1);
+            const LONG sy1 = std::min<LONG>(sy + 1, winH - 1);
+            const uint32_t *sRow0 = pixels + static_cast<size_t>(sy) * static_cast<size_t>(winW);
+            const uint32_t *sRow1 = pixels + static_cast<size_t>(sy1) * static_cast<size_t>(winW);
+            auto *dRow = reinterpret_cast<QRgb *>(result.scanLine(oy));
+
+            for (int ox = 0; ox < outW; ++ox) {
+                const LONG mx = monRect.left + static_cast<LONG>((static_cast<double>(ox) + 0.5) * stepX);
+                if (mx < ix0 || mx >= ix1) {
+                    continue;
+                }
+                const LONG sx = std::clamp<LONG>(mx - winRect.left, 0, winW - 1);
+                const LONG sx1 = std::min<LONG>(sx + 1, winW - 1);
+                // Fast 2x2 box average to prevent aliasing when downscaling 1080p/4K -> <=640px
+                const uint32_t p00 = sRow0[sx];
+                const uint32_t p10 = sRow0[sx1];
+                const uint32_t p01 = sRow1[sx];
+                const uint32_t p11 = sRow1[sx1];
+                const int r = static_cast<int>((((p00 >> 16) & 0xFFu) + ((p10 >> 16) & 0xFFu) +
+                                                ((p01 >> 16) & 0xFFu) + ((p11 >> 16) & 0xFFu)) >> 2);
+                const int g = static_cast<int>((((p00 >> 8) & 0xFFu) + ((p10 >> 8) & 0xFFu) +
+                                                ((p01 >> 8) & 0xFFu) + ((p11 >> 8) & 0xFFu)) >> 2);
+                const int b = static_cast<int>(((p00 & 0xFFu) + (p10 & 0xFFu) +
+                                                (p01 & 0xFFu) + (p11 & 0xFFu)) >> 2);
+                dRow[ox] = qRgb(r, g, b);
+            }
+        }
+    }
+
+    SelectObject(memDC, oldObj);
+    DeleteObject(hBmp);
+    DeleteDC(memDC);
+    return result;
+}
+
+QString findWallpaperEngineConfigNearProcess(const QString &exePath) {
+    if (!exePath.isEmpty()) {
+        const QDir exeDir = QFileInfo(exePath).dir();
+        const QString direct = exeDir.filePath(QStringLiteral("config.json"));
+        if (QFileInfo::exists(direct)) {
+            return direct;
+        }
+        QDir parentDir = exeDir;
+        if (parentDir.cdUp()) {
+            const QString up = parentDir.filePath(QStringLiteral("config.json"));
+            if (QFileInfo::exists(up)) {
+                return up;
+            }
+        }
+    }
+    const QStringList defaults = {
+        QStringLiteral("C:/Program Files (x86)/Steam/steamapps/common/wallpaper_engine/config.json"),
+        QStringLiteral("C:/Program Files/Steam/steamapps/common/wallpaper_engine/config.json"),
+    };
+    for (const QString &p : defaults) {
+        if (QFileInfo::exists(p)) {
+            return p;
+        }
+    }
+    return {};
+}
+
 class WinThemeChangeFilter : public QAbstractNativeEventFilter {
 public:
     explicit WinThemeChangeFilter(std::function<void()> onChanged)
@@ -173,6 +724,10 @@ ThemeEngine::ThemeEngine(QObject *parent) : QObject(parent) {
         });
         app->installNativeEventFilter(m_winThemeFilter.get());
     }
+    m_liveWallpaperTimer.setTimerType(Qt::CoarseTimer);
+    m_liveWallpaperTimer.setInterval(5000);
+    connect(&m_liveWallpaperTimer, &QTimer::timeout, this, &ThemeEngine::pollWindowsLiveWallpaper);
+    m_liveWallpaperTimer.start();
 #endif
 
     setupConfigWatcher();
@@ -181,6 +736,7 @@ ThemeEngine::ThemeEngine(QObject *parent) : QObject(parent) {
 
 ThemeEngine::~ThemeEngine() {
 #ifdef Q_OS_WIN
+    m_liveWallpaperTimer.stop();
     if (m_winThemeFilter) {
         if (auto *app = QCoreApplication::instance()) {
             app->removeNativeEventFilter(m_winThemeFilter.get());
@@ -418,32 +974,275 @@ void ThemeEngine::readSystemTheme() {
     m_systemAccent2 = makeHarmoniousPartner(m_systemAccent1, m_systemIsLight);
 }
 
-QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath,
-                                                    int screenIndex,
-                                                    int *outFillMode) {
-    if (outFillMode) {
-        *outFillMode = 2; // KDE Plasma default: KeepAspectRatioByExpanding (Scaled and Cropped)
+QString ThemeEngine::parseWallpaperEngineProjectPreview(const QString &projectOrAssetPath,
+                                                        QString *outTitle) {
+    if (outTitle) {
+        outTitle->clear();
     }
-    QFile f(appletsrcPath);
-    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+    QString raw = projectOrAssetPath.trimmed();
+    if (raw.isEmpty()) {
+        return {};
+    }
+    // Strip KDE Wallpaper Engine plugin suffix like "+scene", "+video", "+web"
+    const int plusIdx = raw.lastIndexOf(QLatin1Char('+'));
+    if (plusIdx > 0 && plusIdx > raw.lastIndexOf(QLatin1Char('/')) &&
+        plusIdx > raw.lastIndexOf(QLatin1Char('\\'))) {
+        const QString suffix = raw.mid(plusIdx + 1).toLower();
+        if (suffix == QLatin1String("scene") || suffix == QLatin1String("video") ||
+            suffix == QLatin1String("web") || suffix == QLatin1String("application")) {
+            raw = raw.left(plusIdx);
+        }
+    }
+    if (raw.startsWith(QLatin1String("file://"), Qt::CaseInsensitive)) {
+        raw = QUrl(raw).toLocalFile();
+    }
+    raw = QDir::cleanPath(raw);
+
+    const QFileInfo fi(raw);
+    QDir projectDir;
+    QString projectJsonPath;
+    if (fi.isFile()) {
+        const QString ext = fi.suffix().toLower();
+        if (ext == QLatin1String("png") || ext == QLatin1String("jpg") ||
+            ext == QLatin1String("jpeg") || ext == QLatin1String("webp") ||
+            ext == QLatin1String("bmp")) {
+            return fi.absoluteFilePath();
+        }
+        projectDir = fi.dir();
+        if (fi.fileName().compare(QLatin1String("project.json"), Qt::CaseInsensitive) == 0) {
+            projectJsonPath = fi.absoluteFilePath();
+        } else if (projectDir.exists(QStringLiteral("project.json"))) {
+            projectJsonPath = projectDir.filePath(QStringLiteral("project.json"));
+        }
+    } else if (fi.isDir()) {
+        projectDir = QDir(fi.absoluteFilePath());
+        if (projectDir.exists(QStringLiteral("project.json"))) {
+            projectJsonPath = projectDir.filePath(QStringLiteral("project.json"));
+        }
+    } else if (fi.dir().exists()) {
+        // WallpaperSource may reference an internal asset (e.g. scene.pkg) inside the project dir
+        projectDir = fi.dir();
+        if (projectDir.exists(QStringLiteral("project.json"))) {
+            projectJsonPath = projectDir.filePath(QStringLiteral("project.json"));
+        }
+    } else {
         return {};
     }
 
+    if (!projectJsonPath.isEmpty()) {
+        QFile pf(projectJsonPath);
+        if (pf.open(QIODevice::ReadOnly)) {
+            const QJsonDocument doc = QJsonDocument::fromJson(pf.readAll());
+            if (doc.isObject()) {
+                const QJsonObject obj = doc.object();
+                if (outTitle) {
+                    *outTitle = obj.value(QStringLiteral("title")).toString().trimmed();
+                }
+                const QString previewRel = obj.value(QStringLiteral("preview")).toString().trimmed();
+                if (!previewRel.isEmpty()) {
+                    const QString previewAbs = QFileInfo(previewRel).isAbsolute()
+                                                   ? previewRel
+                                                   : projectDir.filePath(previewRel);
+                    if (QFileInfo::exists(previewAbs)) {
+                        return QFileInfo(previewAbs).absoluteFilePath();
+                    }
+                }
+            }
+        }
+    }
+
+    // Fallback: look for standard preview.* files in the wallpaper directory
+    const QStringList candidates = {
+        QStringLiteral("preview.jpg"),
+        QStringLiteral("preview.png"),
+        QStringLiteral("preview.webp"),
+        QStringLiteral("preview.gif"),
+        QStringLiteral("preview.jpeg"),
+    };
+    for (const QString &name : candidates) {
+        const QString p = projectDir.filePath(name);
+        if (QFileInfo::exists(p)) {
+            return QFileInfo(p).absoluteFilePath();
+        }
+    }
+    return {};
+}
+
+QString ThemeEngine::parseWallpaperEngineConfig(const QString &configJsonPath,
+                                                int monitorIndex,
+                                                const QString &userName,
+                                                QString *outTitle) {
+    if (outTitle) {
+        outTitle->clear();
+    }
+    QFile f(configJsonPath);
+    if (!f.open(QIODevice::ReadOnly)) {
+        return {};
+    }
+    const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
+    if (!doc.isObject()) {
+        return {};
+    }
+    const QJsonObject root = doc.object();
+
+    auto extractSelected = [](const QJsonObject &userObj) -> QJsonObject {
+        return userObj.value(QStringLiteral("general")).toObject()
+            .value(QStringLiteral("wallpaperconfig")).toObject()
+            .value(QStringLiteral("selectedwallpapers")).toObject();
+    };
+
+    QJsonObject selected;
+    if (!userName.isEmpty()) {
+        for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+            if (it.key().compare(userName, Qt::CaseInsensitive) == 0 && it.value().isObject()) {
+                selected = extractSelected(it.value().toObject());
+                break;
+            }
+        }
+    }
+    if (selected.isEmpty()) {
+        for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+            if (it.key().startsWith(QLatin1Char('?')) || !it.value().isObject()) {
+                continue;
+            }
+            const QJsonObject cand = extractSelected(it.value().toObject());
+            if (!cand.isEmpty()) {
+                selected = cand;
+                break;
+            }
+        }
+    }
+    if (selected.isEmpty()) {
+        return {};
+    }
+
+    const QString monKey = QStringLiteral("Monitor%1").arg(std::max(0, monitorIndex));
+    QString wpFile;
+    auto tryKey = [&](const QString &k) {
+        if (!wpFile.isEmpty()) {
+            return;
+        }
+        const QJsonValue v = selected.value(k);
+        if (v.isObject()) {
+            const QString file = v.toObject().value(QStringLiteral("file")).toString().trimmed();
+            if (!file.isEmpty()) {
+                wpFile = file;
+            }
+        }
+    };
+
+    tryKey(monKey);
+    if (wpFile.isEmpty()) {
+        for (auto it = selected.constBegin(); it != selected.constEnd(); ++it) {
+            if (it.key().startsWith(monKey, Qt::CaseInsensitive) && it.value().isObject()) {
+                const QString file = it.value().toObject().value(QStringLiteral("file")).toString().trimmed();
+                if (!file.isEmpty()) {
+                    wpFile = file;
+                    break;
+                }
+            }
+        }
+    }
+    tryKey(QStringLiteral("Monitor0"));
+    if (wpFile.isEmpty()) {
+        for (auto it = selected.constBegin(); it != selected.constEnd(); ++it) {
+            if (it.value().isObject()) {
+                const QString file = it.value().toObject().value(QStringLiteral("file")).toString().trimmed();
+                if (!file.isEmpty()) {
+                    wpFile = file;
+                    break;
+                }
+            }
+        }
+    }
+
+    if (wpFile.isEmpty()) {
+        return {};
+    }
+    return parseWallpaperEngineProjectPreview(wpFile, outTitle);
+}
+
+bool ThemeEngine::isBackdropSignificantlyDifferent(const QImage &a, const QImage &b) {
+    if (a.isNull() != b.isNull()) {
+        return true;
+    }
+    if (a.isNull()) {
+        return false;
+    }
+    if (a.size() != b.size()) {
+        return true;
+    }
+
+    const QImage imgA = (a.format() == QImage::Format_RGB32 || a.format() == QImage::Format_ARGB32)
+                            ? a
+                            : a.convertToFormat(QImage::Format_RGB32);
+    const QImage imgB = (b.format() == QImage::Format_RGB32 || b.format() == QImage::Format_ARGB32)
+                            ? b
+                            : b.convertToFormat(QImage::Format_RGB32);
+    const int w = imgA.width();
+    const int h = imgA.height();
+    if (w < 2 || h < 2) {
+        return true;
+    }
+
+    constexpr int kCols = 16;
+    constexpr int kRows = 9;
+    double sumDelta = 0.0;
+    int maxDelta = 0;
+    int samples = 0;
+    for (int r = 0; r < kRows; ++r) {
+        const int y = ((r * 2 + 1) * h) / (kRows * 2);
+        const auto *rowA = reinterpret_cast<const QRgb *>(imgA.constScanLine(y));
+        const auto *rowB = reinterpret_cast<const QRgb *>(imgB.constScanLine(y));
+        for (int c = 0; c < kCols; ++c) {
+            const int x = ((c * 2 + 1) * w) / (kCols * 2);
+            const QRgb ca = rowA[x];
+            const QRgb cb = rowB[x];
+            const int dr = std::abs(qRed(ca) - qRed(cb));
+            const int dg = std::abs(qGreen(ca) - qGreen(cb));
+            const int db = std::abs(qBlue(ca) - qBlue(cb));
+            const int delta = std::max({dr, dg, db});
+            sumDelta += static_cast<double>(dr + dg + db) / 3.0;
+            maxDelta = std::max(maxDelta, delta);
+            ++samples;
+        }
+    }
+    if (samples <= 0) {
+        return true;
+    }
+    return (sumDelta / static_cast<double>(samples)) >= 2.2 || maxDelta >= 14;
+}
+
+PlasmaWallpaperInfo ThemeEngine::parsePlasmaWallpaperInfo(const QString &appletsrcPath,
+                                                          int screenIndex) {
+    PlasmaWallpaperInfo info;
+    info.fillMode = 2; // KDE Plasma default: KeepAspectRatioByExpanding (Scaled and Cropped)
+    QFile f(appletsrcPath);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return info;
+    }
+
+    struct PluginEntry {
+        QString imageRaw;
+        QString wallpaperSource;
+        QString wallpaperWorkDir;
+        int fillMode = 2;
+    };
     struct ContainmentInfo {
         int lastScreen = -1;
-        int fillMode = 2;
         QString plugin;
-        QString imageRaw;
+        QString wallpaperPlugin;
+        QMap<QString, PluginEntry> wpEntries;
     };
     QMap<int, ContainmentInfo> containments;
 
     static const QRegularExpression reContainment(QStringLiteral(R"(^\[Containments\]\[(\d+)\]$)"));
     static const QRegularExpression reWallpaper(
-        QStringLiteral(R"(^\[Containments\]\[(\d+)\]\[Wallpaper\]\[[^\]]+\]\[General\]$)"));
+        QStringLiteral(R"(^\[Containments\]\[(\d+)\]\[Wallpaper\]\[([^\]]+)\]\[General\]$)"));
 
     QTextStream ts(&f);
     int curId = -1;
-    bool inWallpaperSection = false;
+    QString curWpPlugin;
 
     while (!ts.atEnd()) {
         const QString line = ts.readLine().trimmed();
@@ -452,12 +1251,12 @@ QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath
         }
         if (line.startsWith(QLatin1Char('['))) {
             curId = -1;
-            inWallpaperSection = false;
+            curWpPlugin.clear();
             if (auto m = reContainment.match(line); m.hasMatch()) {
                 curId = m.captured(1).toInt();
             } else if (auto mw = reWallpaper.match(line); mw.hasMatch()) {
                 curId = mw.captured(1).toInt();
-                inWallpaperSection = true;
+                curWpPlugin = mw.captured(2);
             }
             continue;
         }
@@ -471,87 +1270,134 @@ QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath
         const QString key = line.left(eq).trimmed();
         const QString val = line.mid(eq + 1).trimmed();
 
-        if (!inWallpaperSection) {
+        if (curWpPlugin.isEmpty()) {
             if (key == QLatin1String("lastScreen")) {
                 containments[curId].lastScreen = val.toInt();
             } else if (key == QLatin1String("plugin")) {
                 containments[curId].plugin = val;
+            } else if (key == QLatin1String("wallpaperplugin")) {
+                containments[curId].wallpaperPlugin = val;
             }
         } else {
+            PluginEntry &entry = containments[curId].wpEntries[curWpPlugin];
             if (key == QLatin1String("Image")) {
-                containments[curId].imageRaw = val;
+                entry.imageRaw = val;
+            } else if (key == QLatin1String("WallpaperSource")) {
+                entry.wallpaperSource = val;
+            } else if (key == QLatin1String("WallpaperWorkDir")) {
+                entry.wallpaperWorkDir = val;
             } else if (key == QLatin1String("FillMode")) {
                 bool ok = false;
                 const int fm = val.toInt(&ok);
                 if (ok) {
-                    containments[curId].fillMode = fm;
+                    entry.fillMode = fm;
                 }
             }
         }
     }
 
     auto isDesktopContainment = [](const ContainmentInfo &c) {
-        return !c.imageRaw.isEmpty() &&
-               (c.plugin.isEmpty() || c.plugin.contains(QLatin1String("desktop"), Qt::CaseInsensitive) ||
-                c.plugin.contains(QLatin1String("folder"), Qt::CaseInsensitive));
+        const bool desktopType = c.plugin.isEmpty() ||
+                                 c.plugin.contains(QLatin1String("desktop"), Qt::CaseInsensitive) ||
+                                 c.plugin.contains(QLatin1String("folder"), Qt::CaseInsensitive);
+        return desktopType && (!c.wallpaperPlugin.isEmpty() || !c.wpEntries.isEmpty());
+    };
+
+    auto resolveContainment = [](const ContainmentInfo &c) -> PlasmaWallpaperInfo {
+        PlasmaWallpaperInfo out;
+        out.fillMode = 2;
+        const QString activePlugin = c.wallpaperPlugin.isEmpty()
+                                         ? QStringLiteral("org.kde.image")
+                                         : c.wallpaperPlugin;
+        if (activePlugin == QLatin1String("org.kde.image")) {
+            const PluginEntry entry = c.wpEntries.value(QStringLiteral("org.kde.image"));
+            out.imagePath = resolveWallpaperFile(entry.imageRaw);
+            out.fillMode = entry.fillMode;
+            out.isLive = false;
+            return out;
+        }
+
+        // Non-static wallpaper plugin (Wallpaper Engine KDE, Smart Video Wallpaper, Shader, Slideshow, etc.)
+        // Never fall back to stale [Wallpaper][org.kde.image] default wallpaper!
+        out.isLive = true;
+        const PluginEntry entry = c.wpEntries.value(activePlugin);
+        out.fillMode = entry.fillMode;
+
+        if (activePlugin.contains(QLatin1String("wallpaperEngine"), Qt::CaseInsensitive)) {
+            QString weTitle;
+            if (!entry.wallpaperSource.isEmpty()) {
+                out.imagePath = parseWallpaperEngineProjectPreview(entry.wallpaperSource, &weTitle);
+            }
+            if (out.imagePath.isEmpty() && !entry.wallpaperWorkDir.isEmpty()) {
+                out.imagePath = parseWallpaperEngineProjectPreview(entry.wallpaperWorkDir, &weTitle);
+            }
+            out.displayLabel = weTitle.isEmpty()
+                                   ? QStringLiteral("Wallpaper Engine (Live)")
+                                   : QStringLiteral("Wallpaper Engine · %1").arg(weTitle);
+            return out;
+        }
+
+        if (!entry.imageRaw.isEmpty()) {
+            out.imagePath = resolveWallpaperFile(entry.imageRaw);
+        }
+        out.displayLabel = QStringLiteral("Живі шпалери (Live)");
+        return out;
     };
 
     // 1. Exact screen match (prefer highest containment id if multiple exist)
-    QString bestMatch;
-    int bestFill = 2;
     if (screenIndex >= 0) {
+        PlasmaWallpaperInfo bestMatch;
+        bool foundExact = false;
         for (auto it = containments.constBegin(); it != containments.constEnd(); ++it) {
             if (it->lastScreen == screenIndex && isDesktopContainment(*it)) {
-                const QString resolved = resolveWallpaperFile(it->imageRaw);
-                if (!resolved.isEmpty()) {
-                    bestMatch = resolved;
-                    bestFill = it->fillMode;
+                const PlasmaWallpaperInfo cand = resolveContainment(*it);
+                if (cand.isLive || !cand.imagePath.isEmpty()) {
+                    bestMatch = cand;
+                    foundExact = true;
                 }
             }
         }
-        if (!bestMatch.isEmpty()) {
-            if (outFillMode) {
-                *outFillMode = bestFill;
-            }
+        if (foundExact) {
             return bestMatch;
         }
     }
 
-    // 2. Fallback: active desktop containment with screen >= 0, preferring user images over /usr/share/wallpapers
-    QString anyDesktop;
-    int anyFill = 2;
-    QString userCustom;
-    int userFill = 2;
+    // 2. Fallback: active desktop containment with screen >= 0, preferring live or user images
+    PlasmaWallpaperInfo anyDesktop;
+    bool hasAny = false;
+    PlasmaWallpaperInfo preferred;
+    bool hasPreferred = false;
     for (auto it = containments.constBegin(); it != containments.constEnd(); ++it) {
         if (!isDesktopContainment(*it)) {
             continue;
         }
-        const QString resolved = resolveWallpaperFile(it->imageRaw);
-        if (resolved.isEmpty()) {
+        const PlasmaWallpaperInfo cand = resolveContainment(*it);
+        if (!cand.isLive && cand.imagePath.isEmpty()) {
             continue;
         }
         if (it->lastScreen >= 0) {
-            anyDesktop = resolved;
-            anyFill = it->fillMode;
-            if (!resolved.startsWith(QLatin1String("/usr/share/"))) {
-                userCustom = resolved;
-                userFill = it->fillMode;
+            anyDesktop = cand;
+            hasAny = true;
+            if (cand.isLive || !cand.imagePath.startsWith(QLatin1String("/usr/share/"))) {
+                preferred = cand;
+                hasPreferred = true;
             }
-        } else if (anyDesktop.isEmpty()) {
-            anyDesktop = resolved;
-            anyFill = it->fillMode;
+        } else if (!hasAny) {
+            anyDesktop = cand;
+            hasAny = true;
         }
     }
-    if (!userCustom.isEmpty()) {
-        if (outFillMode) {
-            *outFillMode = userFill;
-        }
-        return userCustom;
-    }
+    return hasPreferred ? preferred : anyDesktop;
+}
+
+QString ThemeEngine::parsePlasmaWallpaperFromConfig(const QString &appletsrcPath,
+                                                    int screenIndex,
+                                                    int *outFillMode) {
+    const PlasmaWallpaperInfo info = parsePlasmaWallpaperInfo(appletsrcPath, screenIndex);
     if (outFillMode) {
-        *outFillMode = anyFill;
+        *outFillMode = info.fillMode;
     }
-    return anyDesktop;
+    return info.imagePath;
 }
 
 int ThemeEngine::mapWindowsWallpaperStyle(const QString &wallpaperStyle,
@@ -784,7 +1630,250 @@ WallpaperPalette ThemeEngine::extractWallpaperPalette(const QImage &image) {
     return pal;
 }
 
+#ifdef Q_OS_WIN
+void ThemeEngine::pollWindowsLiveWallpaper() {
+    const bool wantPalette =
+        m_appearance.themeMode == QLatin1String("wallpaper") ||
+        m_appearance.gradientSource == QLatin1String("wallpaper");
+    const bool wantBackdrop = needsWallpaperBackdrop();
+    const bool wasLive = m_winLiveActive;
+
+    if (tryReadWindowsLiveWallpaper(wantBackdrop, /*allowWhenOccluded=*/false, /*fromPollTimer=*/true)) {
+        return;
+    }
+
+    if (wasLive && !m_winLiveActive) {
+        // Live wallpaper app was closed: revert smoothly to static Windows wallpaper
+        refreshFromEnvironment();
+    }
+}
+
+bool ThemeEngine::tryReadWindowsLiveWallpaper(bool keepBackdrop,
+                                              bool allowWhenOccluded,
+                                              bool fromPollTimer) {
+    RECT monRect{};
+    int monIdx = 0;
+    if (!resolveWindowsTargetMonitor(m_screenName, monRect, monIdx)) {
+        return false;
+    }
+
+    const std::vector<WinLiveTarget> targets = discoverWindowsLiveWallpapers(monRect);
+    if (targets.empty()) {
+        m_winLiveActive = false;
+        m_isLiveWallpaper = false;
+        if (m_liveWallpaperTimer.interval() != 5000) {
+            m_liveWallpaperTimer.setInterval(5000);
+        }
+        return false;
+    }
+
+    const bool justActivated = !m_winLiveActive;
+    m_winLiveActive = true;
+    m_isLiveWallpaper = true;
+
+    const bool wantPalette =
+        m_appearance.themeMode == QLatin1String("wallpaper") ||
+        m_appearance.gradientSource == QLatin1String("wallpaper");
+    const int desiredInterval = keepBackdrop ? 1200 : (wantPalette ? 3000 : 5000);
+    if (m_liveWallpaperTimer.interval() != desiredInterval) {
+        m_liveWallpaperTimer.setInterval(desiredInterval);
+    }
+
+    if (!keepBackdrop && !wantPalette) {
+        if (!m_wallpaperBackdrop.isNull()) {
+            m_wallpaperBackdrop = QImage();
+            ++m_wallpaperRevision;
+        }
+        return true;
+    }
+
+    if (fromPollTimer && !allowWhenOccluded && !justActivated &&
+        isWindowsMonitorOccludedByApp(monRect)) {
+        return true;
+    }
+
+    const int maxEdge = keepBackdrop ? 640 : 96;
+    QImage captured;
+    const WinLiveTarget *matchedTarget = &targets.front();
+    for (const auto &t : targets) {
+        captured = captureLiveWindowForMonitor(t.hwnd, t.rect, monRect, maxEdge);
+        if (!captured.isNull()) {
+            matchedTarget = &t;
+            break;
+        }
+    }
+
+    const QString baseLabel = friendlyLiveWallpaperName(matchedTarget->exeLower);
+    QString weTitle;
+    QString wePreviewPath;
+    if (baseLabel == QLatin1String("Wallpaper Engine")) {
+        const QString cfgPath = findWallpaperEngineConfigNearProcess(matchedTarget->exePath);
+        if (!cfgPath.isEmpty()) {
+            wePreviewPath = parseWallpaperEngineConfig(
+                cfgPath, monIdx, qEnvironmentVariable("USERNAME"), &weTitle);
+        }
+    }
+    const QString displayLabel = weTitle.isEmpty()
+                                     ? QStringLiteral("%1 (Live)").arg(baseLabel)
+                                     : QStringLiteral("%1 · %2").arg(baseLabel, weTitle);
+
+    auto paletteShifted = [](const WallpaperPalette &a, const WallpaperPalette &b) -> bool {
+        if (a.valid != b.valid || a.isLight != b.isLight) {
+            return true;
+        }
+        auto colorDist = [](const QColor &x, const QColor &y) -> int {
+            return std::abs(x.red() - y.red()) +
+                   std::abs(x.green() - y.green()) +
+                   std::abs(x.blue() - y.blue());
+        };
+        return colorDist(a.accent1, b.accent1) >= 24 ||
+               colorDist(a.accent2, b.accent2) >= 24 ||
+               colorDist(a.surfaceTint, b.surfaceTint) >= 20;
+    };
+
+    if (!captured.isNull()) {
+        const bool labelChanged = (m_wallpaperFileName != displayLabel);
+        const bool backdropChangedNow =
+            keepBackdrop && isBackdropSignificantlyDifferent(m_wallpaperBackdrop, captured);
+        if (fromPollTimer && !justActivated && !labelChanged &&
+            (!keepBackdrop || !backdropChangedNow) &&
+            (!wantPalette || (m_wallpaperPalette.valid &&
+                              m_lastPaletteRefresh.isValid() &&
+                              m_lastPaletteRefresh.elapsed() < 4000))) {
+            return true;
+        }
+
+        m_wallpaperPath = displayLabel;
+        m_wallpaperFileName = displayLabel;
+        m_wallpaperFillMode = 0; // Exact 1:1 monitor-aligned capture
+
+        bool needFullThemeEmit = justActivated || labelChanged || !m_wallpaperPalette.valid;
+        if (needFullThemeEmit || !fromPollTimer ||
+            !m_lastPaletteRefresh.isValid() || m_lastPaletteRefresh.elapsed() >= 4000) {
+            const WallpaperPalette nextPal = extractWallpaperPalette(captured);
+            if (paletteShifted(m_wallpaperPalette, nextPal)) {
+                m_wallpaperPalette = nextPal;
+                needFullThemeEmit = true;
+            } else if (!m_wallpaperPalette.valid) {
+                m_wallpaperPalette = nextPal;
+            }
+            m_lastPaletteRefresh.restart();
+        }
+
+        if (keepBackdrop) {
+            m_wallpaperBackdrop = captured;
+            ++m_wallpaperRevision;
+        } else if (!m_wallpaperBackdrop.isNull()) {
+            m_wallpaperBackdrop = QImage();
+            ++m_wallpaperRevision;
+        }
+
+        if (fromPollTimer) {
+            if (needFullThemeEmit) {
+                recomputeResolvedColors();
+                emit themeChanged();
+            } else if (backdropChangedNow) {
+                emit backdropChanged();
+            }
+        }
+        return true;
+    }
+
+    // Live wallpaper IS active, but PrintWindow could not grab GPU frames (e.g. protected swapchain).
+    // NEVER fall back to Windows' static default wallpaper — clear backdrop for translucent glass
+    // and extract adaptive colors from Wallpaper Engine's project preview if available.
+    const bool hadBackdrop = !m_wallpaperBackdrop.isNull();
+    const bool labelChanged = (m_wallpaperFileName != displayLabel);
+    m_wallpaperPath = wePreviewPath.isEmpty() ? displayLabel : wePreviewPath;
+    m_wallpaperFileName = displayLabel;
+    m_wallpaperFillMode = 2;
+    if (hadBackdrop) {
+        m_wallpaperBackdrop = QImage();
+        ++m_wallpaperRevision;
+    }
+
+    bool paletteUpdated = false;
+    if (!wePreviewPath.isEmpty() &&
+        (!m_wallpaperPalette.valid || justActivated || labelChanged || !fromPollTimer)) {
+        QImageReader reader(wePreviewPath);
+        reader.setAutoTransform(true);
+        reader.setDecideFormatFromContent(true);
+        reader.setScaledSize(QSize(96, 96));
+        const QImage previewImg = reader.read();
+        if (!previewImg.isNull()) {
+            const WallpaperPalette nextPal = extractWallpaperPalette(previewImg);
+            if (paletteShifted(m_wallpaperPalette, nextPal)) {
+                m_wallpaperPalette = nextPal;
+                paletteUpdated = true;
+            }
+            m_lastPaletteRefresh.restart();
+        }
+    }
+
+    if (fromPollTimer && (justActivated || hadBackdrop || labelChanged || paletteUpdated)) {
+        recomputeResolvedColors();
+        emit themeChanged();
+    }
+    return true;
+}
+#endif
+
 void ThemeEngine::readWallpaper(bool keepBackdrop) {
+#ifdef Q_OS_WIN
+    if (tryReadWindowsLiveWallpaper(keepBackdrop, /*allowWhenOccluded=*/true, /*fromPollTimer=*/false)) {
+        return;
+    }
+#else
+    {
+        const QString cfgDir = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+        if (!cfgDir.isEmpty()) {
+            int screenIdx = 0;
+            const QList<QScreen *> screens = QGuiApplication::screens();
+            if (!m_screenName.isEmpty()) {
+                for (int i = 0; i < screens.size(); ++i) {
+                    if (screens[i]->name() == m_screenName) {
+                        screenIdx = i;
+                        break;
+                    }
+                }
+            }
+            const QString plasmaRc = cfgDir + QStringLiteral("/plasma-org.kde.plasma.desktop-appletsrc");
+            if (QFileInfo::exists(plasmaRc)) {
+                const PlasmaWallpaperInfo info = parsePlasmaWallpaperInfo(plasmaRc, screenIdx);
+                if (info.isLive) {
+                    m_isLiveWallpaper = true;
+                    m_wallpaperPath = info.imagePath;
+                    m_wallpaperFileName = info.displayLabel.isEmpty()
+                                              ? QStringLiteral("Живі шпалери (Live)")
+                                              : info.displayLabel;
+                    m_wallpaperFillMode = info.fillMode;
+                    // On KDE Wayland, keep backdrop null for live wallpaper plugins so KWin
+                    // compositor blur-behind renders the live animated wallpaper in real time.
+                    if (!m_wallpaperBackdrop.isNull()) {
+                        m_wallpaperBackdrop = QImage();
+                    }
+                    if (!info.imagePath.isEmpty()) {
+                        QImageReader reader(info.imagePath);
+                        reader.setAutoTransform(true);
+                        reader.setDecideFormatFromContent(true);
+                        reader.setScaledSize(QSize(96, 96));
+                        const QImage previewImg = reader.read();
+                        m_wallpaperPalette = extractWallpaperPalette(previewImg);
+                    } else {
+                        m_wallpaperPalette = WallpaperPalette{};
+                    }
+                    ++m_wallpaperRevision;
+#ifdef __GLIBC__
+                    ::malloc_trim(0);
+#endif
+                    return;
+                }
+            }
+        }
+    }
+#endif
+
+    m_isLiveWallpaper = false;
     int fillMode = 2;
     const QString path = detectWallpaperPath(&fillMode);
     if (path.isEmpty()) {

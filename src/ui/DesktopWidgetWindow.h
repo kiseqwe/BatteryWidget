@@ -17,6 +17,7 @@
 #include <memory>
 
 #ifdef Q_OS_WIN
+#include <QTimer>
 class QAbstractNativeEventFilter;
 #endif
 
@@ -86,7 +87,9 @@ private:
     bool m_tooltipHiding = false;
     QElapsedTimer m_dragThrottle;
 #ifdef Q_OS_WIN
+    void pinToDesktopLayer();
     std::unique_ptr<QAbstractNativeEventFilter> m_winEventFilter;
+    QTimer m_winZOrderWatchdog;
     QPoint m_dragStartGlobalPos;
     QPoint m_dragStartGlobalCardPos;
 #endif

@@ -3167,6 +3167,10 @@ void AddDeviceDialog::syncAppearanceControls() {
                     m_themeStatusLabel->setText(
                         QStringLiteral("Шпалери: %1 → підібрано: %2 тема")
                             .arg(m_themeEngine->wallpaperFileName(), modeText.toLower()));
+                } else if (m_themeEngine->isLiveWallpaper()) {
+                    m_themeStatusLabel->setText(
+                        QStringLiteral("Живі шпалери (%1) — використано системну тему (%2)")
+                            .arg(m_themeEngine->wallpaperFileName(), modeText.toLower()));
                 } else {
                     m_themeStatusLabel->setText(
                         QStringLiteral("Шпалери не знайдено — використано системну тему (%1)").arg(modeText.toLower()));
@@ -3208,6 +3212,10 @@ void AddDeviceDialog::syncAppearanceControls() {
                         .arg(m_themeEngine->wallpaperFileName(),
                              c1.name(QColor::HexRgb).toUpper(),
                              c2.name(QColor::HexRgb).toUpper()));
+            } else if (m_themeEngine->isLiveWallpaper()) {
+                m_wallpaperMetaLabel->setText(
+                    QStringLiteral("Живі шпалери (%1): скло прозоре поверх анімації")
+                        .arg(m_themeEngine->wallpaperFileName()));
             } else {
                 m_wallpaperMetaLabel->setText(QStringLiteral("Не вдалося прочитати фото робочого столу"));
             }

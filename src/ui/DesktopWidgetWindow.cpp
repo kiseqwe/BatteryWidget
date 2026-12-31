@@ -6,7 +6,9 @@
 
 #ifdef Q_OS_WIN
 #include <QAbstractNativeEventFilter>
+#include <cwchar>
 #include <functional>
+#include <iterator>
 #include <windows.h>
 #else
 #include <KWindowEffects>
@@ -32,6 +34,85 @@ namespace bw {
 #ifdef Q_OS_WIN
 namespace {
 
+HWND findDesktopShellTopHost() {
+    HWND hProgman = FindWindowW(L"Progman", nullptr);
+    HWND hDefViewHost = nullptr;
+    if (hProgman && FindWindowExW(hProgman, nullptr, L"SHELLDLL_DefView", nullptr)) {
+        hDefViewHost = hProgman;
+    } else {
+        EnumWindows(
+            [](HWND top, LPARAM lParam) -> BOOL {
+                if (FindWindowExW(top, nullptr, L"SHELLDLL_DefView", nullptr)) {
+                    *reinterpret_cast<HWND *>(lParam) = top;
+                    return FALSE;
+                }
+                return TRUE;
+            },
+            reinterpret_cast<LPARAM>(&hDefViewHost));
+    }
+
+    // Locate the highest-Z desktop shell / live-wallpaper host window so BatteryWidget
+    // stays strictly ABOVE desktop icons, Progman, WorkerW, and live wallpapers (Wallpaper
+    // Engine / Lively / Sucrose) while remaining strictly BELOW all normal app windows.
+    HWND topShell = nullptr;
+    for (HWND w = GetTopWindow(nullptr); w != nullptr; w = GetWindow(w, GW_HWNDNEXT)) {
+        if (!IsWindowVisible(w)) {
+            continue;
+        }
+        if (w == hProgman || w == hDefViewHost) {
+            topShell = w;
+            break;
+        }
+        wchar_t cls[32]{};
+        if (GetClassNameW(w, cls, static_cast<int>(std::size(cls))) > 0 &&
+            std::wcscmp(cls, L"WorkerW") == 0) {
+            if (FindWindowExW(w, nullptr, L"SHELLDLL_DefView", nullptr) != nullptr) {
+                topShell = w;
+                break;
+            }
+            if (FindWindowExW(w, nullptr, nullptr, nullptr) != nullptr) {
+                RECT wr{};
+                if (GetWindowRect(w, &wr) &&
+                    (wr.right - wr.left) >= 640 && (wr.bottom - wr.top) >= 360) {
+                    topShell = w;
+                    break;
+                }
+            }
+        }
+    }
+    return topShell ? topShell : (hDefViewHost ? hDefViewHost : hProgman);
+}
+
+bool isShellAboveTarget(HWND targetHwnd, HWND shellHost) {
+    if (!targetHwnd || !shellHost) {
+        return false;
+    }
+    for (HWND w = GetWindow(targetHwnd, GW_HWNDPREV); w != nullptr; w = GetWindow(w, GW_HWNDPREV)) {
+        if (w == shellHost) {
+            return true;
+        }
+    }
+    return false;
+}
+
+HWND computeDesktopInsertAfter(HWND targetHwnd, bool *alreadyPinned = nullptr) {
+    if (alreadyPinned) {
+        *alreadyPinned = false;
+    }
+    HWND shellHost = findDesktopShellTopHost();
+    if (!shellHost) {
+        return HWND_BOTTOM;
+    }
+    HWND above = GetWindow(shellHost, GW_HWNDPREV);
+    if (above == targetHwnd) {
+        if (alreadyPinned) {
+            *alreadyPinned = true;
+        }
+        above = GetWindow(above, GW_HWNDPREV);
+    }
+    return above ? above : HWND_TOP;
+}
+
 class WinDesktopPinFilter : public QAbstractNativeEventFilter {
 public:
     WinDesktopPinFilter(HWND targetHwnd, std::function<void()> onWorkareaChanged)
@@ -48,7 +129,13 @@ public:
             if (msg->message == WM_WINDOWPOSCHANGING) {
                 auto *wp = reinterpret_cast<WINDOWPOS *>(msg->lParam);
                 if (wp && !(wp->flags & SWP_NOZORDER)) {
-                    wp->hwndInsertAfter = HWND_BOTTOM;
+                    bool alreadyPinned = false;
+                    HWND insertAfter = computeDesktopInsertAfter(m_targetHwnd, &alreadyPinned);
+                    if (alreadyPinned) {
+                        wp->flags |= SWP_NOZORDER;
+                    } else {
+                        wp->hwndInsertAfter = insertAfter;
+                    }
                 }
                 return false;
             }
@@ -96,6 +183,9 @@ DesktopWidgetWindow::DesktopWidgetWindow(DeviceManager *deviceManager,
         connect(m_themeEngine, &ThemeEngine::themeChanged, this, [this]() {
             applyTooltipTheme();
             updateBlurAndInputMask(true);
+#ifdef Q_OS_WIN
+            pinToDesktopLayer();
+#endif
         });
     }
 
@@ -327,11 +417,25 @@ void DesktopWidgetWindow::show() {
             m_winEventFilter = std::make_unique<WinDesktopPinFilter>(hwnd, [this]() {
                 QMetaObject::invokeMethod(this, [this]() {
                     applyPositionAndMargins();
+                    pinToDesktopLayer();
                 }, Qt::QueuedConnection);
             });
             if (auto *app = QCoreApplication::instance()) {
                 app->installNativeEventFilter(m_winEventFilter.get());
             }
+            m_winZOrderWatchdog.setTimerType(Qt::CoarseTimer);
+            m_winZOrderWatchdog.setInterval(1500);
+            connect(&m_winZOrderWatchdog, &QTimer::timeout, this, [this]() {
+                if (!m_view || !m_view->isVisible()) {
+                    return;
+                }
+                const HWND curHwnd = reinterpret_cast<HWND>(m_view->winId());
+                const HWND shellHost = findDesktopShellTopHost();
+                if (curHwnd && shellHost && isShellAboveTarget(curHwnd, shellHost)) {
+                    pinToDesktopLayer();
+                }
+            });
+            m_winZOrderWatchdog.start();
         }
 #else
         if (auto *layerWin = LayerShellQt::Window::get(m_view.get())) {
@@ -354,10 +458,7 @@ void DesktopWidgetWindow::show() {
     applyPositionAndMargins();
     m_view->show();
 #ifdef Q_OS_WIN
-    if (const HWND hwnd = reinterpret_cast<HWND>(m_view->winId())) {
-        SetWindowPos(hwnd, HWND_BOTTOM, 0, 0, 0, 0,
-                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    }
+    pinToDesktopLayer();
 #endif
     m_view->startAppearAnimation();
     updateBlurAndInputMask(true);
@@ -365,9 +466,28 @@ void DesktopWidgetWindow::show() {
     QTimer::singleShot(120, this, [this]() { updateBlurAndInputMask(true); });
 }
 
+#ifdef Q_OS_WIN
+void DesktopWidgetWindow::pinToDesktopLayer() {
+    if (!m_view) {
+        return;
+    }
+    const HWND hwnd = reinterpret_cast<HWND>(m_view->winId());
+    if (!hwnd) {
+        return;
+    }
+    bool alreadyPinned = false;
+    HWND insertAfter = computeDesktopInsertAfter(hwnd, &alreadyPinned);
+    if (!alreadyPinned) {
+        SetWindowPos(hwnd, insertAfter, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+}
+#endif
+
 void DesktopWidgetWindow::close() {
     hideHoverTooltip();
 #ifdef Q_OS_WIN
+    m_winZOrderWatchdog.stop();
     if (m_winEventFilter) {
         if (auto *app = QCoreApplication::instance()) {
             app->removeNativeEventFilter(m_winEventFilter.get());
@@ -463,6 +583,9 @@ void DesktopWidgetWindow::endDrag() {
     if (m_themeEngine) {
         m_themeEngine->setScreenName(m_screenName);
     }
+#ifdef Q_OS_WIN
+    pinToDesktopLayer();
+#endif
 }
 
 void DesktopWidgetWindow::updateSurfaceSize(int w, int h) {
